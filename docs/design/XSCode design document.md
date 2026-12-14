@@ -1,0 +1,583 @@
+# Native code editor — design document
+
+Dec 14, 2026 · @Mark
+
+## Summary
+
+A native, single-binary code editor written from scratch in Rust that keeps the VS Code look, behaviour and extension ecosystem I actually use, with a fraction of the memory and CPU, first-class WSL support and an AI layer built in. A pinned checkout of VS Code (Code-OSS) is the reference for how each feature should look and behave. It is not the code base.
+
+### Goals
+
+- **One application.** Everything I write ships as one native Windows binary. No Electron, no web UI, no Node process per window.
+- **Low footprint.** Idle memory and CPU far below VS Code with the same project open. Targets are set in Phase 0 from measured VS Code baselines.
+- **VS Code parity for the features I use.** Same keybindings, same layout, same themes, same `settings.json` keys. The feature scope is the selected list below.
+- **VS Code extensions keep working** through an in-process extension runtime, installed from Open VSX.
+- **The best WSL experience of any editor.** Code lives in WSL; the editor feels local.
+- **AI-native**, like Cursor. That design comes in a later revision.
+
+### Non-goals
+
+- Being a 1:1 clone of every VS Code feature. Anything not in scope is left out, not stubbed.
+- Debugging (DAP), notebooks, Live Share, Settings Sync, localization and screen-reader support in v1.
+- macOS. The design keeps it possible (GPUI runs there), but Windows is the only target for now.
+- Using Microsoft's marketplace or Microsoft-only extensions (Pylance, C/C++, Remote-\*), which their licences forbid outside VS Code.
+
+## Decisions so far
+
+The editor is built from the ground up. VS Code is used only as the reference for how each part looks and works, and each part is rebuilt natively, optimised for this design.
+
+| Option | What it means | Verdict |
+| --- | --- | --- |
+| Fork Code-OSS and strip it (the Cursor/Windsurf approach) | Fastest route with full compatibility, but still Electron and Chromium | Rejected: misses the main goal of a low footprint |
+| Fork [rscode](https://github.com/rokartur/rscode) (Apache-2.0 Rust/GPUI port of VS Code) | About 93% ported, extension host on Bun, but Windows barely started and no remote support | Rejected as a base; kept as a second reference |
+| Port VS Code incrementally, part by part, into the existing app | Chromium keeps running until the whole UI is native, so there is no memory win along the way | Rejected |
+| **Greenfield native app, VS Code as reference** | Full control over architecture, memory and WSL design | **Chosen** |
+
+### Ground rules
+
+- **Reference, not source.** Pin one VS Code tag (for example 1.150.0) and build Code-OSS to run side by side. Each module names the upstream files it follows in its header.
+- **Port the tests.** VS Code's text-buffer, cursor, word-wrap, diff and fuzzy-matching tests become a conformance suite.
+- **Licences.** Code-OSS is MIT: porting logic and tests is fine with its notice kept. rscode is Apache-2.0: code may be borrowed with notice. Zed's editor is GPL-3: read for ideas only, never copied. GPUI itself is Apache-2.0.
+- **No VS Code branding.** No "Visual Studio Code" name or icons. Extensions come from Open VSX.
+- **Name.** Not chosen yet.
+
+## Feature scope
+
+Scope is the list picked from VS Code's common features, plus five small features the picked ones depend on or that are used daily without being noticed. Everything else is out.
+
+### In scope (picked)
+
+- **Editor core:** find and replace in file, syntax highlighting, code folding, bracket matching and colorization, indentation guides, sticky scroll, word wrap, format on save, auto-save, inline diff gutter
+- **Language intelligence (LSP):** autocomplete, hover info, code actions and quick fix, Problems panel, inlay hints, semantic highlighting, call and type hierarchy
+- **Workbench:** file explorer, tabs, split editors, quick open (Ctrl+P), command palette, global search, settings JSON, color themes, icon themes, notifications, zen mode
+- **Source control:** Git panel (stage, commit), diff editor, 3-way merge editor, inline blame, timeline and local history, branch picker
+- **Terminal:** integrated terminal, split terminals, shell integration
+- **Remote:** WSL (top priority), SSH, dev containers, tunnels (see Other remotes for the replacement)
+- **Extensions:** extension runtime, Open VSX marketplace, webview panels, Testing panel
+- **Previews:** Markdown preview, image preview
+
+### Recommended additions (confirm or drop)
+
+- **Go to definition and find references** (F12 / Shift+F12). Call hierarchy was picked without them; likely an oversight.
+- **Rename symbol** (F2).
+- **Multi-cursor and column select.**
+- **Status bar.** The branch picker, error count and the remote indicator ("WSL: Ubuntu") live there.
+- **Snippets.** Extensions contribute them and the code is small.
+
+### Out of scope
+
+Minimap, breadcrumbs, Emmet, Vim mode, outline view, Settings UI, keybindings editor, multi-root workspaces, profiles, Settings Sync, tasks (`tasks.json`), debugger (DAP, breakpoints, debug console, `launch.json`), custom editors, Jupyter notebooks, Live Share, hex editor, accessibility / screen-reader support, localization.
+
+## Architecture overview
+
+One native Windows process holds everything I write; a small agent inside each WSL distro does the file, search, git, terminal and language-server work next to the code. The only other processes are ones that can't be avoided: language servers, shells, and WebView2 while a webview is open.
+
+**One app draws; the agent works next to the code**
+
+```mermaid
+flowchart TB
+  subgraph WIN["Windows · one app process"]
+    direction TB
+    UI["ui · GPUI<br/>rendering and input"]
+    WB["workbench<br/>tabs, search, palette"]
+    ED["editor + syntax<br/>rope, tree-sitter"]
+    AI["ai<br/>design pending"]
+    LSP["lsp client"]
+    EXU["exthost · V8<br/>UI extensions"]
+    ST["local state<br/>backups, history"]
+    SET["settings<br/>settings.json, keys"]
+    BT["Backend trait<br/>files · watch · search · git · processes · PTY · language servers · extensions"]
+    LB["LocalBackend<br/>local folders, in-process"]
+    RB["RemoteBackend<br/>WSL, SSH, containers"]
+    BT --> LB
+    BT --> RB
+  end
+  subgraph WSL["WSL distro"]
+    subgraph AG["agent · one static Linux binary"]
+      F["files + watch<br/>inotify on ext4"]
+      SG["search + git<br/>ripgrep, gix"]
+      PTY["pty<br/>login shell"]
+      EXW["exthost · V8<br/>workspace extensions"]
+    end
+    LS["language servers<br/>tsserver, rust-analyzer"]
+    SH["shells<br/>bash, zsh, fish"]
+    AG -- spawns --> LS
+    AG -- spawns --> SH
+  end
+  RB -- "framed messages over stdio, later vsock" --> AG
+```
+
+Everything above the Backend trait is identical for local and remote work. `LocalBackend` calls the same core crates in-process; `RemoteBackend` sends the same calls to the agent.
+
+### Crates
+
+| Crate | Job | Built on | Runs in |
+| --- | --- | --- | --- |
+| `ui` | Window, rendering, input, layout | GPUI | App |
+| `workbench` | Explorer, tabs, splits, palette, panels, status bar | `ui` | App |
+| `buffer` / `editor` | Text storage, edits, undo, cursors, find, wrap | `ropey` or own sum-tree | App |
+| `syntax` / `theme` | Highlighting, folding, brackets, sticky scroll, themes | tree-sitter | App |
+| `lsp` | LSP client and built-in server configs | `lsp-types` | App (servers spawn via Backend) |
+| `search` | Text and file search | ripgrep crates (`grep-searcher`, `ignore`) | App and agent |
+| `git` | Status, diff, blame, log, branches | `gix` | App and agent |
+| `terminal` | Terminal emulator and PTY | `alacritty_terminal` or libghostty-vt, ConPTY | App and agent |
+| `fuzzy` | Quick open and command palette matching | `nucleo` | App |
+| `exthost` | VS Code extension runtime and `vscode` API | `deno_core` (V8) | App and agent |
+| `backend` | The Backend trait, protocol, Local and Remote implementations | tokio | App and agent |
+| `agent` | The Linux binary | all core crates | WSL, SSH, containers |
+| `ai` | AI layer | to be designed | App |
+
+## Backend abstraction
+
+Every operation that touches the workspace goes through one `Backend` trait, from the first commit. That way local folders, WSL, SSH and containers share one code path, and remote is never retrofitted. Every editor that added remote later ended up with two code paths.
+
+### What the trait covers
+
+- **Files:** stat, read, write, rename, delete, list, with streaming for large files
+- **Watching:** subscribe to a folder and receive batched change events
+- **Search:** text search and file-name search, results streamed back
+- **Git:** status, diff against `HEAD`, blame, log, branches, stage, commit
+- **Processes:** spawn a process, or a PTY for the terminal, with stdin/stdout streams, resize and kill
+- **Language servers:** start a server with an environment and working directory, and carry its JSON-RPC stream
+- **Extension runtime:** run the extensions that must live next to the code (see Extensions)
+- **Environment:** the resolved login-shell environment, home folder, OS and path style
+
+### Implementations
+
+| Backend | Where the work runs | Transport |
+| --- | --- | --- |
+| `LocalBackend` | In the app process, calling the crates directly | Function calls |
+| `RemoteBackend` (WSL) | In the agent inside the distro | stdio through `wsl.exe` first, Hyper-V socket (AF\_VSOCK) later |
+| `RemoteBackend` (SSH) | In the agent on the remote host | SSH channel |
+| `RemoteBackend` (container) | In the agent inside the container | `docker exec` stdio |
+
+### Rules
+
+- The UI never knows which backend it is talking to. No `if wsl` in UI code.
+- All calls are async and cancellable. The UI thread never waits on a backend.
+- One message protocol for every remote transport: length-prefixed binary frames (for example `postcard` or MessagePack), with request ids, streaming responses and cancellation.
+- The protocol is versioned. App and agent check versions in the handshake, and the app upgrades the agent when they differ.
+
+## WSL support
+
+WSL is the primary way of working, not an add-on: the code lives in the distro, a small agent does the work there, and the Windows app only draws. The hard rule is that **no hot path ever goes through `\\wsl$`**. File reads, search, git and watching over 9P are what make other editors slow on WSL.
+
+### The agent
+
+- One static Linux binary (`x86_64-unknown-linux-musl`, a few MB), built from the same crates as the app: `search`, `git`, `lsp` process handling, PTY, file watching, `exthost`.
+- Installed by the app on first connect to `~/.<app>-server/<version>/` and replaced automatically when the app updates. Old versions are cleaned up.
+- Started with `wsl.exe -d <distro> -- <agent>`. One agent per distro, shared by all windows on that distro.
+- Transport: stdio through `wsl.exe` first. Later, Hyper-V sockets (AF\_VSOCK), a direct host-to-VM socket that doesn't depend on WSL networking mode.
+
+### Features that make it feel local
+
+| Area | Design |
+| --- | --- |
+| Opening | Distro picker and "Open WSL folder" on the welcome screen. Recent projects remember distro and folder. |
+| CLI | A shim inside WSL (`<app> .`) that uses WSL interop to tell the Windows app to open that folder, like `code .` |
+| File watching | Native inotify in the agent. Exclude `node_modules`, `target` and `.git/objects` by default. Warn and degrade gracefully at the `max_user_watches` limit. |
+| Search and git | Run in the agent on ext4 (ripgrep crates, `gix`). Only results cross to Windows. |
+| Paths | Two-way translation between `\\wsl.localhost\<distro>\…` and `/home/…`. Paths in terminal output and stack traces are clickable both ways. |
+| Terminal | The distro's login shell on a real Linux PTY in the agent. Shell integration through VS Code's OSC 633 sequences. |
+| Environment | Resolve the login-shell environment (nvm, cargo, pyenv, PATH) once and pass it to language servers and tasks. This is the #1 cause of "my LSP can't find node". |
+| Git credentials | Bridge to Windows Git Credential Manager, so push and pull don't ask for a login inside WSL. |
+| Ports | Detect listening ports (watch `/proc/net/tcp`), show a notification, open in the Windows browser. Handle both NAT and mirrored networking mode. |
+| Resilience | Survive `wsl --shutdown`, sleep/resume and VM restarts: reconnect, re-sync open buffers, keep hot-exit backups of unsaved edits on the Windows side. |
+| Explorer integration | Dragging files in from Windows Explorer streams the copy through the agent. "Reveal in Explorer" opens the `\\wsl.localhost` path. |
+| Multi-distro | One agent per distro. A status-bar item shows which distro a window is in. |
+| Docker | Dev containers run the same agent through `docker exec`, using Docker inside WSL. |
+| Extensions | Workspace extensions (language servers, linters, git tooling) run in the agent's extension runtime. UI extensions (themes, keymaps) run on Windows. VS Code's `extensionKind` decides which is which. |
+
+## Subsystem designs
+
+Each subsystem is its own crate with no UI dependency, so it is testable without a window and reusable in the agent. Only the `ui` crate depends on GPUI.
+
+### Editor core (`buffer`, `editor`)
+
+- **Text storage:** a rope (`ropey` to start, or a custom sum-tree later), with edits as transactions for undo/redo and multi-cursor.
+- **Positions:** chars internally. Converted to UTF-16 only at the LSP and extension boundaries, the way rscode does it.
+- **Large files:** open a 100 MB file without stalling. Highlighting and folding are done lazily for visible ranges.
+- **Features:** find/replace (regex, case, whole word, in selection), word wrap, auto-save (delay, focus change), format on save (via LSP or an extension formatter), inline diff gutter (from `git`).
+- **Reference:** port VS Code's text-buffer, cursor and word-wrap tests.
+
+### Syntax and looks (`syntax`, `theme`)
+
+- **Highlighting:** tree-sitter, incremental, on a background thread. Semantic tokens from LSP are layered on top.
+- **Themes:** load VS Code color themes and icon themes directly from `.vsix` files or Open VSX. Themes are TextMate-scope based, so tree-sitter captures are mapped to TextMate scopes.
+- **Folding, brackets, indent guides, sticky scroll:** all derived from the tree-sitter tree, with indentation-based fallbacks for languages without a grammar.
+
+### Workbench (`ui`, `workbench`)
+
+- **Layout:** activity bar, side bar, editor groups with tabs and splits, bottom panel, status bar. Same sizes and keybindings as VS Code.
+- **Quick open and command palette:** `nucleo` fuzzy matcher (from Helix). Every action is a command with VS Code's command id, so keybindings, menus, the palette and `vscode.commands.executeCommand` all hit the same code.
+- **Search:** ripgrep's library crates (`grep-searcher`, `ignore`) in-process, results streamed into the view.
+- **Settings:** `settings.json` only (JSON with comments), with VS Code's setting keys and defaults.
+- **Notifications and zen mode** as in VS Code.
+
+### Language intelligence (`lsp`)
+
+- **Native LSP client, first.** Most language extensions are only launchers for a server. With a native client and built-in server configs (TypeScript, Rust, Python, Go, JSON, CSS, HTML, ...), the editor is useful long before the extension runtime exists.
+- **Features:** completion, hover, code actions, diagnostics (Problems panel), inlay hints, semantic tokens, call and type hierarchy, formatting, plus the recommended go to definition, references and rename.
+- **Servers spawn through the `Backend`,** so on WSL they run inside the distro with the right environment automatically.
+- **Requests** are debounced and cancelled when stale, following VS Code's language-feature debounce rules.
+
+### Terminal (`terminal`)
+
+- **Emulator:** `alacritty_terminal`, or libghostty-vt as rscode uses. Rendered by GPUI.
+- **PTY:** ConPTY for local Windows shells. A Linux PTY in the agent for WSL, SSH and containers.
+- **Shell integration:** VS Code's OSC 633 sequences for command boundaries, exit codes and the working directory.
+- **Splits** and multiple terminals per panel.
+
+### Source control (`git`)
+
+- **`gix`** (pure Rust) for status, diffs, blame, log and branches, with no `git.exe` calls on hot paths. Fall back to the git CLI for rare operations (rebase, hooks).
+- **Views:** Source Control panel (stage, unstage, commit), diff editor, inline blame, branch picker, timeline. Local history is snapshots of saved files, kept on the Windows side.
+- **3-way merge editor** last: it is the hardest view.
+
+### Extensions (`exthost`)
+
+- **In-process runtime:** V8 embedded via `deno_core`, on its own threads. No Node.js process.
+- **The `vscode` API** is implemented as Rust ops behind a JS module. Deno's Node-compatibility layer covers `fs`, `path`, `child_process`, `os` and `events`.
+- **Lazy start:** V8 only starts when the first extension activates. A heap limit per isolate stops one extension from eating memory.
+- **Placement by `extensionKind`:** UI extensions run in the app, workspace extensions run in the agent's runtime.
+- **API coverage is driven by the extensions I actually use.** The list of those extensions is an open question.
+- **Webviews:** WebView2 child windows, created only when a webview opens. Markdown and image previews are native GPUI, so webviews stay off the common path.
+- **Marketplace:** Open VSX for search, install and updates. **Testing panel** through the `vscode.tests` API.
+
+## Other remotes and AI
+
+SSH and dev containers reuse the WSL agent unchanged; only the transport differs. Tunnels are replaced, and the AI layer is designed in a later revision.
+
+### Other remotes
+
+- **SSH:** connect with the `russh` crate (or the system `ssh`), upload the agent, run it over an SSH channel. Main use: the homelab.
+- **Dev containers:** read `devcontainer.json` with the open-source `@devcontainers/cli`, then `docker exec` the agent into the container.
+- **Tunnels:** Microsoft's tunnels go through Microsoft's relay service, which another editor can't use. Replaced by SSH over Tailscale or WireGuard, which covers remote access to the homelab for free.
+
+### AI layer (placeholder)
+
+- Lives in its own crate (`ai`) on top of `Backend`, `lsp`, `buffer` and `git`, with views in the workbench.
+- Detailed requirements are still to come.
+- Building blocks already identified in this design: inline completions and next-edit prediction, a chat panel, agent mode with diff review, Claude Code through ACP (Agent Client Protocol), an MCP client, a codebase index (tree-sitter chunks plus embeddings), `@`-file and symbol context, AI commit messages, AI in the terminal.
+
+## Development environment and build
+
+The app is built and run natively on Windows from a Dev Drive. The agent is cross-compiled for Linux from the same repo. This project is the one exception to moving all projects into WSL, because its main output is a Windows GUI app.
+
+- **Repo location:** a Windows Dev Drive (ReFS, Defender in performance mode), for example `D:\dev\<app>`. Defender scanning `target\` is the main cause of slow Rust builds on Windows.
+- **App toolchain:** `rustup` with the MSVC toolchain, Visual Studio Build Tools ("Desktop development with C++", which includes the Windows SDK), `rust-lld` as the linker. Optional: `sccache`, `cargo-nextest`.
+- **Agent:** `cargo zigbuild --target x86_64-unknown-linux-musl` from Windows, giving one static binary. A "deploy agent" command copies it into WSL and restarts it. Add a second clone inside WSL only when agent work needs Linux-native testing (inotify, PTY). Never build across `/mnt/d`.
+- **Debugging and profiling:** Visual Studio or RemedyBG for breakpoints, PIX or RenderDoc for GPU frames, Windows Performance Analyzer for memory and CPU.
+- **Editing until it is usable:** regular VS Code on Windows, opening the Dev Drive folder directly (not through Remote-WSL).
+- **Dogfooding:** once the WSL agent works, the agent's own code is opened in WSL through the editor itself.
+- **CI:** GitHub Actions with `windows-latest` (app and tests) and `ubuntu-latest` (agent and the UI-free crates), from day one.
+- **Workspace layout:** one Cargo workspace. `ui` is the only crate that depends on GPUI. `app` is the Windows binary, `agent` is the Linux binary, and both link the same core crates.
+
+## Phased roadmap
+
+The editor becomes my daily driver after Phase 5, about 9 to 13 months in, using native LSP and WSL with no extensions. Extensions that feel solid come around 2 to 3 years in. WSL comes before LSP on purpose, so everything after it is built remote-first.
+
+**Usable every day after phase 5, around a year in** (phases in order, not to scale)
+
+```mermaid
+flowchart LR
+  P1["1 Foundation<br/>2–3 months"] --> P2["2 Syntax<br/>1–2 months"] --> P3["3 Workbench<br/>about 2 months"] --> P4["4 WSL agent<br/>2–3 months"] --> P5["5 Native LSP<br/>2–3 months"]
+  P5 --> G{{"Gate: my daily editor, no extensions"}}
+  G --> P6["6 Terminal<br/>1–2 months"] --> P7["7 Git<br/>2–3 months"] --> P8["8 Extensions<br/>4–6 months, then ongoing"] --> P9["9 More remotes<br/>SSH, containers"] --> P10["10 AI<br/>to be designed"]
+```
+
+Phase 0 (about 1 week) comes first: pin and build Code-OSS as the reference, set up the Dev Drive, toolchains and CI, and measure VS Code's memory and CPU on my own projects to set targets.
+
+1. **Foundation.** Cargo workspace, GPUI window, `Backend` trait with `LocalBackend`, buffer and rendering, cursors and selections, undo, open and save, find and replace, word wrap, auto-save, `settings.json`. Done when it opens a 100 MB file without stalling.
+2. **Syntax and looks.** tree-sitter highlighting, folding, brackets, indent guides, sticky scroll, VS Code color and icon themes loaded from `.vsix`.
+3. **Workbench.** Explorer, tabs, split editors, quick open, command palette, global search, notifications, zen mode, status bar.
+4. **WSL agent.** `RemoteBackend`, agent auto-install and upgrade, stdio transport, remote files and watching, remote search, path translation, the `<app> .` shim, reconnect after `wsl --shutdown` and sleep.
+5. **Native LSP.** Completion, hover, code actions, Problems panel, inlay hints, semantic tokens, call and type hierarchy, formatting, go to definition, references, rename. Servers run in WSL. Done when ObsCope-style TypeScript work happens in it daily.
+6. **Terminal.** Emulator, PTY in the agent, ConPTY locally, splits, shell integration, login-shell environment, port detection.
+7. **Git.** Diff gutter, Source Control panel, diff editor, inline blame, branch picker, timeline and local history, then the 3-way merge editor.
+8. **Extensions.** `deno_core` runtime, `vscode` API scoped to my extension list, Open VSX, placement by `extensionKind`, WebView2 webviews, Testing panel, Markdown and image previews.
+9. **More remotes.** SSH (homelab first), then dev containers. Tunnels replaced by SSH over Tailscale.
+10. **AI.** Designed in a later revision of this document.
+
+## Detailed phases
+
+The 10 milestones above break into 66 small phases of roughly 1 to 3 weeks each. Each phase is one focused branch that merges to `main` on its own.
+
+**Rules for every phase**
+
+- Ends in something you can run or test. No phase is "internal plumbing only" for more than a week.
+- Ships with its tests. A ported feature ports the matching VS Code tests where they exist.
+- Leaves `main` usable. Unfinished features hide behind a setting or Cargo feature, never a broken build.
+- Updates this document when it changes a design decision.
+- Is measured: phases that touch rendering, files or memory re-run the Phase 4 benchmarks.
+
+### M0 · Setup
+
+| Phase | Scope | Done when |
+| --- | --- | --- |
+| P01 Reference build | Pin a VS Code tag, build Code-OSS from source | Code-OSS runs from source next to stock VS Code |
+| P02 Dev environment | Dev Drive, MSVC toolchain, `rust-lld`, `cargo-zigbuild` | A hello-world GPUI window runs on Windows and a hello-world musl binary runs in WSL |
+| P03 Repo skeleton and CI | Cargo workspace with empty crates, rustfmt, clippy, GitHub Actions (Windows and Ubuntu) | CI is green on both platforms |
+| P04 Baselines | Benchmark harness; measure VS Code startup, idle memory and CPU on 3 of my projects | Targets written into this document |
+
+### M1 · Foundation
+
+| Phase | Scope | Done when |
+| --- | --- | --- |
+| P05 Window shell | GPUI window, empty layout regions, window size and position restored | The window reopens where it was closed |
+| P06 Text buffer | Rope, edit transactions, undo and redo | VS Code's text-buffer tests pass |
+| P07 Text rendering | Draw the buffer, scrolling, line numbers, font settings | A 10k-line file scrolls smoothly |
+| P08 Cursors and selection | Keyboard and mouse movement, selection, clipboard, multi-cursor | VS Code's cursor tests pass |
+| P09 Backend v1 and files | `Backend` trait, `LocalBackend`, open and save, encodings, line endings, dirty state | Files round-trip byte-for-byte |
+| P10 Settings and commands | `settings.json` (JSON with comments), defaults, command registry, keybinding resolver | VS Code default keybindings work for everything built so far |
+| P11 Find and replace | In-file find and replace, regex, case, whole word, in selection | Matches VS Code on a test corpus |
+| P12 Word wrap and large files | Word wrap; lazy work for huge files | A 100 MB file opens without stalling |
+| P13 Auto-save and backups | Auto-save modes, hot-exit backups | Killing the process loses no edits |
+
+### M2 · Syntax and looks
+
+| Phase | Scope | Done when |
+| --- | --- | --- |
+| P14 tree-sitter | Incremental parsing on a background thread; TypeScript, Rust, JSON | Highlighting keeps up while typing in a 5k-line file |
+| P15 Color themes | Load VS Code themes from `.vsix`; tree-sitter to TextMate scope mapping | My current theme looks the same as in VS Code |
+| P16 Folding and indent guides | Syntax-based folding with an indentation fallback; indent guides | Fold and unfold work on every language with a grammar |
+| P17 Brackets | Bracket matching and pair colorization | Colors match VS Code on the same file |
+| P18 Sticky scroll | Scope headers pinned while scrolling | Works in TypeScript and Rust |
+| P19 Icon themes | Load VS Code icon themes | My icon theme shows in tabs and the explorer stub |
+
+### M3 · Workbench
+
+| Phase | Scope | Done when |
+| --- | --- | --- |
+| P20 Layout | Activity bar, side bar, bottom panel, status bar, resizing, toggling | Layout survives restarts |
+| P21 Explorer | File tree, new, rename, delete, move, file watching | Outside changes show up within a second |
+| P22 Tabs and groups | Tabs, preview tabs, editor groups, split editors | Same open, close and split behaviour as VS Code |
+| P23 Command palette and quick open | `nucleo` fuzzy matching, recent files | Ctrl+P finds files in a 50k-file repo instantly |
+| P24 Global search | ripgrep crates in-process, streamed results, replace across files | Searching a large repo never blocks the UI |
+| P25 Notifications and zen mode | Notification toasts and center, zen mode | Both behave as in VS Code |
+| P26 Native previews | Markdown preview and image preview in GPUI | README files preview side by side |
+
+### M4 · WSL agent
+
+| Phase | Scope | Done when |
+| --- | --- | --- |
+| P27 Protocol | Framed binary messages, versioned handshake, requests, streams, cancellation | Protocol tests pass over an in-memory pipe |
+| P28 Agent skeleton | musl agent binary, deploy into the distro, start via `wsl.exe`, handshake, auto-upgrade | The app connects to a fresh distro with no manual steps |
+| P29 Remote files and watching | `RemoteBackend` file operations; inotify watching with default excludes | Editing a WSL project feels the same as a local one |
+| P30 Remote search | Search runs in the agent, results streamed to the app | Searching a WSL repo is as fast as running ripgrep in WSL |
+| P31 WSL experience | Distro picker, open WSL folder, recent projects, path translation, status-bar indicator | Opening a WSL project takes two clicks |
+| P32 CLI shim | `<app> .` inside WSL opens the folder in the Windows app | Works from any distro shell |
+| P33 Environment | Resolve the login-shell environment once per connection | Tools from nvm, cargo and pyenv are found |
+| P34 Resilience | Reconnect after `wsl --shutdown`, sleep and VM restarts; re-sync buffers | No edits lost in a scripted shutdown test |
+
+### M5 · Native LSP
+
+| Phase | Scope | Done when |
+| --- | --- | --- |
+| P35 LSP client core | Spawn servers via `Backend`, JSON-RPC, lifecycle, document sync, UTF-16 conversion | A server starts inside WSL and stays in sync while typing |
+| P36 Diagnostics | Squiggles and the Problems panel | Type errors show live in a TypeScript project |
+| P37 Completion and hover | Completion list, snippets in completions, hover | Completion appears in under 50 ms after the server answers |
+| P38 Navigation | Go to definition, find references, rename | F12, Shift+F12 and F2 work across files |
+| P39 Code actions and formatting | Quick fixes, refactors, format document, format on save | Format on save works with Prettier and rustfmt |
+| P40 Inlay hints and semantic tokens | Inlay hints, semantic highlighting on top of tree-sitter | Matches VS Code in TypeScript and Rust |
+| P41 Hierarchies | Call hierarchy and type hierarchy views | Both work in TypeScript and Rust |
+| P42 Built-in server configs | TypeScript, Rust, Python, JSON, CSS and HTML servers set up without extensions | **Gate: I use it every day for work, with no extensions** |
+
+### M6 · Terminal
+
+| Phase | Scope | Done when |
+| --- | --- | --- |
+| P43 Terminal emulator | Emulator crate, GPUI rendering, local ConPTY | PowerShell and `htop` render correctly |
+| P44 Remote PTY | PTY in the agent, login shell of the distro | A WSL terminal opens in under 300 ms |
+| P45 Splits and shell integration | Multiple and split terminals, OSC 633, clickable paths | Failed commands are marked and paths open in the editor |
+| P46 Port detection | Detect listening ports in WSL, notify, open in the browser | A Vite dev server opens with one click |
+
+### M7 · Git
+
+| Phase | Scope | Done when |
+| --- | --- | --- |
+| P47 Git status and gutter | `gix` status and diff against `HEAD`; diff gutter | Gutter updates as I type |
+| P48 Source Control panel | Stage, unstage, discard, commit; Windows credential bridge | A full commit and push happens without leaving the editor |
+| P49 Branch picker | Switch, create and delete branches from the status bar | Same flow as VS Code |
+| P50 Diff editor | Side-by-side and inline diff views | Opening a changed file from the panel shows its diff |
+| P51 Inline blame | Blame at the end of the current line, with hover details | Blame for a 5k-line file appears instantly |
+| P52 Timeline and local history | File history from git plus local saved snapshots | I can restore an older save of a file |
+| P53 Merge editor | 3-way merge for conflicts | A real rebase conflict is resolved in it |
+
+### M8 · Extensions
+
+| Phase | Scope | Done when |
+| --- | --- | --- |
+| P54 V8 runtime | Embed `deno_core`, isolate lifecycle, heap limits, lazy start | An isolate starts on demand and memory returns when it stops |
+| P55 Declarative contributions | Read `.vsix` manifests: themes, grammars, snippets, keybindings, languages, without running code | Theme and snippet extensions work with V8 never started |
+| P56 vscode API core | Activation events, commands, window messages, configuration, events, disposables | A hello-world extension runs unchanged |
+| P57 Node compatibility | `fs`, `path`, `os`, `events`, `child_process` through Deno's Node-compat layer | `vscode-languageclient` starts a server from inside an extension |
+| P58 Language API bridge | Extension providers (completion, hover, diagnostics, formatting) feed the existing LSP features | ESLint and Prettier extensions work |
+| P59 Open VSX | Search, install, update, enable and disable from the app | Installing an extension takes one click |
+| P60 Extension placement | `extensionKind`; runtime inside the agent for workspace extensions | Workspace extensions run in WSL, UI extensions on Windows |
+| P61 Webviews | WebView2 panels, messaging, resource loading | GitLens and the Claude Code panel open and work |
+| P62 Testing panel | `vscode.tests` API, test tree, run and see results | Vitest and cargo tests show in the panel |
+| P63 Conformance | Run the covered parts of `vscode-api-tests`; check my own extension list | Every extension on my list works |
+
+### M9 · More remotes
+
+| Phase | Scope | Done when |
+| --- | --- | --- |
+| P64 SSH | SSH transport for the agent, host picker, key auth | A homelab project opens over SSH |
+| P65 Dev containers | Read `devcontainer.json`, start the container, `docker exec` the agent | A dev container project opens from inside WSL |
+| P66 Remote access recipe | Documented SSH-over-Tailscale setup in place of Microsoft tunnels | My homelab is reachable from outside the house |
+
+### M10 · AI
+
+Phases come with the AI design revision. Likely candidates are already listed under Other remotes and AI.
+
+## Risks and open questions
+
+The biggest risk is scope. This is a solo side project, while Zed has had a funded team on a similar editor for more than four years. The plan answers that by making the editor usable early, with native LSP and WSL, before the long tail of extension compatibility.
+
+### Risks
+
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| `vscode` API surface is huge | Extensions break in subtle ways | Implement only what my extensions use. Run upstream's `vscode-api-tests` for the covered parts. |
+| Node compatibility in an embedded V8 | Extensions that need Node internals fail | Deno's Node-compat layer. Escape hatch: run a specific extension in a Bun child process. |
+| GPUI is young and changes quickly | Breaking upgrades | Pin a commit. Upgrade deliberately, not continuously. |
+| Burnout or loss of momentum | Project stalls | Phase 5 ends with an editor I use daily. Every phase ends in something usable. |
+| Language servers dominate memory | Footprint goal looks missed | Measure the editor and the language servers separately. Default server settings that limit memory. |
+| WSL changes (networking modes, interop) | Agent connection breaks | Stdio transport as the fallback. Test against NAT and mirrored modes. |
+
+### Open questions
+
+- [ ] Name of the editor
+- [ ] Confirm the five recommended additions (go to definition and references, rename, multi-cursor, status bar, snippets)
+- [ ] List of extensions I actually use, to scope the `vscode` API work
+- [ ] AI layer requirements
+- [ ] Memory and CPU targets, set from Phase 0 measurements
+- [ ] Licence for the project (MIT/Apache-2.0 keeps borrowing from rscode simple)
+- [ ] `ropey` or a custom sum-tree for the buffer
+- [ ] `alacritty_terminal` or libghostty-vt for the terminal
+
+## Tech stack
+
+Everything is Rust, built on GPUI for the UI, tokio for I/O, tree-sitter for syntax, `gix` for git and `deno_core` for extensions. Crate choices are re-checked in P02 for maintenance status and licence, then pinned in `Cargo.lock` and upgraded on purpose, never automatically.
+
+### Language and toolchain
+
+| Need | Choice | Notes |
+| --- | --- | --- |
+| Language | Rust, stable channel, pinned in `rust-toolchain.toml` | Edition 2024 |
+| Windows target | `x86_64-pc-windows-msvc` | MSVC Build Tools and Windows SDK |
+| Agent target | `x86_64-unknown-linux-musl` (plus `aarch64` later) | Static binary, built with `cargo-zigbuild` |
+| Linker | `rust-lld` | Much faster links on Windows |
+| Build cache | `sccache` | Optional, helps CI most |
+| Licence and advisory checks | `cargo-deny` | Blocks GPL dependencies and known vulnerabilities |
+
+### UI and platform
+
+| Need | Choice | Notes |
+| --- | --- | --- |
+| UI framework | **GPUI** (from the Zed repo, pinned git commit) | Apache-2.0; GPU rendering, text shaping (DirectWrite on Windows), input, focus, async executor |
+| Ready-made widgets | `gpui-component` | Lists, trees, inputs, popovers on GPUI; take what fits, write the rest |
+| Windows APIs | `windows` / `windows-sys` | Dialogs, ConPTY, named pipes, Hyper-V sockets, taskbar |
+| Webviews | `wry` (WebView2 on Windows) | Child webview inside the GPUI window; only created on demand |
+| Markdown preview | `pulldown-cmark` | Rendered natively in GPUI |
+| Images | `image` | Image preview and icons |
+| Allocator | `mimalloc` | Adopt only if P04 benchmarks show a win |
+
+### Core and concurrency
+
+| Need | Choice | Notes |
+| --- | --- | --- |
+| Async runtime | `tokio` | Backend, agent, LSP, processes. GPUI's executor stays on the UI side |
+| Channels | `flume` or `async-channel` | Between backend tasks and the UI |
+| Errors | `anyhow` (apps), `thiserror` (libraries) |  |
+| Logging and tracing | `tracing`, `tracing-subscriber`, `tracing-appender` | Rolling log files; no telemetry |
+| Serialization | `serde`, `serde_json` |  |
+| Settings files | `jsonc-parser` | JSON with comments and trailing commas, like VS Code |
+| Agent protocol | `rmp-serde` (MessagePack) over length-prefixed frames | Tolerates added fields, which keeps app and agent versions compatible |
+| App state storage | `redb` | Pure-Rust key-value store for window state, recent projects, local history index |
+| Paths and folders | `dunce`, `directories` | Clean Windows paths, standard config folders |
+
+### Text and syntax
+
+| Need | Choice | Notes |
+| --- | --- | --- |
+| Text buffer | `ropey` | Swap for a custom sum-tree only if profiling demands it |
+| Unicode | `unicode-segmentation`, `unicode-width` | Cursor movement over graphemes, column widths |
+| Encodings | `encoding_rs`, `chardetng` | Decode, encode, guess encodings like VS Code |
+| Parsing | `tree-sitter` + per-language grammar crates | Highlighting, folding, brackets, sticky scroll |
+| TextMate fallback | `onig` (Oniguruma) with a small TextMate engine | Later, for languages that only ship TextMate grammars |
+| Fuzzy matching | `nucleo` | Quick open and command palette |
+| Regex | `regex`, `fancy-regex` | `fancy-regex` for lookarounds that VS Code's JS regexes allow |
+
+### Files, search and git
+
+| Need | Choice | Notes |
+| --- | --- | --- |
+| File watching | `notify` | inotify in the agent, ReadDirectoryChangesW locally |
+| Ignore rules and walking | `ignore` | `.gitignore`-aware, parallel |
+| Text search | `grep-searcher`, `grep-regex` | ripgrep's engine as a library |
+| Recycle bin | `trash` | Delete goes to the bin like VS Code |
+| Git | `gix` (gitoxide) | Status, diff, blame, log, branches; git CLI for rare operations |
+| Diffing | `imara-diff` | Fast line diffs for the gutter and diff editor |
+
+### Language servers and terminal
+
+| Need | Choice | Notes |
+| --- | --- | --- |
+| LSP types | `lsp-types` |  |
+| LSP client | Own client on tokio, or `async-lsp` | JSON-RPC over stdio streams from `Backend` |
+| Terminal emulation | `alacritty_terminal` | Fallback option: libghostty-vt, as rscode uses |
+| PTY | `portable-pty` | ConPTY on Windows, Unix PTY in the agent |
+
+### Extensions
+
+| Need | Choice | Notes |
+| --- | --- | --- |
+| JavaScript engine | `deno_core` (V8) | One isolate per extension host thread, heap limits |
+| Node compatibility | Deno's Node-compat extension crates | `fs`, `path`, `os`, `events`, `child_process` |
+| VSIX packages | `zip` | Extensions are zip files |
+| Marketplace | `reqwest` (rustls) against the Open VSX API |  |
+| Versions | `semver` | Engine and dependency checks |
+
+### Remotes
+
+| Need | Choice | Notes |
+| --- | --- | --- |
+| WSL launch | `wsl.exe` through `std::process` / tokio | Stdio transport first |
+| WSL fast transport | `windows` (AF\_HYPERV) on the app side, `tokio-vsock` in the agent | Later optimisation |
+| SSH | `russh` | Pure Rust, key auth |
+| Dev containers | `@devcontainers/cli` + `docker exec` | Or `bollard` for the Docker API |
+| Git credentials | Git Credential Manager through WSL interop | No logins inside WSL |
+
+### AI (candidates, decided in the AI revision)
+
+| Need | Choice | Notes |
+| --- | --- | --- |
+| Model APIs | `reqwest` with server-sent events | Streaming responses |
+| MCP | `rmcp` (official Rust MCP SDK) | Tool access for the agent |
+| Agent Client Protocol | `agent-client-protocol` | Claude Code as the agent |
+| Embeddings index | Local embedding model plus a small vector index | Chunks from tree-sitter |
+
+### Testing, profiling and release
+
+| Need | Choice | Notes |
+| --- | --- | --- |
+| Test runner | `cargo-nextest` |  |
+| Snapshot tests | `insta` | Rendering, parsing and protocol outputs |
+| Property tests | `proptest` | Buffer edits, undo, path translation |
+| Benchmarks | `divan` or `criterion` | Plus the P04 whole-app harness |
+| Profiling | Tracy (`tracing-tracy`), `dhat` for heap, Windows Performance Analyzer |  |
+| CI | GitHub Actions, `Swatinem/rust-cache` | Windows and Ubuntu runners |
+| Installer and updates | Velopack | Installer, delta updates, Rust SDK |
+| Code signing | Azure Trusted Signing | Avoids SmartScreen warnings |
+
+## References
+
+- [rscode on GitHub](https://github.com/rokartur/rscode) and [rscode.dev](https://www.rscode.dev/): Rust/GPUI port of VS Code; its `ARCHITECTURE.md` and `docs/` (extension host bridge, platform glue per OS) are the best second reference
+- [VS Code (Code-OSS) source](https://github.com/microsoft/vscode): the behavioural reference, pinned to one tag
+- [Zed / GPUI](https://github.com/zed-industries/zed): the UI framework (GPUI is Apache-2.0; Zed's editor is GPL-3, ideas only)
+- [Open VSX](https://open-vsx.org/): the extension marketplace
+- [deno\_core](https://github.com/denoland/deno_core): embedded V8 for the extension runtime
+- [gitoxide (gix)](https://github.com/GitoxideLabs/gitoxide): pure-Rust git
+- [tree-sitter](https://tree-sitter.github.io/): incremental parsing for syntax, folding and sticky scroll
