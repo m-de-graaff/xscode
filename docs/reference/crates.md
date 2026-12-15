@@ -4,9 +4,9 @@ Checked on 2026-12-15 with `scripts/crate-review.ps1` against crates.io. Version
 stable release on that day. It is not a pin: `Cargo.lock` pins each crate when a phase first
 adds it.
 
-Flags: no release in 12 months, no stable release, copyleft licence. P03 adds `cargo-deny` to
-enforce licences across all transitive dependencies; this review covers only the crates we
-choose directly.
+Flags: no release in 12 months, no stable release, copyleft licence. `cargo-deny` (`deny.toml`,
+run in CI) enforces licences across all transitive dependencies; this review covers only the
+crates we choose directly.
 | Crate | Version | Released | Licence | Downloads (90 days) | Flags | Verdict |
 | --- | --- | --- | --- | ---: | --- | --- |
 | `gpui` | 0.3.0 | 2026-12-09 | Apache-2.0 | 491424 |  | keep |
