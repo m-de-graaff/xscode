@@ -41,7 +41,8 @@ pub enum WindowMode {
 pub struct WindowState {
     pub mode: WindowMode,
     pub bounds: Rect,
-    /// The display the window was on, by the platform's stable id (a UUID on Windows).
+    /// The display the window was on, by the platform's id for it (on Windows a UUID derived from
+    /// the device name, stable across restarts but not when monitors are renumbered).
     pub display: Option<String>,
 }
 
@@ -160,6 +161,19 @@ pub fn validate(state: &WindowState, displays: &[Display]) -> Option<WindowState
                 };
                 return Some(WindowState {
                     mode: WindowMode::Fullscreen,
+                    bounds,
+                    display: display.id.clone(),
+                });
+            }
+            // The display it was on, if it still exists and the window is still on it. VS Code
+            // goes by overlap alone, but on Windows GPUI divides each display's origin by that
+            // display's own scale, so with mixed DPI the logical rectangles overlap and the
+            // largest overlap can be a display the window was never on.
+            if let Some(display) = displays.iter().find(|display| {
+                display.id.is_some() && display.id == state.display && is_on(bounds, display)
+            }) {
+                return Some(WindowState {
+                    mode: state.mode,
                     bounds,
                     display: display.id.clone(),
                 });

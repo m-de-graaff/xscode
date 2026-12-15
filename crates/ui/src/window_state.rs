@@ -39,7 +39,10 @@ fn rect(bounds: Bounds<Pixels>) -> Rect {
     )
 }
 
-/// The display's UUID is its id: it survives restarts, unlike `DisplayId` (an `HMONITOR`).
+/// The display's UUID is its id: it survives restarts, unlike `DisplayId` (an `HMONITOR`). On
+/// Windows GPUI derives it from the device name (`\\.\DISPLAYn`), which Windows can reassign when
+/// monitors are re-plugged; `state::validate` then still checks the window is on that display,
+/// except in full screen.
 pub fn display_info(display: &dyn PlatformDisplay) -> Display {
     Display {
         id: display.uuid().ok().map(|id| id.to_string()),
