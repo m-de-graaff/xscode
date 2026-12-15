@@ -9,7 +9,7 @@ A native, single-binary code editor written from scratch in Rust that keeps the 
 ### Goals
 
 - **One application.** Everything I write ships as one native Windows binary. No Electron, no web UI, no Node process per window.
-- **Low footprint.** Idle memory and CPU far below VS Code with the same project open. Targets are set in Phase 0 from measured VS Code baselines.
+- **Low footprint.** Idle memory and CPU far below VS Code with the same project open. Targets are in Baselines and targets, measured in P04.
 - **VS Code parity for the features I use.** Same keybindings, same layout, same themes, same `settings.json` keys. The feature scope is the selected list below.
 - **VS Code extensions keep working** through an in-process extension runtime, installed from Open VSX.
 - **The best WSL experience of any editor.** Code lives in WSL; the editor feels local.
@@ -271,7 +271,37 @@ The app is built and run natively on Windows from a Dev Drive. The agent is cros
 - **Editing until it is usable:** regular VS Code on Windows, opening the Dev Drive folder directly (not through Remote-WSL).
 - **Dogfooding:** once the WSL agent works, the agent's own code is opened in WSL through the editor itself.
 - **CI:** GitHub Actions (`.github/workflows/ci.yml`) on pinned images: `windows-2025-vs2026` (the whole workspace) and `ubuntu-26.04` (formatting, the UI-free crates, the musl agent, `cargo-deny`). Advisories are reported but do not block a merge.
-- **Workspace layout:** one Cargo workspace. `ui` is the only crate that depends on GPUI, which `scripts/check-gpui-boundary.ps1` checks in CI. `app` is the Windows binary, `agent` is the Linux binary, and both link the same core crates.
+- **Workspace layout:** one Cargo workspace. `ui` is the only crate that depends on GPUI, which `scripts/check-gpui-boundary.ps1` checks in CI. `app` is the Windows binary, `agent` is the Linux binary, `bench` is the benchmark harness (a Windows driver and a Linux sampler), and the app and the agent link the same core crates.
+
+## Baselines and targets
+
+VS Code 1.150.0 was measured in P04 with `crates/bench` (method in `docs/reference/benchmarks.md`) on three projects: a C#, PHP and TypeScript repo of 1.4k files opened in WSL through Remote-WSL; a TypeScript monorepo of 1.7k files on Windows, with `node_modules`; and this repo (Rust) on Windows. Each opened one source file. "Bare" is VS Code with its built-in extensions and the WSL extension; "daily" adds my everyday extensions (`eamodio.gitlens`, `editorconfig.editorconfig`, `ms-azuretools.vscode-containers`, `ms-vscode-remote.remote-containers`, `oxc.oxc-vscode`, `vscode-icons-team.vscode-icons`). Memory is private memory of the editor's own processes (private bytes on Windows, PSS in WSL); language servers are counted apart.
+
+Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windows 11 build 26300, WSL VM with 7 GB. **These are rough numbers.** The run was shortened to the minimum (3 startups after a warm-up, one idle run of 1 minute after 1 minute to settle), and Chrome, Docker Desktop and a second VS Code were running. Re-measure with the defaults in `benchmarks.md` (10 startups, 3 idle runs of 5 minutes) before a phase depends on the exact figures.
+
+**VS Code 1.150.0** (startup: median and range; idle: one run)
+
+| Project · setup | Startup to window (ms) | VS Code startup (ms) | Editor idle memory (MiB) | Editor peak (MiB) | Language servers (MiB) | Editor idle CPU (% of a core) | Language servers CPU (% of a core) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| WSL repo · bare | 9408 (7612–12382) | 21508 | 1548 | 1585 | 674 | 5.55 | 1.45 |
+| WSL repo · daily | 7989 (7085–16273) | 15571 | 1859 | 1910 | 849 | 8.56 | 1.07 |
+| TypeScript monorepo · bare | 7823 (7445–17607) | 6116 | 1216 | 1232 | 451 | 3.47 | 0.03 |
+| TypeScript monorepo · daily | 9284 (7259–10420) | 7127 | 1363 | 1381 | 750 | 3.92 | 0.00 |
+| This repo · bare | 7728 (7703–7790) | 6128 | 1118 | 1135 | 0 | 2.39 | 0.00 |
+| This repo · daily | 9212 (7525–9245) | 6990 | 1202 | 1250 | 0 | 2.80 | 0.00 |
+| Our app today (empty window) | 360 (327–556) | – | 56 | 56 | – | 0.72 | – |
+
+For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
+
+**Targets.** Against bare VS Code on the same project: idle editor memory at most 25 %, idle editor CPU at most 25 %, startup to window at most 50 %. Language servers are measured, with no target.
+
+| Project | Editor idle memory (MiB) | Editor idle CPU (% of a core) | Startup to window (ms) |
+| --- | ---: | ---: | ---: |
+| WSL repo | ≤ 387 | ≤ 1.38 | ≤ 4700 |
+| TypeScript monorepo | ≤ 304 | ≤ 0.86 | ≤ 3910 |
+| This repo | ≤ 279 | ≤ 0.59 | ≤ 3860 |
+
+Phases that touch rendering, files or memory re-run the benchmarks and compare with this table. For the WSL project the target covers the app and the agent together. Today's empty window already idles at 0.72 % of a core, above this repo's CPU target. A likely suspect is GPUI's default 33 ms frame interval for inactive windows (`WindowOptions::inactive_frame_interval`); worth checking in P05.
 
 ## Phased roadmap
 
@@ -309,7 +339,7 @@ The 10 milestones above break into 66 small phases of roughly 1 to 3 weeks each.
 - Ships with its tests. A ported feature ports the matching VS Code tests where they exist.
 - Leaves `main` usable. Unfinished features hide behind a setting or Cargo feature, never a broken build.
 - Updates this document when it changes a design decision.
-- Is measured: phases that touch rendering, files or memory re-run the Phase 4 benchmarks.
+- Is measured: phases that touch rendering, files or memory re-run the P04 benchmarks (`docs/reference/benchmarks.md`) and compare with Baselines and targets.
 
 ### M0 · Setup
 
@@ -452,7 +482,7 @@ The biggest risk is scope. This is a solo side project, while Zed has had a fund
 - [ ] Confirm the five recommended additions (go to definition and references, rename, multi-cursor, status bar, snippets)
 - [ ] List of extensions I actually use, to scope the `vscode` API work
 - [ ] AI layer requirements
-- [ ] Memory and CPU targets, set from Phase 0 measurements
+- [x] Memory and CPU targets: set in P04, see Baselines and targets
 - [ ] Licence for the project (MIT/Apache-2.0 keeps borrowing from rscode simple)
 - [ ] `ropey` or a custom sum-tree for the buffer
 - [ ] `alacritty_terminal` or libghostty-vt for the terminal
@@ -482,7 +512,7 @@ Everything is Rust, built on GPUI for the UI, tokio for I/O, tree-sitter for syn
 | Webviews | `wry` (WebView2 on Windows) | Child webview inside the GPUI window; only created on demand |
 | Markdown preview | `pulldown-cmark` | Rendered natively in GPUI |
 | Images | `image` | Image preview and icons |
-| Allocator | `mimalloc` | Adopt only if P04 benchmarks show a win |
+| Allocator | `mimalloc` | Adopt only if `crates/bench` shows a win once the editor holds real files (P12); an empty window cannot show one |
 
 ### Core and concurrency
 
@@ -566,7 +596,7 @@ Everything is Rust, built on GPUI for the UI, tokio for I/O, tree-sitter for syn
 | Test runner | `cargo-nextest` |  |
 | Snapshot tests | `insta` | Rendering, parsing and protocol outputs |
 | Property tests | `proptest` | Buffer edits, undo, path translation |
-| Benchmarks | `divan` or `criterion` | Plus the P04 whole-app harness |
+| Benchmarks | `divan` or `criterion` | Plus `crates/bench`, the whole-app harness from P04 |
 | Profiling | Tracy (`tracing-tracy`), `dhat` for heap, Windows Performance Analyzer |  |
 | CI | GitHub Actions, `Swatinem/rust-cache` | Windows and Ubuntu runners |
 | Installer and updates | Velopack | Installer, delta updates, Rust SDK |
