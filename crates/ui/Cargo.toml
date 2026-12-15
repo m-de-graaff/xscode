@@ -9,3 +9,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
