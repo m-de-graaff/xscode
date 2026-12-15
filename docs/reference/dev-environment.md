@@ -11,6 +11,7 @@ How to set up this Windows machine to build the app and the agent.
 | Rust | 1.100.1 | Pinned; GPUI needs the latest stable Rust |
 | Zig | 0.17.1 | Linker for the Linux agent |
 | `cargo-zigbuild` | 0.25.0 | Cross-compiles the agent to static musl from Windows |
+| `cargo-deny` | 0.22.2 | Licence, source and advisory checks (`deny.toml`); same version as CI |
 
 Install on a new machine:
 
@@ -19,6 +20,7 @@ winget install --id Rustlang.Rustup -e --source winget
 winget install --id zig.zig -e --source winget
 rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc,x86_64-unknown-linux-musl
 cargo install --locked cargo-zigbuild --version 0.25.0
+cargo install --locked cargo-deny --version 0.22.2
 ```
 
 Visual Studio Build Tools needs the "Desktop development with C++" workload with a Windows 11 SDK.
@@ -62,6 +64,35 @@ wsl -d Ubuntu-26.04 -- /mnt/d/repos/xscode/target/x86_64-unknown-linux-musl/debu
 
 Always pass `-d Ubuntu-26.04`: the default distro is `docker-desktop`. Never build from `/mnt/d`
 inside WSL.
+
+## Checks and CI
+
+Run these before pushing; CI runs the same commands (`.github/workflows/ci.yml`):
+
+```powershell
+cargo fmt --all --check
+pwsh -NoProfile -File scripts/check-gpui-boundary.ps1
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo deny check bans licenses sources
+```
+
+| Job | Runner | What it checks | Blocks a merge | Uncached time |
+| --- | --- | --- | --- | --- |
+| `fmt` | `ubuntu-26.04` | Formatting; only `ui` depends on GPUI | Yes | under 1 min |
+| `linux` | `ubuntu-26.04` | Clippy and tests for the UI-free crates; the musl agent builds, runs and is static | Yes | under 1 min |
+| `windows` | `windows-2025-vs2026` | Clippy and tests for the whole workspace | Yes | 6 min |
+| `deny` | `ubuntu-26.04` | Licences, duplicate and wildcard bans, sources | Yes | under 1 min |
+| `advisories` | `ubuntu-26.04` | Known vulnerabilities, unmaintained direct dependencies | No | under 1 min |
+
+`advisories` does not block because the advisory database changes without any change of ours.
+When it is red, upgrade the crate, or add an `ignore` entry with a reason to `deny.toml`.
+
+Actions are pinned to commit SHAs. To upgrade one, look up the new tag's SHA with
+`gh api repos/<owner>/<repo>/commits/<tag> --jq .sha` and update the SHA and the comment together.
+
+Flaky tests: a test that fails intermittently is marked `#[ignore = "flaky: <link to issue>"]`
+within a day and fixed or deleted within two weeks. Never add retries to a job.
 
 ## Measured on 2026-12-15
 
