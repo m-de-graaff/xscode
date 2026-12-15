@@ -1,8 +1,8 @@
 //! Window, rendering, input and layout. The only crate that depends on GPUI.
 
 use gpui::{
-    App, Bounds, Context, SharedString, Window, WindowBounds, WindowOptions, div, prelude::*, px,
-    rgb, size,
+    App, Bounds, Context, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 
@@ -31,6 +31,11 @@ pub fn run() {
         let window = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // The benchmark harness (crates/bench) finds the window by this title.
+                titlebar: Some(TitlebarOptions {
+                    title: Some("xscode".into()),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
             |_, cx| {
