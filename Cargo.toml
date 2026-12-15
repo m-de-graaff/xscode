@@ -16,6 +16,7 @@ gpui = "0.3.0"
 gpui_platform = "0.3.0"
 # Workspace crates. Add one here when another crate first depends on it.
 ui = { path = "crates/ui" }
+state = { path = "crates/state" }
 
 [workspace.lints.rust]
 # A crate that needs unsafe (Windows APIs, PTYs) allows it at the module that uses it, with a
