@@ -43,6 +43,30 @@ enum Command {
         #[arg(long, default_value_t = 1)]
         warmup: u32,
     },
+    /// Launch each scenario, let it settle, then sample its memory and CPU (Windows only).
+    Idle {
+        #[command(flatten)]
+        common: Common,
+        #[arg(long, default_value_t = 3)]
+        runs: u32,
+        /// Runs before the measured ones; not recorded.
+        #[arg(long, default_value_t = 0)]
+        warmup: u32,
+        /// Seconds to wait after the window shows.
+        #[arg(long, default_value_t = 120)]
+        settle: u64,
+        /// Seconds to sample for.
+        #[arg(long, default_value_t = 300)]
+        window: u64,
+        /// Seconds between samples.
+        #[arg(long, default_value_t = 5)]
+        interval: u64,
+    },
+    /// Print a results file as the Markdown table for the design document.
+    Report {
+        /// A results file written by `startup` or `idle`.
+        results: PathBuf,
+    },
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -116,8 +140,31 @@ fn main() -> Result<()> {
                 bench::run::startup(&scenario, &options)?;
             }
         }
+        #[cfg(windows)]
+        Command::Idle {
+            common,
+            runs,
+            warmup,
+            settle,
+            window,
+            interval,
+        } => {
+            let options = common.options(runs, warmup);
+            let idle = bench::run::IdleOptions {
+                settle: Duration::from_secs(settle),
+                window: Duration::from_secs(window),
+                interval: Duration::from_secs(interval),
+            };
+            for scenario in common.scenarios()? {
+                bench::run::idle(&scenario, &options, &idle)?;
+            }
+        }
+        Command::Report { results } => {
+            let text = std::fs::read_to_string(&results)?;
+            print!("{}", bench::report::markdown(&bench::record::parse(&text)?));
+        }
         #[cfg(not(windows))]
-        Command::Windows { .. } | Command::Startup { .. } => {
+        Command::Windows { .. } | Command::Startup { .. } | Command::Idle { .. } => {
             anyhow::bail!("this command runs on Windows only");
         }
     }

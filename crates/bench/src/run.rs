@@ -224,3 +224,112 @@ fn wsl_bash(wsl: &Wsl, script: &str) -> Result<()> {
 fn millis(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
+
+pub struct IdleOptions {
+    /// Wait after the window shows, so startup work (indexing, extension activation) is over.
+    pub settle: Duration,
+    /// How long to sample for.
+    pub window: Duration,
+    /// Time between samples.
+    pub interval: Duration,
+}
+
+pub fn idle(s: &Scenario, o: &Options, i: &IdleOptions) -> Result<()> {
+    for n in 0..o.warmup + o.runs {
+        let run = (n + 1).saturating_sub(o.warmup);
+        let mut launched = launch(s)?;
+        let measured = measure_idle(s, &mut launched, o.timeout, i, run);
+        stop(s, &mut launched)?;
+        let rec = measured?;
+        if n < o.warmup {
+            eprintln!("{} idle warm-up {} done", s.name, n + 1);
+        } else {
+            record::append(&o.out, &rec)?;
+            eprintln!("{} idle {run}/{}: {rec:?}", s.name, o.runs);
+        }
+        sleep(o.cooldown);
+    }
+    Ok(())
+}
+
+struct Sample {
+    windows: Vec<Proc>,
+    wsl: Vec<Proc>,
+}
+
+fn take(s: &Scenario, root: u32) -> Result<Sample> {
+    let windows = procs::descendants(&procs::snapshot()?, &[root]);
+    let wsl = match &s.wsl {
+        Some(w) => wsl_sample(w)?,
+        None => Vec::new(),
+    };
+    Ok(Sample { windows, wsl })
+}
+
+fn measure_idle(
+    s: &Scenario,
+    l: &mut Launched,
+    timeout: Duration,
+    i: &IdleOptions,
+    run: u32,
+) -> Result<Record> {
+    wait_for_window(s, l, timeout)?;
+    sleep(i.settle);
+    let root = l.child.id();
+    let first = take(s, root)?;
+    let started = Instant::now();
+    let mut windows = vec![procs::totals(&first.windows)];
+    let mut wsl = vec![procs::totals(&first.wsl)];
+    let mut last = None;
+    while started.elapsed() < i.window {
+        sleep(i.interval);
+        let sample = take(s, root)?;
+        windows.push(procs::totals(&sample.windows));
+        wsl.push(procs::totals(&sample.wsl));
+        last = Some(sample);
+    }
+    let window_ms = millis(started.elapsed());
+    let last = last.context("the idle window is shorter than one interval")?;
+    let cpu =
+        procs::cpu_delta(&first.windows, &last.windows) + procs::cpu_delta(&first.wsl, &last.wsl);
+    let editor_private_peak = windows
+        .iter()
+        .zip(&wsl)
+        .map(|(w, l)| w.editor_private + l.editor_private)
+        .max()
+        .unwrap_or(0);
+    Ok(Record::Idle {
+        scenario: s.name.clone(),
+        run,
+        window_ms,
+        samples: u32::try_from(windows.len()).unwrap_or(u32::MAX),
+        windows: procs::mean(&windows),
+        wsl: s.wsl.as_ref().map(|_| procs::mean(&wsl)),
+        editor_private_peak,
+        cpu,
+    })
+}
+
+/// Runs `bench sample` inside the distro and reads its JSON.
+fn wsl_sample(w: &Wsl) -> Result<Vec<Proc>> {
+    let out = Command::new("wsl.exe")
+        .args([
+            "-d",
+            w.distro.as_str(),
+            "--exec",
+            w.sampler.as_str(),
+            "sample",
+            "--matches",
+            w.matches.as_str(),
+        ])
+        .output()
+        .context("cannot run wsl.exe")?;
+    if !out.status.success() {
+        bail!(
+            "the WSL sampler failed in {}: {}",
+            w.distro,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    serde_json::from_slice(&out.stdout).context("the WSL sampler did not print process JSON")
+}
