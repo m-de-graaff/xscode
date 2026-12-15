@@ -6,7 +6,7 @@ use std::ops::Add;
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, ThreadKind, UpdateKind};
 
 use crate::classify::{Category, classify};
 
@@ -42,6 +42,8 @@ pub fn snapshot() -> anyhow::Result<Vec<Proc>> {
     Ok(sys
         .processes()
         .values()
+        // On Linux sysinfo also lists each thread, with its whole process's memory and command.
+        .filter(|p| p.thread_kind() != Some(ThreadKind::Userland))
         .map(|p| {
             let pid = p.pid().as_u32();
             Proc {
@@ -427,5 +429,32 @@ mod tests {
         );
         assert!(after.cmd.contains("bench"), "{}", after.cmd);
         assert!(!after.exe.is_empty());
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use std::time::Duration;
+
+    use super::snapshot;
+
+    /// sysinfo lists every Linux thread as a process too, with the whole process's memory.
+    /// Counting those would multiply a process's memory by its thread count.
+    #[test]
+    fn threads_are_not_listed_as_processes() {
+        let threads: Vec<_> = (0..3)
+            .map(|_| std::thread::spawn(|| std::thread::sleep(Duration::from_secs(2))))
+            .collect();
+        std::thread::sleep(Duration::from_millis(200));
+        let procs = snapshot().unwrap();
+        let me = procs
+            .iter()
+            .find(|p| p.pid == std::process::id())
+            .expect("own process listed");
+        let copies = procs.iter().filter(|p| p.cmd == me.cmd).count();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(copies, 1, "this process is listed {copies} times");
     }
 }
