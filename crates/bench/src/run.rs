@@ -33,7 +33,7 @@ struct Launched {
 
 pub fn startup(s: &Scenario, o: &Options) -> Result<()> {
     for i in 0..o.warmup + o.runs {
-        let mut launched = launch(s)?;
+        let mut launched = launch(s, s.vscode_timers)?;
         let measured = measure_startup(s, &mut launched, o.timeout);
         stop(s, &mut launched)?;
         let (window, ellapsed) = measured?;
@@ -72,7 +72,9 @@ fn measure_startup(
     Ok((window, ellapsed))
 }
 
-fn launch(s: &Scenario) -> Result<Launched> {
+/// `timers` passes VS Code's `--prof-append-timers`, which makes VS Code exit once it has written
+/// them (startupTimings.ts), so only startup runs may ask for it.
+fn launch(s: &Scenario, timers: bool) -> Result<Launched> {
     let before = procs::snapshot()?;
     if let Some(p) = running(&before, &s.exe).first() {
         bail!(
@@ -91,7 +93,7 @@ fn launch(s: &Scenario) -> Result<Launched> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let timers = if s.vscode_timers {
+    let timers = if timers {
         let path = std::env::temp_dir().join(format!("bench-timers-{}.txt", std::process::id()));
         match std::fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -237,7 +239,7 @@ pub struct IdleOptions {
 pub fn idle(s: &Scenario, o: &Options, i: &IdleOptions) -> Result<()> {
     for n in 0..o.warmup + o.runs {
         let run = (n + 1).saturating_sub(o.warmup);
-        let mut launched = launch(s)?;
+        let mut launched = launch(s, false)?;
         let measured = measure_idle(s, &mut launched, o.timeout, i, run);
         stop(s, &mut launched)?;
         let rec = measured?;
@@ -259,6 +261,9 @@ struct Sample {
 
 fn take(s: &Scenario, root: u32) -> Result<Sample> {
     let windows = procs::descendants(&procs::snapshot()?, &[root]);
+    if windows.is_empty() {
+        bail!("{} exited during the idle measurement", s.exe.display());
+    }
     let wsl = match &s.wsl {
         Some(w) => wsl_sample(w)?,
         None => Vec::new(),
