@@ -23,8 +23,9 @@
       "args": [
         "--user-data-dir", "D:\\bench\\profiles\\bare\\user-data",
         "--extensions-dir", "D:\\bench\\profiles\\bare\\extensions",
-        "--folder-uri", "vscode-remote://wsl+Ubuntu-26.04/home/user/project",
-        "--file-uri", "vscode-remote://wsl+Ubuntu-26.04/home/user/project/src/main.ts"
+        "--remote", "wsl+Ubuntu-26.04",
+        "/home/user/project",
+        "/home/user/project/src/main.ts"
       ],
       "title": "project",
       "vscode_timers": true,

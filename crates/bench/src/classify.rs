@@ -26,6 +26,8 @@ const LANGUAGE_SERVER_MARKERS: &[&str] = &[
     "intelephense",
     "omnisharp",
     "roslyn",
+    // Linters and formatters run as servers, such as `oxlint --lsp` and `oxfmt --lsp`.
+    " --lsp",
 ];
 
 pub fn classify(cmd: &str) -> Category {
@@ -54,6 +56,16 @@ mod tests {
     fn built_in_json_server_is_a_language_server() {
         let cmd = "/home/u/.vscode-server/bin/c1c08d4b/node /home/u/.vscode-server/bin/c1c08d4b/extensions/json-language-features/server/dist/node/jsonServerMain --node-ipc --clientProcessId=12";
         assert_eq!(classify(cmd), Category::LanguageServer);
+    }
+
+    #[test]
+    fn tools_started_with_lsp_flag_are_language_servers() {
+        for cmd in [
+            "node /home/u/project/node_modules/.bin/oxlint --lsp",
+            "node /home/u/project/node_modules/.bin/oxfmt --lsp",
+        ] {
+            assert_eq!(classify(cmd), Category::LanguageServer, "{cmd}");
+        }
     }
 
     #[test]
