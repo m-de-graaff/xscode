@@ -1367,6 +1367,9 @@ impl WindowsWindowInner {
 
     fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
         self.state.direct_manipulation.on_pointer_hit_test(wparam);
+        // xscode: a touchpad gesture may be starting; DirectManipulation is only pumped in
+        // draw_window, so ask for a frame (frame_demand.rs).
+        self.state.frame_demand.wake();
         None
     }
 
@@ -1389,6 +1392,11 @@ impl WindowsWindowInner {
         let mut request_frame = self.state.callbacks.request_frame.take()?;
 
         self.state.direct_manipulation.update();
+        // xscode: a running or coasting gesture needs `update` again at the next vsync, whether
+        // or not GPUI draws anything (frame_demand.rs).
+        if self.state.direct_manipulation.is_gesture_active() {
+            self.state.frame_demand.wake();
+        }
 
         let events = self.state.direct_manipulation.drain_events();
         if !events.is_empty() {
