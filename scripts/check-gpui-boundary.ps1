@@ -13,7 +13,7 @@ Prints OK and exits 0, or one FAIL line per problem and exits 1.
 $ErrorActionPreference = 'Stop'
 $gpuiCrates = @('gpui', 'gpui_platform')
 # Keep in step with the Global Constraints of the P03 plan and the CI linux job.
-$uiFree = @('agent', 'ai', 'backend', 'buffer', 'editor', 'exthost', 'fuzzy', 'git',
+$uiFree = @('agent', 'ai', 'backend', 'bench', 'buffer', 'editor', 'exthost', 'fuzzy', 'git',
     'lsp', 'search', 'syntax', 'terminal', 'theme')
 
 $json = cargo metadata --format-version 1 --no-deps --locked
