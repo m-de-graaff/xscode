@@ -1,0 +1,136 @@
+//! The main window's root view: the workbench regions, empty for now.
+
+use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px, rgb};
+
+use crate::colors;
+use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes, TITLE_BAR_HEIGHT};
+
+pub struct Shell;
+
+impl Shell {
+    pub fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
+        Self
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        let sizes = Sizes::for_window(viewport.width.as_f32(), viewport.height.as_f32());
+
+        let title_bar = div()
+            .debug_selector(|| "title-bar".into())
+            .flex_none()
+            .w_full()
+            .h(px(TITLE_BAR_HEIGHT))
+            .bg(rgb(colors::TITLE_BAR_BG))
+            .border_b_1()
+            .border_color(rgb(colors::BORDER));
+        let activity_bar = div()
+            .debug_selector(|| "activity-bar".into())
+            .flex_none()
+            .w(px(ACTIVITY_BAR_WIDTH))
+            .h_full()
+            .bg(rgb(colors::ACTIVITY_BAR_BG))
+            .border_r_1()
+            .border_color(rgb(colors::BORDER));
+        let side_bar = div()
+            .debug_selector(|| "side-bar".into())
+            .flex_none()
+            .w(px(sizes.side_bar_width))
+            .h_full()
+            .bg(rgb(colors::SIDE_BAR_BG))
+            .border_r_1()
+            .border_color(rgb(colors::BORDER));
+        let editor_area = div()
+            .debug_selector(|| "editor-area".into())
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .bg(rgb(colors::EDITOR_BG));
+        let panel = div()
+            .debug_selector(|| "panel".into())
+            .flex_none()
+            .w_full()
+            .h(px(sizes.panel_height))
+            .bg(rgb(colors::PANEL_BG))
+            .border_t_1()
+            .border_color(rgb(colors::BORDER));
+        let status_bar = div()
+            .debug_selector(|| "status-bar".into())
+            .flex_none()
+            .w_full()
+            .h(px(STATUS_BAR_HEIGHT))
+            .bg(rgb(colors::STATUS_BAR_BG))
+            .border_t_1()
+            .border_color(rgb(colors::BORDER));
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(colors::EDITOR_BG))
+            .child(title_bar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_row()
+                    .child(activity_bar)
+                    .child(side_bar)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(editor_area)
+                            .child(panel),
+                    ),
+            )
+            .child(status_bar)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, point, px, size};
+
+    use super::*;
+
+    fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
+        cx.debug_bounds(name)
+            .unwrap_or_else(|| panic!("no element {name}"))
+    }
+
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    }
+
+    #[gpui::test]
+    fn regions_have_vs_code_default_sizes(cx: &mut TestAppContext) {
+        let (_shell, cx) = cx.add_window_view(Shell::new);
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        cx.run_until_parked();
+
+        // 800 high: title 35, status 22, so 743 in between; panel 800 / 3 = 266.
+        assert_eq!(bounds(cx, "title-bar"), rect(0.0, 0.0, 1200.0, 35.0));
+        assert_eq!(bounds(cx, "activity-bar"), rect(0.0, 35.0, 48.0, 743.0));
+        assert_eq!(bounds(cx, "side-bar"), rect(48.0, 35.0, 300.0, 743.0));
+        assert_eq!(bounds(cx, "editor-area"), rect(348.0, 35.0, 852.0, 477.0));
+        assert_eq!(bounds(cx, "panel"), rect(348.0, 512.0, 852.0, 266.0));
+        assert_eq!(bounds(cx, "status-bar"), rect(0.0, 778.0, 1200.0, 22.0));
+    }
+
+    #[gpui::test]
+    fn side_bar_and_panel_follow_the_window_size(cx: &mut TestAppContext) {
+        let (_shell, cx) = cx.add_window_view(Shell::new);
+        cx.simulate_resize(size(px(1000.0), px(600.0)));
+        cx.run_until_parked();
+
+        assert_eq!(bounds(cx, "side-bar").size.width, px(250.0));
+        assert_eq!(bounds(cx, "panel").size.height, px(200.0));
+    }
+}
