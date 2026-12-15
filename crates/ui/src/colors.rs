@@ -9,3 +9,12 @@ pub const EDITOR_BG: u32 = 0x1f1f1f; // editor.background
 pub const PANEL_BG: u32 = 0x181818; // panel.background
 pub const STATUS_BAR_BG: u32 = 0x181818; // statusBar.background
 pub const BORDER: u32 = 0x2b2b2b; // titleBar/activityBar/sideBar/panel/statusBar.border
+
+pub const TITLE_BAR_INACTIVE_BG: u32 = 0x1f1f1f; // titleBar.inactiveBackground
+pub const TITLE_BAR_FG: u32 = 0xcccccc; // titleBar.activeForeground
+pub const TITLE_BAR_INACTIVE_FG: u32 = 0x9d9d9d; // titleBar.inactiveForeground
+
+/// Caption buttons as Windows 11 draws them on a dark title bar.
+pub const CAPTION_HOVER_BG: u32 = 0xffffff1a; // white at 10 %, 0xRRGGBBAA for gpui::rgba
+pub const CAPTION_CLOSE_HOVER_BG: u32 = 0xc42b1c;
+pub const CAPTION_CLOSE_HOVER_FG: u32 = 0xffffff;
