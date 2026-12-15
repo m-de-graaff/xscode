@@ -1,0 +1,4 @@
+# rust-lld links much faster than MSVC's link.exe. It still uses the MSVC
+# libraries and the Windows SDK from Build Tools 2022.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
