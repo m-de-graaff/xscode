@@ -11,13 +11,21 @@ every vsync, so an idle window costs a `WM_PAINT` and a UI-thread wake-up 60+ ti
 GPUI's macOS backend pauses instead after a tick in which GPUI neither presented nor asked for a
 frame, and wakes through `PlatformWindow::frame_waker`. This patch does the same on Windows:
 
-- `src/frame_demand.rs` (new): `FrameDemand` per window; the vsync thread's registration and
+- `src/frame_demand.rs` (new): `FrameDemand` per window; the vsync thread's registration (by
+  the spawning code, so a late-starting old thread can't take over after a GPU restart) and
   wake-up.
 - `src/window.rs`: `WindowsWindowState::frame_demand`; `frame_waker()` implemented;
   `draw()` records a presented frame.
 - `src/platform.rs`: `TrackedWindow::demand`; the vsync thread ticks only windows that want
   frames and sleeps (250 ms poll) when none do; stopping it unparks it.
-- `src/events.rs`: a deferred re-entrant draw asks for a frame.
+- `src/events.rs`: a deferred re-entrant draw asks for a frame. A touchpad pointer hit test asks
+  for a frame, and so does each draw while a gesture runs or coasts: DirectManipulation is only
+  pumped in `draw_window`, which upstream reached every vsync.
+- `src/direct_manipulation.rs`: tracks whether a gesture is running or coasting.
+
+While every window is idle, the vsync thread wakes every 250 ms instead of every vsync. Two
+upstream checks run at that pace then: presentability (minimized, hidden or cloaked), reported to
+GPUI's visibility observers up to 250 ms late (rendering does not wait on it), and device loss.
 
 Every changed place is marked with an `xscode:` comment.
 

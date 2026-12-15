@@ -52,9 +52,11 @@ impl FrameDemand {
 /// which exits at its next tick.
 static VSYNC_THREAD: Mutex<Option<Thread>> = Mutex::new(None);
 
-/// Called by the vsync thread when it starts.
-pub(crate) fn register_vsync_thread() {
-    *VSYNC_THREAD.lock().unwrap_or_else(|err| err.into_inner()) = Some(std::thread::current());
+/// Called by the code that spawns the vsync thread, with its handle, right after spawning it.
+/// Not by the thread itself: after a quick detach and attach, an old thread that starts late
+/// would replace the new one, then exit.
+pub(crate) fn register_vsync_thread(thread: Thread) {
+    *VSYNC_THREAD.lock().unwrap_or_else(|err| err.into_inner()) = Some(thread);
 }
 
 /// Wakes the vsync thread if it sleeps. Cheap when it doesn't: `unpark` only sets a token.
@@ -97,14 +99,14 @@ mod tests {
 
     #[test]
     fn a_wake_unparks_the_vsync_thread() {
-        let (registered, wait) = std::sync::mpsc::channel();
+        let (started, wait) = std::sync::mpsc::channel();
         let thread = std::thread::spawn(move || {
-            register_vsync_thread();
-            registered.send(()).unwrap();
+            started.send(()).unwrap();
             let start = Instant::now();
             std::thread::park_timeout(Duration::from_secs(10));
             start.elapsed()
         });
+        register_vsync_thread(thread.thread().clone());
         wait.recv().unwrap();
         FrameDemand::default().wake();
         assert!(thread.join().unwrap() < Duration::from_secs(5));

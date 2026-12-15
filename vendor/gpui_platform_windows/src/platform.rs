@@ -473,11 +473,9 @@ impl WindowsPlatform {
         let validation_number = self.inner.validation_number;
         let all_windows = Arc::downgrade(&self.raw_window_handles);
 
-        std::thread::Builder::new()
+        let vsync_thread = std::thread::Builder::new()
             .name("VSyncProvider".to_owned())
             .spawn(move || {
-                // xscode: frame_demand.rs wakes this thread when a window wants frames.
-                register_vsync_thread();
                 let vsync_provider = VSyncProvider::new();
                 loop {
                     let signal_source = vsync_provider.wait_for_vsync();
@@ -532,6 +530,8 @@ impl WindowsPlatform {
                 }
             })
             .unwrap();
+        // xscode: frame_demand.rs wakes this thread when a window wants frames.
+        register_vsync_thread(vsync_thread.thread().clone());
     }
 }
 
