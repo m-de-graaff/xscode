@@ -1,0 +1,43 @@
+{
+  "scenarios": [
+    {
+      "name": "xscode-app",
+      "exe": "D:\\repos\\xscode\\target\\release\\app.exe",
+      "title": "xscode"
+    },
+    {
+      "name": "local-project/bare",
+      "exe": "D:\\bench\\vscode-1.150.0\\Code.exe",
+      "args": [
+        "--user-data-dir", "D:\\bench\\profiles\\bare\\user-data",
+        "--extensions-dir", "D:\\bench\\profiles\\bare\\extensions",
+        "C:\\path\\to\\project",
+        "C:\\path\\to\\project\\src\\main.ts"
+      ],
+      "title": "project",
+      "vscode_timers": true
+    },
+    {
+      "name": "wsl-project/bare",
+      "exe": "D:\\bench\\vscode-1.150.0\\Code.exe",
+      "args": [
+        "--user-data-dir", "D:\\bench\\profiles\\bare\\user-data",
+        "--extensions-dir", "D:\\bench\\profiles\\bare\\extensions",
+        "--folder-uri", "vscode-remote://wsl+Ubuntu-26.04/home/user/project",
+        "--file-uri", "vscode-remote://wsl+Ubuntu-26.04/home/user/project/src/main.ts"
+      ],
+      "title": "project",
+      "vscode_timers": true,
+      "wsl": {
+        "distro": "Ubuntu-26.04",
+        "sampler": "/home/user/.cache/xscode-bench/bench",
+        "matches": ".vscode-server/",
+        "before": [
+          "pkill -f '[.]vscode-server/bin/' || true",
+          "ln -sfn extensions-bare ~/.vscode-server/extensions"
+        ],
+        "after": ["pkill -f '[.]vscode-server/bin/' || true"]
+      }
+    }
+  ]
+}

@@ -3,4 +3,11 @@
 
 pub mod classify;
 pub mod procs;
+pub mod record;
+#[cfg(windows)]
+pub mod run;
+pub mod scenario;
 pub mod stats;
+pub mod vscode;
+#[cfg(windows)]
+pub mod window;
