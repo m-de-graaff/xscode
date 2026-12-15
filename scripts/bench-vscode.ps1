@@ -13,9 +13,17 @@ Safe to run again: it keeps the download and reinstalls the extensions.
 #>
 param(
     [string]$Root = 'D:\bench',
-    [string[]]$DailyExtensions = @(code --list-extensions)
+    # Defaults to the extensions of the VS Code on PATH.
+    [string[]]$DailyExtensions
 )
 $ErrorActionPreference = 'Stop'
+if (-not $PSBoundParameters.ContainsKey('DailyExtensions')) {
+    $null = Get-Command code -ErrorAction Stop
+    $DailyExtensions = @(code --list-extensions)
+    if ($LASTEXITCODE -ne 0 -or $DailyExtensions.Count -eq 0) {
+        throw 'code --list-extensions listed nothing; pass -DailyExtensions'
+    }
+}
 $version = '1.150.0'
 $vscode = Join-Path $Root "vscode-$version"
 $cli = Join-Path $vscode 'bin\code.cmd'

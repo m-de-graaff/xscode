@@ -1,6 +1,7 @@
 //! Launches an editor, times it, samples it and stops it. Windows only: the editors under test
 //! are Windows GUI programs. The WSL side is sampled by running `bench sample` in the distro.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
@@ -76,7 +77,7 @@ fn measure_startup(
 /// them (startupTimings.ts), so only startup runs may ask for it.
 fn launch(s: &Scenario, timers: bool) -> Result<Launched> {
     let before = procs::snapshot()?;
-    if let Some(p) = running(&before, &s.exe).first() {
+    if let Some(p) = running(&before, &s.exe)?.first() {
         bail!(
             "{} is already running (pid {}); close it first",
             s.exe.display(),
@@ -119,6 +120,9 @@ fn launch(s: &Scenario, timers: bool) -> Result<Launched> {
 
 fn wait_for_window(s: &Scenario, l: &mut Launched, timeout: Duration) -> Result<Duration> {
     let root = l.child.id();
+    // Owners of matching windows already seen outside the tree: another program's window can
+    // match the title too, and a full snapshot on every poll would delay detection.
+    let mut outside = HashSet::new();
     loop {
         let elapsed = l.started.elapsed();
         if elapsed > timeout {
@@ -132,7 +136,7 @@ fn wait_for_window(s: &Scenario, l: &mut Launched, timeout: Duration) -> Result<
         }
         let owners: Vec<u32> = window::visible_windows()
             .into_iter()
-            .filter(|(_, title)| title.contains(&s.title))
+            .filter(|(pid, title)| title.contains(&s.title) && !outside.contains(pid))
             .map(|(pid, _)| pid)
             .collect();
         if !owners.is_empty() {
@@ -140,6 +144,7 @@ fn wait_for_window(s: &Scenario, l: &mut Launched, timeout: Duration) -> Result<
             if tree.iter().any(|p| owners.contains(&p.pid)) {
                 return Ok(elapsed);
             }
+            outside.extend(owners);
         }
         sleep(Duration::from_millis(10));
     }
@@ -175,7 +180,7 @@ fn stop(s: &Scenario, l: &mut Launched) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let now = procs::snapshot()?;
-        let left = running(&now, &s.exe);
+        let left = running(&now, &s.exe)?;
         if left.is_empty() {
             break;
         }
@@ -199,12 +204,16 @@ fn stop(s: &Scenario, l: &mut Launched) -> Result<()> {
     Ok(())
 }
 
-fn running<'a>(procs: &'a [Proc], exe: &Path) -> Vec<&'a Proc> {
-    let exe = exe.to_string_lossy();
-    procs
+/// Matches by the canonical path, so `D:/bench/Code.exe` in a scenario still finds `D:\bench\Code.exe`.
+fn running<'a>(procs: &'a [Proc], exe: &Path) -> Result<Vec<&'a Proc>> {
+    let canonical = std::fs::canonicalize(exe)
+        .with_context(|| format!("cannot find the editor at {}", exe.display()))?;
+    let canonical = canonical.to_string_lossy();
+    let exe = canonical.strip_prefix(r"\\?\").unwrap_or(&canonical);
+    Ok(procs
         .iter()
-        .filter(|p| p.exe.eq_ignore_ascii_case(&exe))
-        .collect()
+        .filter(|p| p.exe.eq_ignore_ascii_case(exe))
+        .collect())
 }
 
 /// `--exec` keeps wsl.exe from re-parsing the script through the default shell.
@@ -260,7 +269,7 @@ struct Sample {
 }
 
 fn take(s: &Scenario, root: u32) -> Result<Sample> {
-    let windows = procs::descendants(&procs::snapshot()?, &[root]);
+    let windows = procs::without_args(procs::descendants(&procs::snapshot()?, &[root]), &s.args);
     if windows.is_empty() {
         bail!("{} exited during the idle measurement", s.exe.display());
     }
@@ -337,4 +346,31 @@ fn wsl_sample(w: &Wsl) -> Result<Vec<Proc>> {
         );
     }
     serde_json::from_slice(&out.stdout).context("the WSL sampler did not print process JSON")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_matches_the_exe_however_the_scenario_spells_it() {
+        let exe = std::env::current_exe().unwrap();
+        let me = Proc {
+            pid: 1,
+            parent: None,
+            name: String::new(),
+            exe: exe.to_string_lossy().into_owned(),
+            cmd: String::new(),
+            private_bytes: 0,
+            resident_bytes: 0,
+            cpu_ms: 0,
+            start_secs: 0,
+        };
+        let forward = PathBuf::from(exe.to_string_lossy().replace('\\', "/"));
+        assert_eq!(
+            running(std::slice::from_ref(&me), &forward).unwrap().len(),
+            1
+        );
+        assert!(running(&[me], Path::new("C:/no/such/editor.exe")).is_err());
+    }
 }

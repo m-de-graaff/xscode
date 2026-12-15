@@ -3,9 +3,11 @@
 //! appends one tab-separated line per start; field 1 is `ellapsed`, the milliseconds from
 //! `code/didStartMain` to `code/didStartWorkbench` (src/vs/workbench/services/timer/browser/timerService.ts).
 
-/// VS Code's `ellapsed` from the last line of a timers file, rounded to whole milliseconds.
+/// VS Code's `ellapsed` from the last complete line of a timers file, rounded to whole
+/// milliseconds. A line without its newline may still be being written, so it is ignored.
 pub fn ellapsed_ms(timers_file: &str) -> Option<u64> {
-    let line = timers_file
+    let complete = &timers_file[..timers_file.rfind('\n')?];
+    let line = complete
         .lines()
         .rev()
         .find(|line| !line.trim().is_empty())?;
@@ -22,6 +24,12 @@ mod tests {
         let file = "900\tCode\tc1c08d4bc3\ts1\tstandard_start\t0090ms\n\
                     1234.4\tCode\tc1c08d4bc3\ts2\tstandard_start\t0091ms\tusedHeapSize: 30\n\n";
         assert_eq!(ellapsed_ms(file), Some(1234));
+    }
+
+    #[test]
+    fn a_line_still_being_written_is_ignored() {
+        assert_eq!(ellapsed_ms("12"), None);
+        assert_eq!(ellapsed_ms("1234.4\tCode\tc1c08d4bc3\n12"), Some(1234));
     }
 
     #[test]

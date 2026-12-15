@@ -25,6 +25,8 @@ pub struct Proc {
     /// Working set on Windows, RSS on Linux.
     pub resident_bytes: u64,
     pub cpu_ms: u64,
+    /// Start time in seconds since the Unix epoch.
+    pub start_secs: u64,
 }
 
 /// Every process the current user can see.
@@ -63,6 +65,7 @@ pub fn snapshot() -> anyhow::Result<Vec<Proc>> {
                 private_bytes: private_bytes(pid, p),
                 resident_bytes: p.memory(),
                 cpu_ms: p.accumulated_cpu_time(),
+                start_secs: p.start_time(),
             }
         })
         .collect())
@@ -105,7 +108,21 @@ pub fn parse_pss_bytes(smaps_rollup: &str) -> Option<u64> {
 }
 
 /// The roots that exist, and every process descended from them.
+/// Removes the scenario's own path arguments from each command line, so a project at
+/// `C:\src\rust-analyzer` does not make the editor's main process look like a language server.
+pub fn without_args(mut procs: Vec<Proc>, args: &[String]) -> Vec<Proc> {
+    for p in &mut procs {
+        for arg in args.iter().filter(|arg| !arg.starts_with('-')) {
+            p.cmd = p.cmd.replace(arg.as_str(), "");
+        }
+    }
+    procs
+}
+
+/// A process counts as a child only if it started no earlier than its parent: Windows keeps a
+/// process's parent id after the parent exits, and that id can be reused by a newer process.
 pub fn descendants(procs: &[Proc], roots: &[u32]) -> Vec<Proc> {
+    let started: HashMap<u32, u64> = procs.iter().map(|p| (p.pid, p.start_secs)).collect();
     let mut keep: HashSet<u32> = roots
         .iter()
         .copied()
@@ -114,7 +131,9 @@ pub fn descendants(procs: &[Proc], roots: &[u32]) -> Vec<Proc> {
     loop {
         let before = keep.len();
         for p in procs {
-            if p.parent.is_some_and(|parent| keep.contains(&parent)) {
+            if p.parent
+                .is_some_and(|parent| keep.contains(&parent) && p.start_secs >= started[&parent])
+            {
                 keep.insert(p.pid);
             }
         }
@@ -259,6 +278,7 @@ mod tests {
             private_bytes,
             resident_bytes: private_bytes * 2,
             cpu_ms,
+            start_secs: 100,
         }
     }
 
@@ -279,6 +299,39 @@ mod tests {
         ];
         assert_eq!(pids(&descendants(&procs, &[1])), [1, 2, 3, 5]);
         assert_eq!(pids(&descendants(&procs, &[42])), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn a_reused_parent_pid_does_not_adopt_older_processes() {
+        // Process 7 was started by a process that has exited; Windows still lists its old parent
+        // id, 2, which now belongs to a newer process in the tree.
+        let mut older = p(7, Some(2), "unrelated", 0, 0);
+        older.start_secs = 50;
+        let procs = [
+            p(1, None, "root", 0, 0),
+            p(2, Some(1), "child", 0, 0),
+            older,
+        ];
+        assert_eq!(pids(&descendants(&procs, &[1])), [1, 2]);
+    }
+
+    #[test]
+    fn scenario_paths_do_not_make_the_editor_a_language_server() {
+        let args = [
+            "--user-data-dir".to_string(),
+            r"D:\bench\profiles\bare\user-data".to_string(),
+            r"C:\src\rust-analyzer".to_string(),
+        ];
+        let editor = p(
+            1,
+            None,
+            r"D:\bench\vscode\Code.exe --user-data-dir D:\bench\profiles\bare\user-data C:\src\rust-analyzer",
+            10,
+            0,
+        );
+        let server = p(2, Some(1), r"C:\tools\rust-analyzer.exe", 20, 0);
+        let t = totals(&without_args(vec![editor, server], &args));
+        assert_eq!((t.editor_private, t.ls_private), (10, 20));
     }
 
     #[test]
