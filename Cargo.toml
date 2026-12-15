@@ -14,3 +14,14 @@ publish = false
 # Upgrade both together, on purpose only (pre-1.0: every minor version breaks).
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
+
+[workspace.lints.rust]
+# A crate that needs unsafe (Windows APIs, PTYs) allows it at the module that uses it, with a
+# comment saying why.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+# Debug leftovers and unfinished code never reach main ("Leaves main usable").
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
