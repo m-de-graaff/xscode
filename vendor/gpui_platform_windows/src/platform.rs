@@ -45,6 +45,8 @@ struct TrackedWindow {
     /// Whether the window was presentable at the last vsync. Only the vsync
     /// thread uses it.
     presentable: AtomicBool,
+    /// xscode: whether this window wants vsync ticks (frame_demand.rs).
+    demand: Arc<FrameDemand>,
 }
 
 impl TrackedWindow {
@@ -459,6 +461,8 @@ impl WindowsPlatform {
             // Not joined: the thread can be sending this thread a message. It exits after its
             // next vsync, and drops its reference to the devices then.
             stop.store(true, Ordering::Release);
+            // xscode: a sleeping vsync thread must see the stop now (frame_demand.rs).
+            unpark_vsync_thread();
         }
         self.inner.state.graphics.borrow_mut().take();
     }
@@ -472,6 +476,8 @@ impl WindowsPlatform {
         std::thread::Builder::new()
             .name("VSyncProvider".to_owned())
             .spawn(move || {
+                // xscode: frame_demand.rs wakes this thread when a window wants frames.
+                register_vsync_thread();
                 let vsync_provider = VSyncProvider::new();
                 loop {
                     let signal_source = vsync_provider.wait_for_vsync();
@@ -485,6 +491,7 @@ impl WindowsPlatform {
                     let Some(all_windows) = all_windows.upgrade() else {
                         break;
                     };
+                    let mut ticking = false;
                     for hwnd in all_windows.read().iter() {
                         let presentable = is_window_presentable(hwnd.as_raw());
                         if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
@@ -498,6 +505,11 @@ impl WindowsPlatform {
                             }
                             .log_err();
                         }
+                        // xscode: only windows that want frames get a WM_PAINT.
+                        if !hwnd.demand.take_tick() {
+                            continue;
+                        }
+                        ticking = true;
                         if let Some(signal_at) = signal_at {
                             if presentable {
                                 hwnd.frame_signal.record(signal_at, signal_source);
@@ -512,6 +524,10 @@ impl WindowsPlatform {
                                 .ok()
                                 .log_err();
                         }
+                    }
+                    // xscode: nothing to draw; sleep until a window wants frames.
+                    if !ticking {
+                        std::thread::park_timeout(IDLE_POLL);
                     }
                 }
             })
@@ -783,6 +799,7 @@ impl Platform for WindowsPlatform {
             handle: handle.into(),
             frame_signal: window.state.frame_signal.clone(),
             presentable: AtomicBool::new(false),
+            demand: window.state.frame_demand.clone(),
         });
 
         Ok(Box::new(window))
@@ -1513,6 +1530,8 @@ impl Drop for WindowsPlatform {
     fn drop(&mut self) {
         if let Some(stop) = self.vsync_stop.borrow_mut().take() {
             stop.store(true, Ordering::Release);
+            // xscode: a sleeping vsync thread must see the stop now (frame_demand.rs).
+            unpark_vsync_thread();
         }
         unsafe {
             if let Some(notification) = self.suspend_resume_notification.borrow_mut().take() {
