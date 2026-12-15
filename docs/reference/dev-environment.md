@@ -85,7 +85,7 @@ cargo deny check bans licenses sources
 | `deny` | `ubuntu-26.04` | Licences, duplicate and wildcard bans, sources | Yes | under 1 min |
 | `advisories` | `ubuntu-26.04` | Known vulnerabilities, unmaintained direct dependencies | No | under 1 min |
 
-`advisories` does not block because the advisory database changes without any change of ours.
+`main` has a ruleset (`gh api repos/m-de-graaff/xscode/rulesets`): `fmt`, `linux`, `windows` and`n`deny` must pass on a commit before it reaches `main`, so every change goes through a PR. Force-pushes`nto `main` and deleting it are blocked.`n`n`advisories` does not block because the advisory database changes without any change of ours.
 When it is red, upgrade the crate, or add an `ignore` entry with a reason to `deny.toml`.
 
 Actions are pinned to commit SHAs. To upgrade one, look up the new tag's SHA with
