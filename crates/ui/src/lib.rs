@@ -4,9 +4,14 @@ mod colors;
 mod layout;
 mod shell;
 mod title_bar;
+mod window_state;
 
-use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui::{App, TitlebarOptions, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
+use state::StateStore;
 
 use crate::shell::Shell;
 
@@ -14,13 +19,21 @@ use crate::shell::Shell;
 /// the window by this title.
 const WINDOW_TITLE: &str = "xscode";
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunOptions {
+    /// Where state is kept. `None` means `state::default_user_data_dir()`.
+    pub user_data_dir: Option<PathBuf>,
+}
+
 /// Opens the main window and runs the event loop. Returns when the app quits.
-pub fn run() {
-    application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1200.0), px(800.0)), cx);
+pub fn run(options: RunOptions) {
+    let store = open_store(options.user_data_dir).map(Rc::new);
+    application().run(move |cx: &mut App| {
+        let (window_bounds, display_id) = window_state::initial(store.as_deref(), cx);
         let window = cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds,
+                display_id,
                 titlebar: Some(TitlebarOptions {
                     title: Some(WINDOW_TITLE.into()),
                     // Drawn by title_bar.rs. The title is still the window's text, which the
@@ -28,9 +41,15 @@ pub fn run() {
                     appears_transparent: true,
                     ..Default::default()
                 }),
+                window_min_size: Some(size(px(state::MINIMUM_SIZE.0), px(state::MINIMUM_SIZE.1))),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| Shell::new(window, cx)),
+            move |window, cx| {
+                if let Some(store) = store {
+                    window_state::save_on_close(window, cx, store);
+                }
+                cx.new(|cx| Shell::new(window, cx))
+            },
         );
         // No logger is installed yet, so a failed window must not be swallowed: say why and
         // quit, rather than keep running with no window.
@@ -43,4 +62,18 @@ pub fn run() {
         .detach();
         cx.activate(true);
     });
+}
+
+/// The state store, or `None` (the window still opens, at the default place, and nothing is
+/// saved) when there is no user data folder or the file can't be opened, for example because
+/// another instance has it open.
+fn open_store(user_data_dir: Option<PathBuf>) -> Option<StateStore> {
+    let dir = user_data_dir.or_else(state::default_user_data_dir)?;
+    match StateStore::open(&dir) {
+        Ok(store) => Some(store),
+        Err(err) => {
+            eprintln!("window placement will not be saved: {err}");
+            None
+        }
+    }
 }
