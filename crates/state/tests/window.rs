@@ -135,6 +135,23 @@ fn several_displays_pick_the_one_with_most_of_the_window() {
 }
 
 #[test]
+fn several_displays_prefer_the_saved_display_while_the_window_is_on_it() {
+    // Mixed DPI: GPUI divides each display's physical origin by that display's own scale, so
+    // logical display rectangles can overlap. A window closed on A at x=1400 overlaps the 150 %
+    // display B (logical origin 1280) more than A, but it was on A and still is.
+    let b_at_150 = Display {
+        id: Some("b".into()),
+        bounds: Rect::new(1280.0, 0.0, 1706.0, 960.0),
+        work_area: Rect::new(1280.0, 0.0, 1706.0, 933.0),
+    };
+    let state = normal(1400.0, 100.0, 1000.0, 600.0, Some("a"));
+    assert_eq!(
+        validate(&state, &[display_a(), b_at_150]).and_then(|s| s.display),
+        Some("a".to_string())
+    );
+}
+
+#[test]
 fn several_displays_reject_a_window_on_none_of_them() {
     let state = normal(5000.0, 100.0, 800.0, 600.0, Some("b"));
     assert_eq!(validate(&state, &[display_a(), display_b()]), None);
