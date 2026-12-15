@@ -28,7 +28,7 @@ impl Render for Hello {
 fn main() {
     application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(500.0), px(500.0)), cx);
-        cx.open_window(
+        let window = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
@@ -38,8 +38,16 @@ fn main() {
                     text: "xscode".into(),
                 })
             },
-        )
-        .detach_and_log_err(cx);
+        );
+        // No logger is installed yet, so a failed window must not be swallowed: say why and
+        // quit, rather than keep running with no window.
+        cx.spawn(async move |cx| {
+            if let Err(err) = window.await {
+                eprintln!("could not open the window: {err:#}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         cx.activate(true);
     });
 }

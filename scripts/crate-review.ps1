@@ -5,8 +5,11 @@ Checks crates on crates.io for maintenance and licence, as a Markdown table.
 .DESCRIPTION
 For each crate: the newest stable version, when it was released, its licence and recent
 downloads. Flags crates with no release in 12 months, no stable release, or a copyleft
-licence. Flagged rows get the verdict REVIEW; the others get keep. Verdicts are edited by
-hand afterwards, so re-running with -OutFile overwrites them.
+licence. Flagged rows get the verdict REVIEW; the others get keep.
+
+-OutFile replaces the whole file with the bare table. Write to a temporary file and paste
+the table into docs/reference/crates.md; never point -OutFile at that document, or its
+written decisions are lost.
 #>
 param(
     # Every crate named in the Tech stack section of the design document.
@@ -40,7 +43,11 @@ $rows = foreach ($name in $Crates) {
     try {
         $data = Invoke-RestMethod "https://crates.io/api/v1/crates/$name" -Headers $headers
     } catch {
-        [pscustomobject]@{ Crate = $name; Version = '-'; Released = '-'; Licence = '-'; Downloads = '-'; Flags = 'not on crates.io'; Verdict = 'REVIEW' }
+        # Only a 404 means the crate does not exist; anything else (rate limit, network,
+        # server error) must not be mistaken for that.
+        $status = $_.Exception.Response.StatusCode
+        $problem = if ($status -and [int]$status -eq 404) { 'not on crates.io' } elseif ($status) { "request failed: $([int]$status)" } else { "request failed: $($_.Exception.Message)" }
+        [pscustomobject]@{ Crate = $name; Version = '-'; Released = '-'; Licence = '-'; Downloads = '-'; Flags = $problem; Verdict = 'REVIEW' }
         continue
     }
     $crate = $data.crate
@@ -49,6 +56,10 @@ $rows = foreach ($name in $Crates) {
     if (-not $version) {
         $flags += 'no stable release'
         $version = $data.versions | Where-Object { -not $_.yanked } | Select-Object -First 1
+    }
+    if (-not $version) {
+        [pscustomobject]@{ Crate = $name; Version = '-'; Released = '-'; Licence = '-'; Downloads = $crate.recent_downloads; Flags = 'all versions yanked'; Verdict = 'REVIEW' }
+        continue
     }
     $released = [datetime]$version.created_at
     if ($released -lt $cutoff) { $flags += 'no release in 12 months' }
