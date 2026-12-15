@@ -65,6 +65,8 @@ wsl -d Ubuntu-26.04 -- /mnt/d/repos/xscode/target/x86_64-unknown-linux-musl/debu
 Always pass `-d Ubuntu-26.04`: the default distro is `docker-desktop`. Never build from `/mnt/d`
 inside WSL.
 
+Benchmarks (startup, idle memory and CPU, against VS Code) are in `docs/reference/benchmarks.md`.
+
 ## Checks and CI
 
 Run these before pushing; CI runs the same commands (`.github/workflows/ci.yml`):
