@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Mondays 06:00 UTC: picks up new advisories in weeks with no pushes.
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  fmt:
+    name: fmt
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Only ui depends on GPUI
+        shell: pwsh
+        run: ./scripts/check-gpui-boundary.ps1
+
+  linux:
+    name: linux
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # app, ui and workbench are Windows GUI crates; everything else must build on Linux.
+      - name: Clippy (UI-free crates)
+        run: cargo clippy --locked --workspace --exclude app --exclude ui --exclude workbench --all-targets -- -D warnings
+      - name: Test (UI-free crates)
+        run: cargo test --locked --workspace --exclude app --exclude ui --exclude workbench
+      - name: Build the agent as a static musl binary
+        run: cargo build --locked -p agent --target x86_64-unknown-linux-musl
+      - name: Run the agent
+        run: |
+          bin=target/x86_64-unknown-linux-musl/debug/agent
+          out=$("$bin")
+          echo "$out"
+          echo "$out" | grep -Eqx 'agent [0-9.]+ on linux x86_64'
+          file "$bin"
+          file "$bin" | grep -Eq 'static(-pie)? linked'
+
+  windows:
+    name: windows
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Clippy (whole workspace)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test (whole workspace)
+        run: cargo test --locked --workspace
+
+  deny:
+    name: deny
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-deny@0.22.2
+      - name: Licences, bans and sources
+        run: cargo deny check bans licenses sources
+
+  # Not a required check: the advisory database changes daily, so this can turn red with no
+  # change of ours. Read it, then upgrade, or ignore with a reason in deny.toml.
+  advisories:
+    name: advisories
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-deny@0.22.2
+      - name: Advisories
+        run: cargo deny check advisories
