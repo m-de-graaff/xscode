@@ -1,0 +1,226 @@
+//! Launches an editor, times it, samples it and stops it. Windows only: the editors under test
+//! are Windows GUI programs. The WSL side is sampled by running `bench sample` in the distro.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+
+use crate::procs::{self, Proc};
+use crate::record::{self, Record};
+use crate::scenario::{Scenario, Wsl};
+use crate::{vscode, window};
+
+pub struct Options {
+    pub runs: u32,
+    /// Runs before the measured ones; not recorded.
+    pub warmup: u32,
+    /// Longest wait for a window, or for VS Code's timers.
+    pub timeout: Duration,
+    /// Pause between runs.
+    pub cooldown: Duration,
+    /// Results file; records are appended.
+    pub out: PathBuf,
+}
+
+struct Launched {
+    child: Child,
+    started: Instant,
+    timers: Option<PathBuf>,
+}
+
+pub fn startup(s: &Scenario, o: &Options) -> Result<()> {
+    for i in 0..o.warmup + o.runs {
+        let mut launched = launch(s)?;
+        let measured = measure_startup(s, &mut launched, o.timeout);
+        stop(s, &mut launched)?;
+        let (window, ellapsed) = measured?;
+        let window_ms = millis(window);
+        if i < o.warmup {
+            eprintln!("{} warm-up {}: window {window_ms} ms", s.name, i + 1);
+        } else {
+            let run = i - o.warmup + 1;
+            let rec = Record::Startup {
+                scenario: s.name.clone(),
+                run,
+                window_ms,
+                vscode_ellapsed_ms: ellapsed,
+            };
+            record::append(&o.out, &rec)?;
+            eprintln!(
+                "{} startup {run}/{}: window {window_ms} ms, VS Code {ellapsed:?} ms",
+                s.name, o.runs
+            );
+        }
+        sleep(o.cooldown);
+    }
+    Ok(())
+}
+
+fn measure_startup(
+    s: &Scenario,
+    l: &mut Launched,
+    timeout: Duration,
+) -> Result<(Duration, Option<u64>)> {
+    let window = wait_for_window(s, l, timeout)?;
+    let ellapsed = match &l.timers {
+        Some(path) => Some(wait_for_timers(path, timeout)?),
+        None => None,
+    };
+    Ok((window, ellapsed))
+}
+
+fn launch(s: &Scenario) -> Result<Launched> {
+    let before = procs::snapshot()?;
+    if let Some(p) = running(&before, &s.exe).first() {
+        bail!(
+            "{} is already running (pid {}); close it first",
+            s.exe.display(),
+            p.pid
+        );
+    }
+    if let Some(wsl) = &s.wsl {
+        for script in &wsl.before {
+            wsl_bash(wsl, script)?;
+        }
+    }
+    let mut cmd = Command::new(&s.exe);
+    cmd.args(&s.args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let timers = if s.vscode_timers {
+        let path = std::env::temp_dir().join(format!("bench-timers-{}.txt", std::process::id()));
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("cannot remove {}", path.display()));
+            }
+            _ => {}
+        }
+        cmd.arg("--prof-append-timers").arg(&path);
+        Some(path)
+    } else {
+        None
+    };
+    let started = Instant::now();
+    let child = cmd
+        .spawn()
+        .with_context(|| format!("cannot start {}", s.exe.display()))?;
+    Ok(Launched {
+        child,
+        started,
+        timers,
+    })
+}
+
+fn wait_for_window(s: &Scenario, l: &mut Launched, timeout: Duration) -> Result<Duration> {
+    let root = l.child.id();
+    loop {
+        let elapsed = l.started.elapsed();
+        if elapsed > timeout {
+            bail!("no visible window titled '{}' after {timeout:?}", s.title);
+        }
+        if let Some(status) = l.child.try_wait()? {
+            bail!(
+                "{} exited ({status}) before opening a window",
+                s.exe.display()
+            );
+        }
+        let owners: Vec<u32> = window::visible_windows()
+            .into_iter()
+            .filter(|(_, title)| title.contains(&s.title))
+            .map(|(pid, _)| pid)
+            .collect();
+        if !owners.is_empty() {
+            let tree = procs::descendants(&procs::snapshot()?, &[root]);
+            if tree.iter().any(|p| owners.contains(&p.pid)) {
+                return Ok(elapsed);
+            }
+        }
+        sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_for_timers(path: &Path, timeout: Duration) -> Result<u64> {
+    let started = Instant::now();
+    loop {
+        let text = std::fs::read_to_string(path).ok();
+        if let Some(ms) = text.as_deref().and_then(vscode::ellapsed_ms) {
+            return Ok(ms);
+        }
+        if started.elapsed() > timeout {
+            bail!(
+                "VS Code wrote no startup timers to {} within {timeout:?}",
+                path.display()
+            );
+        }
+        sleep(Duration::from_millis(250));
+    }
+}
+
+fn stop(s: &Scenario, l: &mut Launched) -> Result<()> {
+    let root = l.child.id().to_string();
+    // /T ends the whole tree. It fails harmlessly when the root has already exited.
+    let _ = Command::new("taskkill")
+        .args(["/PID", root.as_str(), "/T", "/F"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    l.child.wait().context("waiting for the editor to exit")?;
+    // A child whose parent exited earlier is no longer in the tree; find it by its exe.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let now = procs::snapshot()?;
+        let left = running(&now, &s.exe);
+        if left.is_empty() {
+            break;
+        }
+        if Instant::now() > deadline {
+            bail!("{} processes of {} survived", left.len(), s.exe.display());
+        }
+        for p in left {
+            let _ = Command::new("taskkill")
+                .args(["/PID", p.pid.to_string().as_str(), "/F"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        sleep(Duration::from_millis(200));
+    }
+    if let Some(wsl) = &s.wsl {
+        for script in &wsl.after {
+            wsl_bash(wsl, script)?;
+        }
+    }
+    Ok(())
+}
+
+fn running<'a>(procs: &'a [Proc], exe: &Path) -> Vec<&'a Proc> {
+    let exe = exe.to_string_lossy();
+    procs
+        .iter()
+        .filter(|p| p.exe.eq_ignore_ascii_case(&exe))
+        .collect()
+}
+
+/// `--exec` keeps wsl.exe from re-parsing the script through the default shell.
+fn wsl_bash(wsl: &Wsl, script: &str) -> Result<()> {
+    let out = Command::new("wsl.exe")
+        .args(["-d", wsl.distro.as_str(), "--exec", "bash", "-lc", script])
+        .output()
+        .context("cannot run wsl.exe")?;
+    if !out.status.success() {
+        bail!(
+            "`{script}` failed in {}: {}",
+            wsl.distro,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
