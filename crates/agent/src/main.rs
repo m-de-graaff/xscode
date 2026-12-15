@@ -27,3 +27,5 @@ mod tests {
         assert_eq!(banner(), expected);
     }
 }
+
+fn  unused( ) {}
