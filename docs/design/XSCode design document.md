@@ -124,6 +124,7 @@ Everything above the Backend trait is identical for local and remote work. `Loca
 | `fuzzy` | Quick open and command palette matching | `nucleo` | App |
 | `exthost` | VS Code extension runtime and `vscode` API | `deno_core` (V8) | App and agent |
 | `backend` | The Backend trait, protocol, Local and Remote implementations | tokio | App and agent |
+| `state` | App state kept between runs: window placement (P05); later recent projects and the local history index | `redb` | App |
 | `agent` | The Linux binary | all core crates | WSL, SSH, containers |
 | `ai` | AI layer | to be designed | App |
 
@@ -289,7 +290,8 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | TypeScript monorepo · daily | 9284 (7259–10420) | 7127 | 1363 | 1381 | 750 | 3.92 | 0.00 |
 | This repo · bare | 7728 (7703–7790) | 6128 | 1118 | 1135 | 0 | 2.39 | 0.00 |
 | This repo · daily | 9212 (7525–9245) | 6990 | 1202 | 1250 | 0 | 2.80 | 0.00 |
-| Our app today (empty window) | 404 (391–458) | – | 56 | 56 | – | 0.72 | – |
+| Our app, P04 (empty window) | 404 (391–458) | – | 56 | 56 | – | 0.72 | – |
+| Our app, P05 (window shell, patched GPUI) | 334 (313–408) | – | 65 | 68 | – | 0.04 | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 
@@ -301,7 +303,7 @@ For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows an
 | TypeScript monorepo | ≤ 304 | ≤ 0.86 | ≤ 3910 |
 | This repo | ≤ 279 | ≤ 0.59 | ≤ 3860 |
 
-Phases that touch rendering, files or memory re-run the benchmarks and compare with this table. For the WSL project the target covers the app and the agent together. Today's empty window already idles at 0.72 % of a core, above this repo's CPU target. A likely suspect is GPUI's default 33 ms frame interval for inactive windows (`WindowOptions::inactive_frame_interval`); worth checking in P05.
+Phases that touch rendering, files or memory re-run the benchmarks and compare with this table. For the WSL project the target covers the app and the agent together. P04's empty window idled at 0.72 % of a core, above this repo's CPU target. P05 found why: GPUI's Windows backend redrew every window at every vsync, idle or not (`inactive_frame_interval` only spaces out frames a window asks for). A patched copy of `gpui_platform_windows` in `vendor/` stops the ticks while a window is idle, as GPUI's macOS backend does: the P05 window shell idles at 0.37 % without the patch and 0.04 % with it.
 
 ## Phased roadmap
 
@@ -471,7 +473,7 @@ The biggest risk is scope. This is a solo side project, while Zed has had a fund
 | --- | --- | --- |
 | `vscode` API surface is huge | Extensions break in subtle ways | Implement only what my extensions use. Run upstream's `vscode-api-tests` for the covered parts. |
 | Node compatibility in an embedded V8 | Extensions that need Node internals fail | Deno's Node-compat layer. Escape hatch: run a specific extension in a Bun child process. |
-| GPUI is young and changes quickly | Breaking upgrades | Pin a commit. Upgrade deliberately, not continuously. |
+| GPUI is young and changes quickly | Breaking upgrades | Pin a commit. Upgrade deliberately, not continuously. Keep local patches few, each documented in its PATCHES.md, and offer them upstream. |
 | Burnout or loss of momentum | Project stalls | Phase 5 ends with an editor I use daily. Every phase ends in something usable. |
 | Language servers dominate memory | Footprint goal looks missed | Measure the editor and the language servers separately. Default server settings that limit memory. |
 | WSL changes (networking modes, interop) | Agent connection breaks | Stdio transport as the fallback. Test against NAT and mirrored modes. |
@@ -506,7 +508,7 @@ Everything is Rust, built on GPUI for the UI, tokio for I/O, tree-sitter for syn
 
 | Need | Choice | Notes |
 | --- | --- | --- |
-| UI framework | **GPUI** (from the Zed repo, pinned git commit) | Apache-2.0; GPU rendering, text shaping (DirectWrite on Windows), input, focus, async executor |
+| UI framework | **GPUI** (from the Zed repo, pinned git commit) | Apache-2.0; GPU rendering, text shaping (DirectWrite on Windows), input, focus, async executor; the Windows backend is patched in `vendor/gpui_platform_windows` (see its `PATCHES.md`) |
 | Ready-made widgets | `gpui-component` | Lists, trees, inputs, popovers on GPUI; take what fits, write the rest |
 | Windows APIs | `windows` / `windows-sys` | Dialogs, ConPTY, named pipes, Hyper-V sockets, taskbar |
 | Webviews | `wry` (WebView2 on Windows) | Child webview inside the GPUI window; only created on demand |
@@ -526,7 +528,7 @@ Everything is Rust, built on GPUI for the UI, tokio for I/O, tree-sitter for syn
 | Settings files | `jsonc-parser` | JSON with comments and trailing commas, like VS Code |
 | Agent protocol | `rmp-serde` (MessagePack) over length-prefixed frames | Tolerates added fields, which keeps app and agent versions compatible |
 | App state storage | `redb` | Pure-Rust key-value store for window state, recent projects, local history index |
-| Paths and folders | `dunce`, `directories` | Clean Windows paths, standard config folders |
+| Paths and folders | `dunce` | Clean Windows paths. State lives in `%LOCALAPPDATA%\<app>` (or `--user-data-dir`), read from the environment: `directories` would bring in `option-ext` (MPL-2.0), which `deny.toml` does not allow |
 
 ### Text and syntax
 
