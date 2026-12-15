@@ -270,8 +270,8 @@ The app is built and run natively on Windows from a Dev Drive. The agent is cros
 - **Debugging and profiling:** Visual Studio or RemedyBG for breakpoints, PIX or RenderDoc for GPU frames, Windows Performance Analyzer for memory and CPU.
 - **Editing until it is usable:** regular VS Code on Windows, opening the Dev Drive folder directly (not through Remote-WSL).
 - **Dogfooding:** once the WSL agent works, the agent's own code is opened in WSL through the editor itself.
-- **CI:** GitHub Actions with `windows-latest` (app and tests) and `ubuntu-latest` (agent and the UI-free crates), from day one.
-- **Workspace layout:** one Cargo workspace. `ui` is the only crate that depends on GPUI. `app` is the Windows binary, `agent` is the Linux binary, and both link the same core crates.
+- **CI:** GitHub Actions (`.github/workflows/ci.yml`) on pinned images: `windows-2025-vs2026` (the whole workspace) and `ubuntu-26.04` (formatting, the UI-free crates, the musl agent, `cargo-deny`). Advisories are reported but do not block a merge.
+- **Workspace layout:** one Cargo workspace. `ui` is the only crate that depends on GPUI, which `scripts/check-gpui-boundary.ps1` checks in CI. `app` is the Windows binary, `agent` is the Linux binary, and both link the same core crates.
 
 ## Phased roadmap
 
@@ -470,7 +470,7 @@ Everything is Rust, built on GPUI for the UI, tokio for I/O, tree-sitter for syn
 | Agent target | `x86_64-unknown-linux-musl` (plus `aarch64` later) | Static binary, built with `cargo-zigbuild` |
 | Linker | `rust-lld` | Much faster links on Windows |
 | Build cache | `sccache` | Optional, helps CI most |
-| Licence and advisory checks | `cargo-deny` | Blocks GPL dependencies and known vulnerabilities |
+| Licence and advisory checks | `cargo-deny` | Blocks licences outside the allow list in `deny.toml` (no GPL) and unknown sources; reports known vulnerabilities |
 
 ### UI and platform
 
