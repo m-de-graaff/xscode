@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# Reference checkouts contain Cargo manifests of their own.
-exclude = [".opensrc"]
+# Reference checkouts contain Cargo manifests of their own; vendor holds patched dependencies.
+exclude = [".opensrc", "vendor"]
 
 [workspace.package]
 version = "0.0.0"
@@ -17,6 +17,11 @@ gpui_platform = "0.3.0"
 # Workspace crates. Add one here when another crate first depends on it.
 ui = { path = "crates/ui" }
 state = { path = "crates/state" }
+
+# GPUI's Windows backend, patched: idle windows get no vsync ticks (P05). What changed, and when
+# to drop it: vendor/gpui_platform_windows/PATCHES.md.
+[patch.crates-io]
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
 
 [workspace.lints.rust]
 # A crate that needs unsafe (Windows APIs, PTYs) allows it at the module that uses it, with a
