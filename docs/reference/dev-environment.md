@@ -85,6 +85,10 @@ cargo deny check bans licenses sources
 | `deny` | `ubuntu-26.04` | Licences, duplicate and wildcard bans, sources | Yes | under 1 min |
 | `advisories` | `ubuntu-26.04` | Known vulnerabilities, unmaintained direct dependencies | No | under 1 min |
 
+`main` has a ruleset (`gh api repos/m-de-graaff/xscode/rulesets`): `fmt`, `linux`, `windows` and
+`deny` must pass on a commit before it reaches `main`, so every change goes through a PR. Force-pushes
+to `main` and deleting it are blocked.
+
 `advisories` does not block because the advisory database changes without any change of ours.
 When it is red, upgrade the crate, or add an `ignore` entry with a reason to `deny.toml`.
 
