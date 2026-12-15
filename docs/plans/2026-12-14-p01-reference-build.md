@@ -2,6 +2,13 @@
 
 > **To execute:** use the `executing-plans` skill. Steps use `- [ ]` for tracking.
 
+> **Amended 2026-12-15: P01 is source only.** Tasks 1 and 2 were done as written. Task 3 was
+> stopped at step 2: `pnpm install` was still running after 6 hours, because Sophos scans each of
+> the 200,000+ files it writes. Building is not needed to copy behaviour: the source is read from
+> the checkout, and stock VS Code 1.150.0 runs the same commit. The install output was deleted.
+> Steps 6 to 8 were done with a source-only version of `docs/reference/vscode.md`, which also
+> covers building on demand. The design document's P01 row was changed to match.
+
 **Goal:** Code-OSS 1.150.0 runs from source next to stock VS Code, from a pinned checkout that later phases can cite.
 
 **Architecture:** A shallow clone of the `1.150.0` tag lives in `.opensrc\vscode` inside this repo and is gitignored. It is built with upstream's own commands; we add no wrapper scripts. The only tracked output is the pin and its instructions in `docs/reference/vscode.md`, plus a one-line update to the design document.

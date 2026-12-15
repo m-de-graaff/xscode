@@ -35,7 +35,7 @@ The editor is built from the ground up. VS Code is used only as the reference fo
 
 ### Ground rules
 
-- **Reference, not source.** Pin one VS Code tag (for example 1.150.0) and build Code-OSS to run side by side. Each module names the upstream files it follows in its header.
+- **Reference, not source.** VS Code is pinned to tag 1.150.0: its source is checked out for reading, and the matching release runs side by side (see `docs/reference/vscode.md`). Code-OSS is built from source only when a debugger or upstream's own tests are needed. Each module names the upstream files it follows in its header.
 - **Port the tests.** VS Code's text-buffer, cursor, word-wrap, diff and fuzzy-matching tests become a conformance suite.
 - **Licences.** Code-OSS is MIT: porting logic and tests is fine with its notice kept. rscode is Apache-2.0: code may be borrowed with notice. Zed's editor is GPL-3: read for ideas only, never copied. GPUI itself is Apache-2.0.
 - **No VS Code branding.** No "Visual Studio Code" name or icons. Extensions come from Open VSX.
@@ -315,7 +315,7 @@ The 10 milestones above break into 66 small phases of roughly 1 to 3 weeks each.
 
 | Phase | Scope | Done when |
 | --- | --- | --- |
-| P01 Reference build | Pin a VS Code tag, build Code-OSS from source | Code-OSS runs from source next to stock VS Code |
+| P01 Reference source | Pin a VS Code tag, check out its source | The pinned source is checked out and documented, and the matching release runs next to it |
 | P02 Dev environment | Dev Drive, MSVC toolchain, `rust-lld`, `cargo-zigbuild` | A hello-world GPUI window runs on Windows and a hello-world musl binary runs in WSL |
 | P03 Repo skeleton and CI | Cargo workspace with empty crates, rustfmt, clippy, GitHub Actions (Windows and Ubuntu) | CI is green on both platforms |
 | P04 Baselines | Benchmark harness; measure VS Code startup, idle memory and CPU on 3 of my projects | Targets written into this document |
