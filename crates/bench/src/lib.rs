@@ -4,6 +4,7 @@
 pub mod classify;
 pub mod procs;
 pub mod record;
+pub mod report;
 #[cfg(windows)]
 pub mod run;
 pub mod scenario;
