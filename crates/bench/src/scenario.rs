@@ -93,7 +93,12 @@ mod tests {
         let wsl = config.scenarios[2].wsl.as_ref().unwrap();
         assert_eq!(wsl.distro, "Ubuntu-26.04");
         assert_eq!(wsl.before.len(), 2);
-        assert!(config.scenarios[0].args.is_empty() && config.scenarios[0].wsl.is_none());
+        // The app keeps its state in a folder of its own, never the real one.
+        assert_eq!(
+            config.scenarios[0].args,
+            ["--user-data-dir", r"D:\bench\profiles\xscode\user-data"]
+        );
+        assert!(config.scenarios[0].wsl.is_none());
     }
 
     #[test]

@@ -3,6 +3,7 @@
     {
       "name": "xscode-app",
       "exe": "D:\\repos\\xscode\\target\\release\\app.exe",
+      "args": ["--user-data-dir", "D:\\bench\\profiles\\xscode\\user-data"],
       "title": "xscode"
     },
     {
