@@ -5,7 +5,8 @@ Fails when the GPUI rule in the design document is broken.
 .DESCRIPTION
 Two checks:
 1. No crate except ui lists gpui or gpui_platform as a direct dependency.
-2. No UI-free crate has gpui or gpui_platform anywhere in its dependency tree, for any target.
+2. No UI-free crate has gpui or gpui_platform anywhere in its dependency tree (including its own
+   dev-dependencies, since its tests run on Linux), for any target.
    These crates are built and tested on Linux and may run in the agent.
 Prints OK and exits 0, or one FAIL line per problem and exits 1.
 #>
@@ -33,7 +34,7 @@ foreach ($name in $uiFree) {
         $problems += "$name is not a workspace member"
         continue
     }
-    $tree = cargo tree --locked -p $name -e normal,build --target all --prefix none --format '{p}'
+    $tree = cargo tree --locked -p $name -e normal,build,dev --target all --prefix none --format '{p}'
     if ($LASTEXITCODE -ne 0) { throw "cargo tree failed for $name" }
     # cargo tree marks a repeated entry with " (*)"; drop it so each crate is named once.
     $found = @($tree | Where-Object { $_ -match '^(gpui|gpui_platform) v' } |
