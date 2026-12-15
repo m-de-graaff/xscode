@@ -289,7 +289,7 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | TypeScript monorepo · daily | 9284 (7259–10420) | 7127 | 1363 | 1381 | 750 | 3.92 | 0.00 |
 | This repo · bare | 7728 (7703–7790) | 6128 | 1118 | 1135 | 0 | 2.39 | 0.00 |
 | This repo · daily | 9212 (7525–9245) | 6990 | 1202 | 1250 | 0 | 2.80 | 0.00 |
-| Our app today (empty window) | 360 (327–556) | – | 56 | 56 | – | 0.72 | – |
+| Our app today (empty window) | 404 (391–458) | – | 56 | 56 | – | 0.72 | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 
