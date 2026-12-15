@@ -3,12 +3,18 @@
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px, rgb};
 
 use crate::colors;
-use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes, TITLE_BAR_HEIGHT};
+use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes};
 
 pub struct Shell;
 
 impl Shell {
-    pub fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // The title bar dims when the window loses focus, and swaps the maximize glyph for the
+        // restore glyph while maximized.
+        cx.observe_window_activation(window, |_, _, cx| cx.notify())
+            .detach();
+        cx.observe_window_bounds(window, |_, _, cx| cx.notify())
+            .detach();
         Self
     }
 }
@@ -18,14 +24,7 @@ impl Render for Shell {
         let viewport = window.viewport_size();
         let sizes = Sizes::for_window(viewport.width.as_f32(), viewport.height.as_f32());
 
-        let title_bar = div()
-            .debug_selector(|| "title-bar".into())
-            .flex_none()
-            .w_full()
-            .h(px(TITLE_BAR_HEIGHT))
-            .bg(rgb(colors::TITLE_BAR_BG))
-            .border_b_1()
-            .border_color(rgb(colors::BORDER));
+        let title_bar = crate::title_bar::title_bar(window);
         let activity_bar = div()
             .debug_selector(|| "activity-bar".into())
             .flex_none()
@@ -132,5 +131,23 @@ mod tests {
 
         assert_eq!(bounds(cx, "side-bar").size.width, px(250.0));
         assert_eq!(bounds(cx, "panel").size.height, px(200.0));
+    }
+
+    #[gpui::test]
+    fn caption_buttons_sit_at_the_right_of_the_title_bar(cx: &mut TestAppContext) {
+        let (_shell, cx) = cx.add_window_view(Shell::new);
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        cx.run_until_parked();
+
+        // Three 46 px buttons, close at the right edge; the rest is the drag area.
+        assert_eq!(bounds(cx, "caption-close").origin.x, px(1154.0));
+        assert_eq!(bounds(cx, "caption-max").origin.x, px(1108.0));
+        assert_eq!(bounds(cx, "caption-min").origin.x, px(1062.0));
+        for name in ["caption-min", "caption-max", "caption-close"] {
+            assert_eq!(bounds(cx, name).size.width, px(46.0), "{name}");
+        }
+        assert_eq!(bounds(cx, "title-drag").origin.x, px(0.0));
+        assert_eq!(bounds(cx, "title-drag").size.width, px(1062.0));
+        assert_eq!(bounds(cx, "title-bar"), rect(0.0, 0.0, 1200.0, 35.0));
     }
 }
