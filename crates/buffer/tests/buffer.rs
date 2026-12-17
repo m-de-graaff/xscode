@@ -280,3 +280,13 @@ fn chunks_are_the_whole_text() {
     let text = ["Just some text that is a bit long"; 1000].join("\n");
     assert_eq!(buffer(&text).chunks().collect::<String>(), text);
 }
+
+#[test]
+fn line_prefix_stops_at_the_limit_or_the_line_break() {
+    let buffer = TextBuffer::new("a📚cd\r\nef", Eol::CrLf);
+    assert_eq!(buffer.line_prefix(1, 2), "a📚");
+    assert_eq!(buffer.line_prefix(1, 4), "a📚cd");
+    assert_eq!(buffer.line_prefix(1, 100), "a📚cd");
+    assert_eq!(buffer.line_prefix(2, 1), "e");
+    assert_eq!(buffer.line_prefix(2, 0), "");
+}

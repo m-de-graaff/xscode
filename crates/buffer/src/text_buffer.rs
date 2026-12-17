@@ -120,6 +120,17 @@ impl TextBuffer {
         self.rope.slice(start..start + self.line_len(line)).into()
     }
 
+    /// The first `max_chars` chars of a line without its line break, or the whole line when it is
+    /// shorter. For a very long line this copies only what is asked for.
+    ///
+    /// # Panics
+    /// When there is no such line. Lines start at 1.
+    pub fn line_prefix(&self, line: usize, max_chars: usize) -> Cow<'_, str> {
+        let start = self.line_start(line);
+        let len = self.line_len(line).min(max_chars);
+        self.rope.slice(start..start + len).into()
+    }
+
     /// The number of chars in a line without its line break.
     ///
     /// # Panics

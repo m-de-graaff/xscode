@@ -198,6 +198,7 @@ Each subsystem is its own crate with no UI dependency, so it is testable without
 - **Text storage:** a rope (`ropey`), with edits as transactions for undo/redo and multi-cursor. Mixed line endings are made the same on loading, as in VS Code.
 - **Positions:** chars internally; lines and columns start at 1, as in VS Code. Converted to UTF-16 only at the LSP and extension boundaries, the way rscode does it.
 - **Large files:** open a 100 MB file without stalling. Highlighting and folding are done lazily for visible ranges.
+- **Drawing:** only the lines in view are shaped and painted. Scroll positions are `f64`, because `f32` skips pixels in files of about a million lines. P07 scrolled 10,000 lines at 60 Hz with a median frame of 16.6 ms and 0 of 601 frames late.
 - **Features:** find/replace (regex, case, whole word, in selection), word wrap, auto-save (delay, focus change), format on save (via LSP or an extension formatter), inline diff gutter (from `git`).
 - **Reference:** port VS Code's text-buffer, cursor and word-wrap tests.
 
@@ -292,6 +293,7 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | This repo · daily | 9212 (7525–9245) | 6990 | 1202 | 1250 | 0 | 2.80 | 0.00 |
 | Our app, P04 (empty window) | 404 (391–458) | – | 56 | 56 | – | 0.72 | – |
 | Our app, P05 (window shell, patched GPUI) | 334 (313–408) | – | 65 | 68 | – | 0.04 | – |
+| Our app, P07 (one file open) | 534 (411–893) | – | 63 | 73 | – | 0.28 | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 

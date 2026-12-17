@@ -1,0 +1,159 @@
+//! Editor settings, with VS Code 1.150.0's defaults and limits. Follows
+//! `src/vs/editor/common/config/fontInfo.ts` and `editorOptions.ts`. They are read from
+//! `settings.json` from P10 on.
+
+const DEFAULT_FAMILIES: [&str; 2] = ["Consolas", "Courier New"];
+const DEFAULT_FONT_SIZE: f32 = 14.0;
+const GOLDEN_LINE_HEIGHT_RATIO: f32 = 1.35;
+const MINIMUM_LINE_HEIGHT: f32 = 8.0;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditorOptions {
+    pub font: FontOptions,
+    /// `editor.lineNumbers`: on or off. Relative and interval need a cursor (P08).
+    pub line_numbers: bool,
+    pub tab_size: usize,
+    pub scroll_beyond_last_line: bool,
+}
+
+impl Default for EditorOptions {
+    fn default() -> Self {
+        Self {
+            font: FontOptions::default(),
+            line_numbers: true,
+            tab_size: 4,
+            scroll_beyond_last_line: true,
+        }
+    }
+}
+
+/// The font settings as written by the user. The methods apply VS Code's limits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontOptions {
+    /// A list as in CSS: `'Fira Code', Consolas, monospace`.
+    pub family: String,
+    pub size: f32,
+    pub weight: f32,
+    /// 0: from the font size. Below 8: times the font size. Otherwise in pixels.
+    pub line_height: f32,
+    pub ligatures: bool,
+}
+
+impl Default for FontOptions {
+    fn default() -> Self {
+        Self {
+            family: "Consolas, 'Courier New', monospace".into(),
+            size: DEFAULT_FONT_SIZE,
+            weight: 400.0,
+            line_height: 0.0,
+            ligatures: false,
+        }
+    }
+}
+
+impl FontOptions {
+    /// The families to try, in order, ending with the defaults. `monospace` is dropped: it is a
+    /// CSS keyword, not a Windows font.
+    pub fn families(&self) -> Vec<String> {
+        let named = self
+            .family
+            .split(',')
+            .map(|name| name.trim().trim_matches(['"', '\'']))
+            .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("monospace"));
+        let mut families: Vec<String> = Vec::new();
+        for name in named.chain(DEFAULT_FAMILIES) {
+            if !families
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(name))
+            {
+                families.push(name.to_owned());
+            }
+        }
+        families
+    }
+
+    pub fn size_px(&self) -> f32 {
+        if self.size == 0.0 {
+            return DEFAULT_FONT_SIZE;
+        }
+        self.size.clamp(6.0, 100.0)
+    }
+
+    /// VS Code allows 1000; DirectWrite stops at 999.
+    pub fn weight_value(&self) -> f32 {
+        self.weight.clamp(1.0, 999.0)
+    }
+
+    pub fn line_height_px(&self) -> f32 {
+        let set = self.line_height.clamp(0.0, 150.0);
+        let height = if set == 0.0 {
+            GOLDEN_LINE_HEIGHT_RATIO * self.size_px()
+        } else if set < MINIMUM_LINE_HEIGHT {
+            set * self.size_px()
+        } else {
+            set
+        };
+        height.round().max(MINIMUM_LINE_HEIGHT)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line_height(size: f32, line_height: f32) -> f32 {
+        FontOptions {
+            size,
+            line_height,
+            ..Default::default()
+        }
+        .line_height_px()
+    }
+
+    #[test]
+    fn line_height_follows_the_font_size_unless_set() {
+        assert_eq!(line_height(14.0, 0.0), 19.0);
+        assert_eq!(line_height(12.0, 0.0), 16.0);
+        assert_eq!(
+            line_height(14.0, 1.5),
+            21.0,
+            "below 8 it multiplies the font size"
+        );
+        assert_eq!(line_height(14.0, 24.0), 24.0, "from 8 it is in pixels");
+        assert_eq!(line_height(14.0, 0.1), 8.0, "never below 8 pixels");
+        assert_eq!(line_height(14.0, 900.0), 150.0);
+    }
+
+    #[test]
+    fn size_and_weight_stay_within_limits() {
+        let font = |size, weight| FontOptions {
+            size,
+            weight,
+            ..Default::default()
+        };
+        assert_eq!(font(0.0, 400.0).size_px(), 14.0);
+        assert_eq!(font(2.0, 400.0).size_px(), 6.0);
+        assert_eq!(font(500.0, 400.0).size_px(), 100.0);
+        assert_eq!(font(14.0, 5000.0).weight_value(), 999.0);
+    }
+
+    #[test]
+    fn families_end_with_the_defaults() {
+        let families = |family: &str| {
+            FontOptions {
+                family: family.into(),
+                ..Default::default()
+            }
+            .families()
+        };
+        assert_eq!(
+            families("Consolas, 'Courier New', monospace"),
+            ["Consolas", "Courier New"]
+        );
+        assert_eq!(
+            families("\"Fira Code\", consolas"),
+            ["Fira Code", "consolas", "Courier New"]
+        );
+        assert_eq!(families(""), ["Consolas", "Courier New"]);
+    }
+}

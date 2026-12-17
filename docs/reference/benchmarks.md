@@ -94,10 +94,21 @@ A language server listed as `editor` needs a marker in `crates/bench/src/classif
 ## Re-running in later phases
 
 Phases that touch rendering, files or memory run `startup` and `idle` for the `xscode-app`
-scenario (and, once our app opens folders, scenarios for the same three projects) and compare
-the report with the targets. Re-measure VS Code only when the pinned tag moves.
+scenario with a source file as its last argument (since P07, `D:\bench\p07.json`), and, once our
+app opens folders, scenarios for the same three projects. Compare the report with the targets.
+Re-measure VS Code only when the pinned tag moves.
 
 The `xscode-app` scenario passes `--user-data-dir D:\bench\profiles\xscode\user-data`, so runs
 never read or write the app's real state. Since P05 the window reopens where it was last closed
 in that folder; the harness ends the app with `taskkill /F`, which saves nothing, so the placement
 stays as it was first saved.
+
+## Scrolling
+
+```powershell
+cargo run --release -p ui --example scroll
+```
+
+Scrolls 10,000 lines for 10 seconds and prints the time between frames. A frame is late when it
+takes more than 1.5 screen refreshes; up to 1 % late counts as smooth. Keep the window in view:
+Windows draws no frames for a hidden window.
