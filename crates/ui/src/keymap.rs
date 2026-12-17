@@ -6,8 +6,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Action, App, Global, KeyContext, KeybindingKeystroke, Keystroke, KeystrokeEvent, Modifiers,
-    Task, Window,
+    Action, App, Global, InputPreference, KeyContext, KeybindingKeystroke, Keystroke,
+    KeystrokeEvent, Modifiers, Task, Window,
 };
 use settings::{Chord, Context, Resolution, Resolver, Rule, Value, default_rules};
 
@@ -95,7 +95,18 @@ fn on_this_layout(chord: &Chord, cx: &App) -> Chord {
         key: chord.key.clone(),
         key_char: None,
     };
-    to_chord(&cx.keyboard_mapper().map_key_equivalent(keystroke, true))
+    with_shift_of(
+        chord,
+        &cx.keyboard_mapper().map_key_equivalent(keystroke, true),
+    )
+}
+
+/// GPUI drops Shift when this layout does not have the key.
+fn with_shift_of(chord: &Chord, mapped: &KeybindingKeystroke) -> Chord {
+    Chord {
+        shift: chord.shift,
+        ..to_chord(mapped)
+    }
 }
 
 fn to_chord(keystroke: &KeybindingKeystroke) -> Chord {
@@ -131,6 +142,12 @@ fn press(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     if event.keystroke.is_modifier_key() {
         return;
     }
+    // AltGr, which Windows reports as Ctrl and Alt, types a character here.
+    if event.input_preference == InputPreference::CharacterInput
+        && cx.global::<Keymap>().pending.is_none()
+    {
+        return;
+    }
     let keystroke = event.keystroke.clone();
     let key = to_chord(&cx.keyboard_mapper().map_key_equivalent(keystroke, false));
     let context = context(&event.context_stack);
@@ -164,7 +181,7 @@ fn press(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use gpui::{Entity, KeyDownEvent, TestAppContext, VisualTestContext};
     use settings::user_rules;
 
     use super::*;
@@ -215,6 +232,36 @@ mod tests {
         cx.run_until_parked();
         cx.simulate_keystrokes("x");
         check(&view, cx, "x");
+    }
+
+    #[gpui::test]
+    fn a_character_with_altgr_wins_from_a_key(cx: &mut TestAppContext) {
+        let (view, cx) = open("", cx);
+        set_rules(
+            r#"[{ "key": "ctrl+alt+q", "command": "type", "args": { "text": "x" } }]"#,
+            cx,
+        );
+        // Windows reports AltGr as Ctrl and Alt. GPUI tells whether the key types something.
+        for (prefer_character_input, expected) in [(true, ""), (false, "x")] {
+            cx.simulate_event(KeyDownEvent {
+                keystroke: Keystroke {
+                    key_char: Some("@".into()),
+                    ..Keystroke::parse("ctrl-alt-q").unwrap()
+                },
+                is_held: false,
+                prefer_character_input,
+            });
+            // The test window does not type what is left over; the real one does.
+            check(&view, cx, expected);
+        }
+    }
+
+    #[test]
+    fn a_key_that_this_layout_does_not_have_keeps_its_shift() {
+        let chords = settings::parse_chords("ctrl+shift+-").unwrap();
+        // What GPUI returns on a French keyboard.
+        let mapped = KeybindingKeystroke::from_keystroke(Keystroke::parse("ctrl--").unwrap());
+        assert_eq!(with_shift_of(&chords[0], &mapped), chords[0]);
     }
 
     #[gpui::test]

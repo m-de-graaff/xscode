@@ -205,7 +205,8 @@ impl EditorView {
     /// Runs a command. Returns false when it is not one for an editor.
     pub fn run(&mut self, id: &str, args: &Value, cx: &mut Context<Self>) -> bool {
         if self.composing.is_some() {
-            return true;
+            // Alt+F4 has to work always, as in every window.
+            return id != "workbench.action.closeWindow";
         }
         match find(id) {
             Some(Move(motion, select)) => {

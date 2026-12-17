@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use backend::{Backend, FileContent, FileStat, LocalBackend, Reply};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{EntityInputHandler, TestAppContext, VisualTestContext};
 use tempfile::{TempDir, tempdir};
 
 use super::*;
@@ -242,6 +242,20 @@ fn the_window_closes_after_the_question(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 0);
     assert_eq!(fs::read(&path).unwrap(), b"xone");
+}
+
+#[gpui::test]
+fn the_window_closes_while_an_input_method_composes(cx: &mut TestAppContext) {
+    let (_dir, _path, shell, cx) = open(cx, Some(b"one"));
+    let view = shell.read_with(cx, |shell, _| shell.document.as_ref().unwrap().view.clone());
+    view.update_in(cx, |view, window, cx| {
+        view.replace_and_mark_text_in_range(None, "k", Some(1..1), window, cx);
+    });
+    cx.simulate_keystrokes("ctrl-s");
+    assert!(view.read_with(cx, |view, _| view.composing.is_some()));
+    cx.simulate_keystrokes("alt-f4");
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt(), "asks about the changes");
 }
 
 #[gpui::test]
