@@ -114,7 +114,7 @@ impl EditorView {
             // Subtract as f64: both numbers can be too large for f32, the result is not.
             let y = bounds.top() + px(((line - 1) as f64 * line_height - self.scroll.top()) as f32);
             if self.options.line_numbers {
-                let number = shape(line.to_string(), &font, colors::LINE_NUMBER_FG, window);
+                let number = shape(line.to_string(), &font, colors::EDITOR_LINE_NUMBER, window);
                 numbers.push((window.pixel_snap_point(point(numbers_left, y)), number));
             }
             // One more than is drawn, so the cut shows.
@@ -345,13 +345,13 @@ fn paint_scrollbars(view: &Entity<EditorView>, frame: &Frame, window: &mut Windo
     for bar in &frame.bars {
         window.set_cursor_style(CursorStyle::Arrow, &bar.track);
         let color = if dragged == Some(bar.axis) {
-            colors::SCROLLBAR_SLIDER_ACTIVE
+            colors::SCROLLBAR_ACTIVE
         } else if !mouse_over {
             continue;
         } else if bar.slider.is_hovered(window) {
-            colors::SCROLLBAR_SLIDER_HOVER
+            colors::SCROLLBAR_HOVER
         } else {
-            colors::SCROLLBAR_SLIDER
+            colors::SCROLLBAR_THUMB
         };
         window.paint_quad(fill(bar.slider.bounds, rgba(color)));
     }
