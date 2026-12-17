@@ -7,7 +7,7 @@
 //! `WindowControlArea`, which also gives the drag area double-click to maximize and the maximize
 //! button Windows 11's snap layouts.
 
-use gpui::{Window, WindowControlArea, div, prelude::*, px, rgb, rgba, svg};
+use gpui::{SharedString, Window, WindowControlArea, div, prelude::*, px, rgb, rgba, svg};
 
 use crate::colors;
 use crate::layout::TITLE_BAR_HEIGHT;
@@ -68,7 +68,7 @@ impl Icon {
     }
 }
 
-pub fn title_bar(window: &Window) -> impl IntoElement {
+pub fn title_bar(title: SharedString, window: &Window) -> impl IntoElement {
     let (bg, fg) = if window.is_window_active() {
         (colors::TITLE_BAR_BG, colors::TITLE_BAR_FG)
     } else {
@@ -105,7 +105,7 @@ pub fn title_bar(window: &Window) -> impl IntoElement {
                 .text_size(px(12.0))
                 // Not `window.window_title()`: GPUI 0.3.0's Windows backend does not implement
                 // `get_title` and returns "".
-                .child(crate::WINDOW_TITLE),
+                .child(title),
         )
         .child(caption_button(
             "caption-min",

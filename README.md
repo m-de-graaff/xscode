@@ -26,16 +26,16 @@ only draws.
 ## Status
 
 > [!WARNING]
-> You can edit a file in XSCode, but not save it yet. There are no releases.
+> XSCode edits one file at a time, without tabs or folders. There are no releases.
 
 **Works today**
 
 - A window with VS Code's layout and sizes, which reopens where you closed it
-- One UTF-8 file, given on the command line, drawn with line numbers
+- Opening and saving a file, in the encoding and with the line endings it had
 - Scrolling with the wheel, the touchpad and draggable scrollbars
 - Editing with VS Code's keys and mouse: several cursors, rectangles, words, clipboard, undo
 
-**Next:** opening and saving files. See the [roadmap](#roadmap).
+**Next:** settings and keybindings. See the [roadmap](#roadmap).
 
 ## Build and run
 
@@ -55,7 +55,7 @@ The first build takes a few minutes. Leave out the file name to open an empty wi
 
 | Argument | What it does |
 | --- | --- |
-| `<file>` | Shows this file |
+| `<file>` | Opens this file, or a new one with this name |
 | `--user-data-dir <dir>` | Keeps the app's state in `<dir>` instead of `%LOCALAPPDATA%\xscode` |
 
 If linking fails with `could not open 'msvcrt.lib'`, see the fix in
@@ -70,9 +70,9 @@ Measured with this repo open and one source file showing:
 
 | | VS Code 1.150.0 | Target | XSCode today |
 | --- | ---: | ---: | ---: |
-| Startup to window | 7728 ms | ≤ 3860 ms | 534 ms |
-| Idle memory | 1118 MiB | ≤ 279 MiB | 63 MiB |
-| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.28 |
+| Startup to window | 7728 ms | ≤ 3860 ms | 531 ms |
+| Idle memory | 1118 MiB | ≤ 279 MiB | 68 MiB |
+| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.30 |
 
 **This is not a like-for-like comparison.** XSCode does very little of what VS Code does, so its
 numbers will rise as features land. The table shows how much room is left. The VS Code figures
@@ -86,7 +86,7 @@ has the results for all three test projects.
 
 ## Architecture
 
-This is the design. Today the app only has the window, the editor view and the text buffer.
+This is the design. Today the app only has the window, the editor view, the text buffer and local files.
 
 ```mermaid
 flowchart LR
@@ -120,10 +120,12 @@ flowchart LR
 | [`ui`](crates/ui) | Window, drawing and input, on GPUI | Working |
 | [`editor`](crates/editor) | Cursors, typing, clipboard, settings, layout and scrolling rules; later find and word wrap | Working |
 | [`buffer`](crates/buffer) | Text in a rope, edits, undo and redo | Working |
+| [`encoding`](crates/encoding) | Bytes of a file to text and back, and guessing the encoding | Working |
+| [`backend`](crates/backend) | Reading and writing files; later everything that touches a project, local or remote | Local files |
 | [`state`](crates/state) | What is kept between runs, such as the window's place | Working |
 | [`bench`](crates/bench) | Measures startup, memory and CPU of XSCode and VS Code | Working |
 | [`agent`](crates/agent) | The Linux program that will run inside WSL | Builds and prints its version |
-| `workbench`, `syntax`, `theme`, `backend`, `search`, `git`, `lsp`, `terminal`, `fuzzy`, `exthost`, `ai` | See the [design document](docs/design/XSCode%20design%20document.md#crates) | Empty |
+| `workbench`, `syntax`, `theme`, `search`, `git`, `lsp`, `terminal`, `fuzzy`, `exthost`, `ai` | See the [design document](docs/design/XSCode%20design%20document.md#crates) | Empty |
 
 [`vendor/gpui_platform_windows`](vendor/gpui_platform_windows) is GPUI's Windows backend with one
 patch: it stops redrawing idle windows on every screen refresh. [PATCHES.md](vendor/gpui_platform_windows/PATCHES.md)
@@ -134,7 +136,7 @@ has the details.
 | | Milestone | State |
 | --- | --- | --- |
 | M0 | Setup, CI and VS Code baselines | Done |
-| M1 | Foundation: editing, files, settings, find and replace, auto-save | In progress: 4 of 9 phases done |
+| M1 | Foundation: editing, files, settings, find and replace, auto-save | In progress: 5 of 9 phases done |
 | M2 | Syntax highlighting, folding, VS Code color and icon themes | |
 | M3 | Workbench: explorer, tabs, splits, command palette, search | |
 | M4 | WSL agent | |

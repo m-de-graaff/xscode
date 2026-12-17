@@ -1,0 +1,491 @@
+//! Opening and saving files, and the questions about them. Follows VS Code 1.150.0's
+//! `src/vs/workbench/services/textfile/common/textFileEditorModel.ts`, the messages of
+//! `src/vs/workbench/contrib/files/browser/editors/textFileSaveErrorHandler.ts` and
+//! `src/vs/workbench/services/dialogs/browser/abstractFileDialogService.ts`.
+
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+
+use backend::{Expected, FileError, WriteOptions};
+use buffer::{Eol, TextBuffer};
+use encoding::{Encoding, Unmappable};
+use gpui::{
+    App, AsyncWindowContext, Context, Entity, Focusable, PathPromptOptions, PromptLevel,
+    Subscription, WeakEntity, Window, prelude::*,
+};
+
+use crate::WINDOW_TITLE;
+use crate::editor_view::EditorView;
+use crate::shell::Shell;
+use crate::window_state;
+
+/// VS Code's name for a file that was never saved.
+const UNTITLED: &str = "Untitled-1";
+
+/// The file in the editor area.
+pub struct Document {
+    pub view: Entity<EditorView>,
+    /// `None` for a new file without a name.
+    pub path: Option<PathBuf>,
+    encoding: Encoding,
+    /// Saving keeps every byte that was not edited. False when some were not valid text.
+    exact: bool,
+    /// The file as last read or written. `Anything` after a write that failed halfway: the file can
+    /// then have any content, so the text has to be saved again.
+    on_disk: Expected,
+    /// `Editor::alternative_version` when the text was the same as the file.
+    saved_version: u64,
+    _changes: Subscription,
+}
+
+/// The text of a file, ready to show.
+struct Loaded {
+    buffer: TextBuffer,
+    encoding: Encoding,
+    exact: bool,
+    on_disk: Expected,
+}
+
+impl Loaded {
+    fn empty() -> Self {
+        Self {
+            buffer: new_buffer(""),
+            encoding: Encoding::UTF8,
+            exact: true,
+            on_disk: Expected::Missing,
+        }
+    }
+}
+
+/// As in VS Code on Windows, text without line breaks gets CRLF.
+fn new_buffer(text: &str) -> TextBuffer {
+    TextBuffer::exact(text, Eol::CrLf)
+}
+
+/// Why a file was not saved.
+enum SaveError {
+    File(FileError),
+    Encoding(Unmappable),
+}
+
+impl Document {
+    pub fn is_dirty(&self, cx: &App) -> bool {
+        self.on_disk == Expected::Anything
+            || self.view.read(cx).editor.alternative_version() != self.saved_version
+    }
+
+    fn name(&self) -> String {
+        self.path.as_deref().map_or(UNTITLED.into(), name)
+    }
+}
+
+fn name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
+}
+
+/// Asks a question. Returns the button, or the last one when the question was closed.
+async fn ask(
+    cx: &mut AsyncWindowContext,
+    message: &str,
+    detail: Option<&str>,
+    buttons: &[&str],
+) -> usize {
+    cx.prompt(PromptLevel::Warning, message, detail, buttons)
+        .await
+        .unwrap_or(buttons.len() - 1)
+}
+
+impl Shell {
+    /// Runs a command about files. Returns false when there is none with this id.
+    pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match id {
+            "workbench.action.files.newUntitledFile" => {
+                self.start(window, cx, async |shell, cx| {
+                    if may_discard(&shell, cx).await {
+                        show(&shell, None, Loaded::empty(), cx);
+                    }
+                });
+            }
+            "workbench.action.files.openFile" => {
+                let chosen = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: None,
+                });
+                self.start(window, cx, async |shell, cx| {
+                    if let Ok(Ok(Some(paths))) = chosen.await
+                        && let Some(path) = paths.into_iter().next()
+                    {
+                        open(&shell, path, false, cx).await;
+                    }
+                });
+            }
+            "workbench.action.files.save" => self.start(window, cx, async |shell, cx| {
+                save(&shell, false, cx).await;
+            }),
+            "workbench.action.files.saveAs" => self.start(window, cx, async |shell, cx| {
+                save(&shell, true, cx).await;
+            }),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Shows the file from the command line. It can be one that does not exist yet.
+    pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(window, cx, async |shell, cx| {
+            open(&shell, path, true, cx).await;
+        });
+    }
+
+    /// Shows text that is in no file.
+    pub fn show_text(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorView> {
+        let loaded = Loaded {
+            buffer: new_buffer(text),
+            ..Loaded::empty()
+        };
+        self.show(None, loaded, window, cx)
+    }
+
+    /// Whether the window may close now. If not, it closes later, when the running saves are done
+    /// and the question about unsaved changes is answered.
+    pub fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let dirty = self.document.as_ref().is_some_and(|doc| doc.is_dirty(cx));
+        if !dirty && self.running == 0 {
+            return true;
+        }
+        if !self.closing {
+            self.closing = true;
+            self.start(window, cx, async |shell, cx| {
+                let close = may_discard(&shell, cx).await;
+                let _ = shell.update_in(cx, |shell, window, cx| {
+                    shell.closing = false;
+                    if close {
+                        if let Some(store) = &shell.store {
+                            window_state::save(window, cx, store);
+                        }
+                        window.remove_window();
+                    }
+                });
+            });
+        }
+        false
+    }
+
+    /// Starts something that takes a while, after everything that was started before it. So two
+    /// saves never write at the same time, and a window that closes waits for both.
+    fn start(
+        &mut self,
+        window: &Window,
+        cx: &Context<Self>,
+        work: impl AsyncFnOnce(WeakEntity<Self>, &mut AsyncWindowContext) + 'static,
+    ) {
+        let before = self.last_work.take();
+        self.running += 1;
+        self.last_work = Some(cx.spawn_in(window, async move |shell, cx| {
+            if let Some(before) = before {
+                before.await;
+            }
+            work(shell.clone(), cx).await;
+            let _ = shell.update(cx, |shell, _| shell.running -= 1);
+        }));
+    }
+
+    fn show(
+        &mut self,
+        path: Option<PathBuf>,
+        loaded: Loaded,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorView> {
+        let options = self.options.clone();
+        let view = cx.new(|cx| EditorView::new(loaded.buffer, options, cx));
+        window.focus(&view.focus_handle(cx), cx);
+        self.document = Some(Document {
+            path,
+            encoding: loaded.encoding,
+            exact: loaded.exact,
+            on_disk: loaded.on_disk,
+            saved_version: view.read(cx).editor.alternative_version(),
+            _changes: cx.observe_in(&view, window, |shell, _, window, cx| {
+                shell.update_title(window, cx);
+            }),
+            view: view.clone(),
+        });
+        self.update_title(window, cx);
+        cx.notify();
+        view
+    }
+
+    /// The editor calls this for every change, and for every blink of the cursor.
+    fn update_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = match &self.document {
+            Some(doc) => {
+                let dirty = if doc.is_dirty(cx) { "\u{25cf} " } else { "" };
+                format!("{dirty}{} - {WINDOW_TITLE}", doc.name())
+            }
+            None => WINDOW_TITLE.into(),
+        };
+        if self.title != title {
+            window.set_window_title(&title);
+            self.title = title.into();
+            cx.notify();
+        }
+    }
+}
+
+fn show(
+    shell: &WeakEntity<Shell>,
+    path: Option<PathBuf>,
+    loaded: Loaded,
+    cx: &mut AsyncWindowContext,
+) {
+    // Fails only when the window is gone.
+    let _ = shell.update_in(cx, |shell, window, cx| shell.show(path, loaded, window, cx));
+}
+
+/// Shows a file in place of the current one. With `create`, a file that does not exist is a new
+/// one with this name.
+async fn open(shell: &WeakEntity<Shell>, path: PathBuf, create: bool, cx: &mut AsyncWindowContext) {
+    // Again when the text changed while the file was read.
+    loop {
+        if !may_discard(shell, cx).await {
+            return;
+        }
+        let version = version(shell, cx);
+        match load(shell, &path, create, cx).await {
+            Ok(_) if version != self::version(shell, cx) => {}
+            Ok(loaded) => return show(shell, Some(path), loaded, cx),
+            Err(err) => {
+                let message = format!("Could not open '{}'.", name(&path));
+                ask(cx, &message, Some(&err), &["OK"]).await;
+                return;
+            }
+        }
+    }
+}
+
+fn version(shell: &WeakEntity<Shell>, cx: &AsyncWindowContext) -> Option<u64> {
+    let version = shell.read_with(cx, |shell, cx| {
+        let doc = shell.document.as_ref()?;
+        Some(doc.view.read(cx).editor.alternative_version())
+    });
+    version.ok().flatten()
+}
+
+/// Reads and decodes a file in the background. The error is for the user.
+async fn load(
+    shell: &WeakEntity<Shell>,
+    path: &Path,
+    create: bool,
+    cx: &AsyncWindowContext,
+) -> Result<Loaded, String> {
+    let read = shell.read_with(cx, |shell, _| shell.backend.read(path));
+    let read = read.map_err(|err| err.to_string())?;
+    cx.background_spawn(async move {
+        let content = match read.await {
+            Err(FileError::NotFound) if create => return Ok(Loaded::empty()),
+            content => content.map_err(|err| err.to_string())?,
+        };
+        let decoded = encoding::decode(content.bytes)
+            .ok_or("It is a binary file, or its encoding is not supported.")?;
+        Ok(Loaded {
+            buffer: new_buffer(&decoded.text),
+            encoding: decoded.encoding,
+            exact: decoded.exact,
+            on_disk: Expected::Same(content.stat),
+        })
+    })
+    .await
+}
+
+/// Asks what to do with unsaved changes. False when they have to stay.
+async fn may_discard(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> bool {
+    let dirty = shell.read_with(cx, |shell, cx| {
+        let doc = shell.document.as_ref()?;
+        doc.is_dirty(cx).then(|| doc.name())
+    });
+    let Ok(Some(name)) = dirty else { return true };
+    let message = format!("Do you want to save the changes you made to {name}?");
+    let detail = "Your changes will be lost if you don't save them.";
+    let buttons = ["Save", "Don't Save", "Cancel"];
+    match ask(cx, &message, Some(detail), &buttons).await {
+        0 => save(shell, false, cx).await,
+        1 => true,
+        _ => false,
+    }
+}
+
+/// Saves the file, under another name with `save_as`. Returns whether everything is saved: false
+/// after a cancelled question, and when the text changed during the save.
+async fn save(shell: &WeakEntity<Shell>, save_as: bool, cx: &mut AsyncWindowContext) -> bool {
+    let start = shell.read_with(cx, |shell, cx| {
+        let doc = shell.document.as_ref()?;
+        let needed = save_as || doc.on_disk == Expected::Missing || doc.is_dirty(cx);
+        needed.then(|| {
+            (
+                doc.path.clone(),
+                doc.on_disk,
+                doc.encoding,
+                doc.exact,
+                doc.name(),
+            )
+        })
+    });
+    let Ok(Some((own_path, on_disk, mut encoding, exact, own_name))) = start else {
+        return true;
+    };
+    if !exact {
+        let message = format!("Some bytes in '{own_name}' are not valid text.");
+        let detail = "They are shown as \u{FFFD}. Saving replaces them with that character.";
+        let buttons = ["Save Anyway", "Cancel"];
+        if ask(cx, &message, Some(detail), &buttons).await != 0 {
+            return false;
+        }
+    }
+
+    let mut target = own_path.clone().filter(|_| !save_as);
+    let mut options = WriteOptions {
+        expected: on_disk,
+        unlock: false,
+    };
+    loop {
+        let path = match target.take() {
+            Some(path) => path,
+            None => {
+                // The dialog asks before it replaces a file.
+                options.expected = Expected::Anything;
+                match choose_path(own_path.as_deref(), &own_name, cx).await {
+                    Some(path) => path,
+                    None => return false,
+                }
+            }
+        };
+        let error = match write(shell, &path, encoding, options, cx).await {
+            Some(Ok(saved)) => return saved,
+            Some(Err(error)) => error,
+            None => return false,
+        };
+
+        let message = format!("Failed to save '{}'.", name(&path));
+        match error {
+            SaveError::Encoding(error) => {
+                let detail = format!("{error}.");
+                let buttons = ["Save as UTF-8", "Cancel"];
+                if ask(cx, &message, Some(&detail), &buttons).await != 0 {
+                    return false;
+                }
+                encoding = Encoding::UTF8;
+                target = Some(path);
+            }
+            SaveError::File(error) => {
+                let mut next = options;
+                let first = match error {
+                    FileError::Changed | FileError::Exists => {
+                        next.expected = Expected::Anything;
+                        "Overwrite"
+                    }
+                    FileError::ReadOnly => {
+                        next.unlock = true;
+                        "Overwrite"
+                    }
+                    FileError::Incomplete(_) => {
+                        next.expected = Expected::Anything;
+                        "Retry"
+                    }
+                    _ => "Retry",
+                };
+                let buttons = [first, "Save As...", "Cancel"];
+                match ask(cx, &message, Some(&error.to_string()), &buttons).await {
+                    0 => {
+                        options = next;
+                        target = Some(path);
+                    }
+                    1 => {}
+                    _ => return false,
+                }
+            }
+        }
+    }
+}
+
+async fn choose_path(
+    current: Option<&Path>,
+    name: &str,
+    cx: &mut AsyncWindowContext,
+) -> Option<PathBuf> {
+    // Without a folder, Windows takes the one that was used last.
+    let folder = current.and_then(Path::parent).unwrap_or(Path::new(""));
+    let chosen = cx.update(|_, cx| cx.prompt_for_new_path(folder, Some(name)));
+    chosen.ok()?.await.ok()?.ok()?
+}
+
+/// Writes the text as it is now. `Ok` says whether it is still the text in the editor afterwards.
+/// `None` when the window is gone.
+async fn write(
+    shell: &WeakEntity<Shell>,
+    path: &Path,
+    encoding: Encoding,
+    options: WriteOptions,
+    cx: &mut AsyncWindowContext,
+) -> Option<Result<bool, SaveError>> {
+    let snapshot = shell.update(cx, |shell, cx| {
+        let doc = shell.document.as_ref()?;
+        let (buffer, version) = doc.view.update(cx, |view, _| {
+            // Undo can go back to the saved text.
+            view.editor.push_undo_stop();
+            let editor = &view.editor;
+            (editor.buffer().clone(), editor.alternative_version())
+        });
+        Some((shell.backend.clone(), buffer, version))
+    });
+    let (backend, buffer, version) = snapshot.ok()??;
+    let target = path.to_owned();
+    let written = cx
+        .background_spawn(async move {
+            let bytes = encoding.encode(buffer.chunks());
+            let bytes = bytes.map_err(SaveError::Encoding)?;
+            let written = backend.write(&target, bytes, options).await;
+            written.map_err(SaveError::File)
+        })
+        .await;
+    let stat = match written {
+        Ok(stat) => stat,
+        Err(error) => {
+            if let SaveError::File(FileError::Incomplete(_)) = error {
+                shell
+                    .update_in(cx, |shell, window, cx| {
+                        if let Some(doc) = &mut shell.document
+                            && doc.path.as_deref() == Some(path)
+                        {
+                            doc.on_disk = Expected::Anything;
+                            shell.update_title(window, cx);
+                        }
+                    })
+                    .ok()?;
+            }
+            return Some(Err(error));
+        }
+    };
+    let saved = shell.update_in(cx, |shell, window, cx| {
+        let doc = shell.document.as_mut()?;
+        doc.path = Some(path.to_owned());
+        doc.encoding = encoding;
+        doc.on_disk = Expected::Same(stat);
+        doc.exact = true;
+        doc.saved_version = version;
+        let saved = !doc.is_dirty(cx);
+        shell.update_title(window, cx);
+        Some(saved)
+    });
+    saved.ok()?.map(Ok)
+}

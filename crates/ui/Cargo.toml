@@ -9,8 +9,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+backend.workspace = true
 buffer.workspace = true
 editor.workspace = true
+encoding.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 state.workspace = true
@@ -24,3 +26,4 @@ windows-sys = { version = "0.101.0", features = [
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3.27.0"

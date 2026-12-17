@@ -7,6 +7,7 @@ mod editor_keys;
 mod editor_mouse;
 mod editor_shapes;
 mod editor_view;
+mod files;
 mod layout;
 mod scroll_test;
 mod shell;
@@ -16,37 +17,39 @@ mod window_state;
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
-use buffer::{Eol, TextBuffer};
+use backend::Backend;
 pub use editor::{EditorOptions, FontOptions, LineNumbers};
-use gpui::{App, Focusable, TitlebarOptions, WindowOptions, prelude::*, px, size};
+use gpui::{App, TitlebarOptions, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
 use state::StateStore;
 
-use crate::editor_view::EditorView;
 use crate::shell::Shell;
 
-/// The window title. The app's name is not chosen yet; the benchmark harness (crates/bench) finds
-/// the window by this title.
+/// The window title without a file, and the end of it with one. The app's name is not chosen yet;
+/// the benchmark harness (crates/bench) finds the window by it.
 const WINDOW_TITLE: &str = "xscode";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RunOptions {
     /// Where state is kept. `None` means `state::default_user_data_dir()`.
     pub user_data_dir: Option<PathBuf>,
-    /// The text to show. `None` leaves the editor area empty.
-    pub text: Option<String>,
+    /// The file to show. `None` leaves the editor area empty. Needs an absolute path: a file dialog
+    /// can change the current folder.
+    pub file: Option<PathBuf>,
     pub editor: EditorOptions,
-    /// Scroll the text for this long, print how even the frames were, and quit.
-    pub scroll_test: Option<Duration>,
+    /// Scroll this text for a while, print how even the frames were, and quit.
+    pub scroll_test: Option<(String, Duration)>,
 }
 
-/// Opens the main window and runs the event loop. Returns when the app quits.
-pub fn run(options: RunOptions) {
+/// Opens the main window on the files of `backend` and runs the event loop. Returns when the app
+/// quits.
+pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
     let RunOptions {
         user_data_dir,
-        text,
+        file,
         editor,
         scroll_test,
     } = options;
@@ -73,21 +76,19 @@ pub fn run(options: RunOptions) {
             },
             move |window, cx| {
                 window_icon::follow_theme(window, cx);
-                if let Some(store) = store {
-                    window_state::save_on_close(window, cx, store);
+                if let Some(store) = &store {
+                    window_state::save_on_quit(window, cx, store.clone());
                 }
-                let editor = text.map(|text| {
-                    // As in VS Code on Windows, text without line breaks gets CRLF.
-                    let buffer = TextBuffer::new(&text, Eol::CrLf);
-                    cx.new(|cx| EditorView::new(buffer, editor, cx))
-                });
-                if let Some(editor) = &editor {
-                    window.focus(&editor.focus_handle(cx), cx);
-                }
-                if let (Some(duration), Some(editor)) = (scroll_test, &editor) {
-                    scroll_test::start(editor.clone(), duration, window);
-                }
-                cx.new(|cx| Shell::new(editor, window, cx))
+                cx.new(|cx| {
+                    let mut shell = Shell::new(backend, editor, store, window, cx);
+                    if let Some((text, duration)) = scroll_test {
+                        let view = shell.show_text(&text, window, cx);
+                        scroll_test::start(view, duration, window);
+                    } else if let Some(file) = file {
+                        shell.open(file, window, cx);
+                    }
+                    shell
+                })
             },
         );
         // No logger is installed yet, so a failed window must not be swallowed: say why and

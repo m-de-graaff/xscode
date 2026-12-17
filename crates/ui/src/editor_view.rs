@@ -772,7 +772,10 @@ impl Render for EditorView {
             // This also takes the focus when the mouse goes down here.
             .track_focus(&self.focus)
             .on_action(cx.listener(|view, RunCommand(id), _, cx| {
-                view.run(id, cx);
+                if !view.run(id, cx) {
+                    // Perhaps one for the window.
+                    cx.propagate();
+                }
             }))
             .size_full()
             .child(

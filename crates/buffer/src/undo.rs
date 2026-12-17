@@ -4,15 +4,24 @@
 use crate::compress::compress;
 use crate::eol::Eol;
 use crate::position::Selection;
+use crate::text_buffer::TextBuffer;
 use crate::text_change::TextChange;
+
+/// A change of the line ending of every line.
+#[derive(Debug)]
+pub(crate) struct EolChange {
+    pub(crate) before: Eol,
+    pub(crate) after: Eol,
+    /// The text before it, if its line endings were mixed: they cannot be worked out again.
+    pub(crate) mixed: Option<TextBuffer>,
+}
 
 /// Everything one undo takes back: one or more edits, and possibly a change of line ending.
 #[derive(Debug)]
 pub(crate) struct UndoStep {
-    /// The edits merged into one, in text order. Offsets and text are in `before_eol`.
+    /// The edits merged into one, in text order. They come before `eol`.
     pub(crate) changes: Vec<TextChange>,
-    pub(crate) before_eol: Eol,
-    pub(crate) after_eol: Eol,
+    pub(crate) eol: Option<EolChange>,
     pub(crate) before_version: u64,
     pub(crate) after_version: u64,
     pub(crate) before_selections: Option<Vec<Selection>>,
@@ -35,7 +44,7 @@ impl UndoStack {
         match self.past.last_mut() {
             Some(last) if last.open => {
                 last.changes = compress(std::mem::take(&mut last.changes), step.changes);
-                last.after_eol = step.after_eol;
+                last.eol = step.eol;
                 last.after_version = step.after_version;
                 last.after_selections = step.after_selections;
                 last.open = step.open;

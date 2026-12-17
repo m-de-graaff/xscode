@@ -82,14 +82,9 @@ pub fn initial(store: Option<&StateStore>, cx: &App) -> (Option<WindowBounds>, O
     (Some(to_window_bounds(&state)), display_id)
 }
 
-/// Saves the placement when the window closes, and when Windows ends the session with the window
-/// still open (that path runs the app's quit callbacks, not the window's close callback).
-pub fn save_on_close(window: &mut Window, cx: &mut App, store: Rc<StateStore>) {
-    let on_close = store.clone();
-    window.on_window_should_close(cx, move |window, cx| {
-        save(window, cx, &on_close);
-        true
-    });
+/// Saves the placement when Windows ends the session with the window still open. That runs the
+/// app's quit callbacks, not the window's close callback.
+pub fn save_on_quit(window: &Window, cx: &App, store: Rc<StateStore>) {
     let handle = window.window_handle();
     cx.on_app_quit(move |cx| {
         // Fails when the window closed first, which already saved it.
@@ -99,7 +94,8 @@ pub fn save_on_close(window: &mut Window, cx: &mut App, store: Rc<StateStore>) {
     .detach();
 }
 
-fn save(window: &Window, cx: &App, store: &StateStore) {
+/// Saves the placement. Call it before the window closes.
+pub fn save(window: &Window, cx: &App, store: &StateStore) {
     let display = window
         .display(cx)
         .and_then(|display| display.uuid().ok())

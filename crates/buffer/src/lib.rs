@@ -14,7 +14,7 @@ mod text_buffer;
 mod text_change;
 mod undo;
 
-pub use eol::Eol;
+pub use eol::{Eol, normalize};
 pub use model::{PushOutcome, TextModel, UndoOutcome};
 pub use position::{Position, Range, Selection};
 pub use text_buffer::{AppliedEdit, Edit, EditError, TextBuffer};

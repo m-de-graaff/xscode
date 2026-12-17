@@ -4,9 +4,9 @@
 
 mod common;
 
-use buffer::Selection;
+use buffer::{Eol, Selection, TextBuffer};
 use common::{assert_lines, assert_selections, cur, open, open_with, sel};
-use editor::{Clip, EditorOptions};
+use editor::{Clip, Editor, EditorOptions};
 
 fn line(text: &str) -> Clip {
     Clip {
@@ -174,4 +174,18 @@ fn issue_256039_full_paste_still_gives_each_cursor_its_piece() {
     editor.undo();
     editor.paste(&text("a\nb", &[]));
     assert_lines(&editor, &["a", "bline1", "a", "bline2", "line3"]);
+}
+
+#[test]
+fn a_copy_has_the_same_line_ending_everywhere() {
+    let buffer = TextBuffer::exact("a\rb\r\nc\nd", Eol::Lf);
+    let mut editor = Editor::new(buffer, EditorOptions::default());
+    editor.select_all();
+    let clip = editor.copy().unwrap();
+    let eol = if cfg!(windows) {
+        Eol::CrLf
+    } else {
+        editor.buffer().eol()
+    };
+    assert_eq!(clip.text, ["a", "b", "c", "d"].join(eol.as_str()));
 }

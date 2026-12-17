@@ -1,7 +1,7 @@
 //! Adding cursors: above and below, at line ends and at other occurrences of the selected text.
 //! Follows VS Code 1.150.0's `src/vs/editor/contrib/multicursor/browser/multicursor.ts`.
 
-use buffer::{Position, Range, Selection, TextBuffer};
+use buffer::{Eol, Position, Range, Selection, TextBuffer, normalize};
 
 use crate::Editor;
 use crate::columns::byte_at;
@@ -149,7 +149,7 @@ impl Editor {
             None
         };
         let range = word.unwrap_or(primary).range();
-        let text = self.buffer().text_in_range(range).replace("\r\n", "\n");
+        let text = self.text_with_lf(range);
         Some(Occurrences {
             needle: Needle {
                 lines: text.split('\n').map(str::to_owned).collect(),
@@ -159,6 +159,11 @@ impl Editor {
             version: self.version(),
             selections: Vec::new(),
         })
+    }
+
+    /// The same text is the same here, whatever its line endings are.
+    fn text_with_lf(&self, range: Range) -> String {
+        normalize(&self.buffer().text_in_range(range), Eol::Lf).into_owned()
     }
 
     /// The word at a cursor without a selection.
@@ -178,7 +183,7 @@ impl Editor {
     /// Whether there is one cursor, or all have selected the same text.
     fn selects_one_text(&self) -> bool {
         let ranges: Vec<Range> = self.selections().iter().map(Selection::range).collect();
-        let text = |range: &Range| self.buffer().text_in_range(*range).to_lowercase();
+        let text = |range: &Range| self.text_with_lf(*range).to_lowercase();
         let first = text(&ranges[0]);
         let same = |range: &Range| !range.is_empty() && text(range) == first;
         ranges[1..].iter().all(same)

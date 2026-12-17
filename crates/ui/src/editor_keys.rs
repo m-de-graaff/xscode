@@ -6,12 +6,12 @@ use gpui::{Action, App, ClipboardItem, Context, KeyBinding};
 
 use crate::editor_view::{EditorView, Reveal};
 
-/// Runs the command with this id in the editor that has the focus.
+/// Runs the command with this id, in the editor that has the focus or in the window.
 #[derive(Debug, Clone, PartialEq, Action)]
 #[action(namespace = editor, no_json)]
 pub struct RunCommand(pub &'static str);
 
-/// Keys, and the id of the command.
+/// Keys, and the id of the command. They work while an editor has the focus.
 const KEYS: &[(&str, &str)] = &[
     ("left", "cursorLeft"),
     ("shift-left", "cursorLeftSelect"),
@@ -81,10 +81,20 @@ const KEYS: &[(&str, &str)] = &[
     ("ctrl-f2", "editor.action.changeAll"),
 ];
 
-/// Binds the keys. They work while an editor has the focus.
+/// Keys that also work without an editor. `files.rs` has their commands.
+const WINDOW_KEYS: &[(&str, &str)] = &[
+    ("ctrl-n", "workbench.action.files.newUntitledFile"),
+    ("ctrl-o", "workbench.action.files.openFile"),
+    ("ctrl-s", "workbench.action.files.save"),
+    ("ctrl-shift-s", "workbench.action.files.saveAs"),
+];
+
+/// Binds the keys.
 pub fn bind(cx: &mut App) {
-    let bind = |&(keys, id)| KeyBinding::new(keys, RunCommand(id), Some("Editor"));
-    cx.bind_keys(KEYS.iter().map(bind));
+    for (keys, context) in [(KEYS, "Editor"), (WINDOW_KEYS, "Shell")] {
+        let bind = |&(keys, id)| KeyBinding::new(keys, RunCommand(id), Some(context));
+        cx.bind_keys(keys.iter().map(bind));
+    }
 }
 
 /// The motion in the id of a command such as `cursorLeft`.
