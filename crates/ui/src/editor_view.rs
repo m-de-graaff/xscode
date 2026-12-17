@@ -4,8 +4,8 @@
 
 use buffer::{TextBuffer, TextModel};
 use editor::{
-    EditorLayout, EditorOptions, LayoutInput, MAX_LINE_CHARS, Scroll, ScrollSize, Scrollbar,
-    display_text, visible_lines, wheel_pixels, wheel_scroll,
+    EditorLayout, EditorOptions, LayoutInput, LineNumbers, MAX_LINE_CHARS, Scroll, ScrollSize,
+    Scrollbar, display_text, visible_lines, wheel_pixels, wheel_scroll,
 };
 use gpui::{
     App, Axis, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity, Hitbox,
@@ -96,7 +96,7 @@ impl EditorView {
         let layout = EditorLayout::compute(LayoutInput {
             width: bounds.size.width.as_f32(),
             glyph_margin_width: font.line_height,
-            line_numbers: self.options.line_numbers,
+            line_numbers: self.options.line_numbers != LineNumbers::Off,
             line_count: buffer.line_count(),
             min_digits: EditorLayout::MIN_DIGITS,
             digit_width: font.digit_width,
@@ -113,7 +113,7 @@ impl EditorView {
         for line in visible_lines(&self.scroll, line_height, buffer.line_count()) {
             // Subtract as f64: both numbers can be too large for f32, the result is not.
             let y = bounds.top() + px(((line - 1) as f64 * line_height - self.scroll.top()) as f32);
-            if self.options.line_numbers {
+            if self.options.line_numbers != LineNumbers::Off {
                 let number = shape(line.to_string(), &font, colors::EDITOR_LINE_NUMBER, window);
                 numbers.push((window.pixel_snap_point(point(numbers_left, y)), number));
             }
