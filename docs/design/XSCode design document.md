@@ -199,6 +199,7 @@ Each subsystem is its own crate with no UI dependency, so it is testable without
 - **Positions:** chars internally; lines and columns start at 1, as in VS Code. Converted to UTF-16 only at the LSP and extension boundaries, the way rscode does it.
 - **Large files:** open a 100 MB file without stalling. Highlighting and folding are done lazily for visible ranges.
 - **Drawing:** only the lines in view are shaped and painted. Scroll positions are `f64`, because `f32` skips pixels in files of about a million lines. P07 scrolled 10,000 lines at 60 Hz with a median frame of 16.6 ms and 0 of 601 frames late.
+- **Cursors:** one `Editor` per open file owns the text, the settings and all cursors, and has a method per command. It needs no window. Every command is one undo step for all cursors together.
 - **Features:** find/replace (regex, case, whole word, in selection), word wrap, auto-save (delay, focus change), format on save (via LSP or an extension formatter), inline diff gutter (from `git`).
 - **Reference:** port VS Code's text-buffer, cursor and word-wrap tests.
 
@@ -294,6 +295,7 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | Our app, P04 (empty window) | 404 (391–458) | – | 56 | 56 | – | 0.72 | – |
 | Our app, P05 (window shell, patched GPUI) | 334 (313–408) | – | 65 | 68 | – | 0.04 | – |
 | Our app, P07 (one file open) | 534 (411–893) | – | 63 | 73 | – | 0.28 | – |
+| Our app, P08 (editing; idle use not measured yet) | 446 (429–488) | – | – | – | – | – | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 
@@ -538,7 +540,7 @@ Everything is Rust, built on GPUI for the UI, tokio for I/O, tree-sitter for syn
 | Need | Choice | Notes |
 | --- | --- | --- |
 | Text buffer | `ropey` | Swap for a custom sum-tree only if profiling demands it |
-| Unicode | `unicode-segmentation`, `unicode-width` | Cursor movement over graphemes, column widths |
+| Unicode | `unicode-segmentation` | Cursor movement over graphemes. Widths follow VS Code's own rule: full-width characters take two columns |
 | Encodings | `encoding_rs`, `chardetng` | Decode, encode, guess encodings like VS Code |
 | Parsing | `tree-sitter` + per-language grammar crates | Highlighting, folding, brackets, sticky scroll |
 | TextMate fallback | `onig` (Oniguruma) with a small TextMate engine | Later, for languages that only ship TextMate grammars |

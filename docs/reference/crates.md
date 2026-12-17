@@ -35,7 +35,7 @@ crates we choose directly.
 | `directories` | 6.0.0 | 2025-01-12 | MIT OR Apache-2.0 | 20118563 | no release in 12 months | keep |
 | `ropey` | 1.6.1 | 2023-10-18 | MIT | 6775886 | no release in 12 months | keep |
 | `unicode-segmentation` | 1.14.0 | 2026-12-08 | MIT OR Apache-2.0 | 224088545 |  | keep |
-| `unicode-width` | 0.2.3 | 2026-10-28 | MIT OR Apache-2.0 | 280767492 |  | keep |
+| `unicode-width` | 0.2.3 | 2026-10-28 | MIT OR Apache-2.0 | 280767492 |  | not needed (P08) |
 | `encoding_rs` | 0.8.44 | 2026-10-30 | (Apache-2.0 OR MIT) AND BSD-3-Clause | 195338242 |  | keep |
 | `chardetng` | 1.0.0 | 2026-03-30 | Apache-2.0 OR MIT | 9314343 |  | keep |
 | `tree-sitter` | 0.27.3 | 2026-12-14 | MIT | 30386868 |  | keep |
