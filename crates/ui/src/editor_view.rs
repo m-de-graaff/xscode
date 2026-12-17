@@ -2,27 +2,60 @@
 //! `src/vs/editor/browser/viewParts/{viewLines,lineNumbers}` and
 //! `src/vs/editor/common/viewLayout/viewLayout.ts`.
 
-use buffer::{TextBuffer, TextModel};
+use std::time::Duration;
+
+use buffer::{Position, Selection, TextBuffer};
 use editor::{
-    EditorLayout, EditorOptions, LayoutInput, MAX_LINE_CHARS, Scroll, ScrollSize, Scrollbar,
-    display_text, visible_lines, wheel_pixels, wheel_scroll,
+    Editor, EditorLayout, EditorOptions, LayoutInput, LineNumbers, MAX_LINE_CHARS, Scroll,
+    ScrollSize, Scrollbar, display_offset, display_text, visible_lines, wheel_pixels, wheel_scroll,
 };
 use gpui::{
-    App, Axis, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity, Hitbox,
-    HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Render, ScrollDelta, ScrollEvent, ShapedLine, SharedString, TextAlign, Window, canvas,
-    div, fill, point, prelude::*, px, rgba, size,
+    App, Axis, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase,
+    ElementInputHandler, Entity, FocusHandle, Focusable, Hitbox, HitboxBehavior, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollDelta,
+    ScrollEvent, ShapedLine, SharedString, Task, TextAlign, Window, canvas, div, fill, point,
+    prelude::*, px, rgb, rgba, size,
 };
 
 use crate::colors;
 use crate::editor_font::EditorFont;
+use crate::editor_input::Composing;
+use crate::editor_keys::RunCommand;
+use crate::editor_mouse::Selecting;
+use crate::editor_shapes::{Strip, selection_quads};
 
-const VERTICAL_SCROLLBAR_WIDTH: f64 = 14.0;
+pub const VERTICAL_SCROLLBAR_WIDTH: f64 = 14.0;
 const HORIZONTAL_SCROLLBAR_HEIGHT: f64 = 12.0;
 /// `editor.scrollBeyondLastColumn`.
 const SCROLL_BEYOND_LAST_COLUMN: f64 = 4.0;
 /// Dragging this far from the scrollbar puts the content back, as Windows scrollbars do.
 const DRAG_RESET_DISTANCE: f64 = 140.0;
+/// How long the cursor is visible, and how long it is not.
+const BLINK_INTERVAL: Duration = Duration::from_millis(500);
+/// `editor.cursorWidth` for a line.
+const CURSOR_WIDTH: Pixels = px(2.0);
+/// Space that stays visible beside the cursor when the text scrolls sideways to it.
+const REVEAL_LEFT: f64 = 30.0;
+const REVEAL_RIGHT: f64 = 15.0;
+
+/// What scrolls into view after a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reveal {
+    Nothing,
+    /// All cursors, if they fit.
+    All,
+    /// The same, without a line of space below.
+    Minimal,
+    /// The same, and never sideways.
+    MinimalVertical,
+    /// The selection nearest to the start or the end of the text.
+    Top,
+    Bottom,
+    /// The selection that was added last.
+    Last,
+    /// The same, in the middle of the view if it was outside.
+    LastInCenter,
+}
 
 /// A slider being dragged.
 struct Drag {
@@ -52,14 +85,26 @@ fn along(point: Point<Pixels>, axis: Axis) -> (f64, f64) {
 }
 
 pub struct EditorView {
-    model: TextModel,
-    options: EditorOptions,
+    pub editor: Editor,
     /// Measured when first drawn.
-    font: Option<EditorFont>,
-    scroll: Scroll,
+    pub font: Option<EditorFont>,
+    /// Where the text was last drawn, without the line numbers.
+    pub text_area: Option<Bounds<Pixels>>,
+    pub scroll: Scroll,
     /// The widest line drawn so far. Measuring every line of a large file would take too long.
     max_line_width: f64,
     drag: Option<Drag>,
+    pub selecting: Option<Selecting>,
+    /// Until it is done, clicks and commands do nothing: GPUI cannot tell an input method to stop,
+    /// and it would insert its text again at the new place.
+    pub composing: Option<Composing>,
+    /// Scrolls when the text is drawn next: only then are its size and font known.
+    reveal: Option<Reveal>,
+    focus: FocusHandle,
+    /// Whether keys go to this editor: it has the focus, and its window is the active one.
+    focused: bool,
+    cursor_visible: bool,
+    blink: Option<Task<()>>,
 }
 
 /// Everything one frame paints.
@@ -69,81 +114,299 @@ struct Frame {
     lines: Vec<(Point<Pixels>, ShapedLine)>,
     numbers: Vec<(Point<Pixels>, ShapedLine)>,
     numbers_width: Pixels,
+    current_lines: Vec<Bounds<Pixels>>,
+    selections: Vec<(Bounds<Pixels>, Corners<Pixels>)>,
+    cursors: Vec<Bounds<Pixels>>,
+    /// The line under text that an input method is composing.
+    composing: Option<Bounds<Pixels>>,
     editor: Hitbox,
+    numbers_area: Hitbox,
     text: Hitbox,
     bars: Vec<Bar>,
 }
 
 impl EditorView {
-    pub fn new(buffer: TextBuffer, options: EditorOptions) -> Self {
+    pub fn new(buffer: TextBuffer, options: EditorOptions, cx: &mut Context<Self>) -> Self {
         Self {
-            model: TextModel::new(buffer),
-            options,
+            editor: Editor::new(buffer, options),
             font: None,
+            text_area: None,
             scroll: Scroll::default(),
             max_line_width: 0.0,
             drag: None,
+            selecting: None,
+            composing: None,
+            reveal: None,
+            focus: cx.focus_handle(),
+            focused: false,
+            cursor_visible: true,
+            blink: None,
         }
     }
 
     fn prepaint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> Frame {
+        let options = self.editor.options();
         let font = self
             .font
-            .get_or_insert_with(|| EditorFont::resolve(&self.options.font, window))
+            .get_or_insert_with(|| EditorFont::resolve(&options.font, window))
             .clone();
         // Cheap: a clone shares the text.
-        let buffer = self.model.buffer().clone();
+        let buffer = self.editor.buffer().clone();
         let layout = EditorLayout::compute(LayoutInput {
             width: bounds.size.width.as_f32(),
             glyph_margin_width: font.line_height,
-            line_numbers: self.options.line_numbers,
+            line_numbers: options.line_numbers != LineNumbers::Off,
             line_count: buffer.line_count(),
             min_digits: EditorLayout::MIN_DIGITS,
             digit_width: font.digit_width,
             decorations_width: EditorLayout::DECORATIONS_WIDTH,
         });
-        let view_height = f64::from(bounds.size.height.as_f32());
-        self.resize(&layout, view_height, &font, buffer.line_count());
-
-        let line_height = f64::from(font.line_height);
-        let text_left = bounds.left() + px(layout.content_left - self.scroll.left() as f32);
-        let numbers_left = bounds.left() + px(layout.line_numbers_left);
-        let mut lines = Vec::new();
-        let mut numbers = Vec::new();
-        for line in visible_lines(&self.scroll, line_height, buffer.line_count()) {
-            // Subtract as f64: both numbers can be too large for f32, the result is not.
-            let y = bounds.top() + px(((line - 1) as f64 * line_height - self.scroll.top()) as f32);
-            if self.options.line_numbers {
-                let number = shape(line.to_string(), &font, colors::EDITOR_LINE_NUMBER, window);
-                numbers.push((window.pixel_snap_point(point(numbers_left, y)), number));
-            }
-            // One more than is drawn, so the cut shows.
-            let start = buffer.line_prefix(line, MAX_LINE_CHARS + 1);
-            let text = display_text(&start, self.options.tab_size);
-            if !text.is_empty() {
-                let text = shape(text, &font, colors::EDITOR_FG, window);
-                self.max_line_width = self.max_line_width.max(f64::from(text.width().as_f32()));
-                lines.push((window.pixel_snap_point(point(text_left, y)), text));
-            }
-        }
-        // Again, now that the width of these lines is known.
-        self.resize(&layout, view_height, &font, buffer.line_count());
-
+        let (line_numbers, tab_size) = (options.line_numbers, options.tab_size);
         let content = Bounds::new(
             point(bounds.left() + px(layout.content_left), bounds.top()),
             size(px(layout.content_width), bounds.size.height),
         );
-        Frame {
+        self.text_area = Some(content);
+        let view_height = f64::from(bounds.size.height.as_f32());
+        let line_height = f64::from(font.line_height);
+        self.editor
+            .set_view_lines((view_height / line_height) as usize);
+        self.resize(&layout, view_height, &font, buffer.line_count());
+        if let Some(reveal) = self.reveal.take() {
+            let width = self.reveal(reveal, window);
+            self.max_line_width = self.max_line_width.max(width);
+            self.resize(&layout, view_height, &font, buffer.line_count());
+            self.scroll_to_reveal(reveal, window);
+        }
+
+        let text_left = content.left() - px(self.scroll.left() as f32);
+        let numbers_left = bounds.left() + px(layout.line_numbers_left);
+        let selections = self.editor.selections();
+        let primary = selections[0].head.line;
+        let only_cursors = selections.iter().all(|s| s.range().is_empty());
+        let mut frame = Frame {
             line_height: px(font.line_height),
             content,
-            lines,
-            numbers,
+            lines: Vec::new(),
+            numbers: Vec::new(),
             numbers_width: px(layout.line_numbers_width),
+            current_lines: Vec::new(),
+            selections: Vec::new(),
+            cursors: Vec::new(),
+            composing: None,
             // Order matters: later hitboxes lie on top.
             editor: window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            numbers_area: window.insert_hitbox(
+                Bounds::new(
+                    point(numbers_left, bounds.top()),
+                    size(px(layout.line_numbers_width), bounds.size.height),
+                ),
+                HitboxBehavior::Normal,
+            ),
             text: window.insert_hitbox(content, HitboxBehavior::Normal),
-            bars: self.bars(content, window),
+            bars: Vec::new(),
+        };
+        let mut strips = vec![Vec::new(); selections.len()];
+        let visible = visible_lines(&self.scroll, line_height, buffer.line_count());
+        let mut width = 0.0_f64;
+        for line in visible.clone() {
+            // Subtract as f64: both numbers can be too large for f32, the result is not.
+            let y = bounds.top() + px(((line - 1) as f64 * line_height - self.scroll.top()) as f32);
+            if let Some(number) = line_numbers.at(line, primary, buffer.line_count()) {
+                let color = if line == primary {
+                    colors::EDITOR_LINE_NUMBER_ACTIVE
+                } else {
+                    colors::EDITOR_LINE_NUMBER
+                };
+                let number = shape(number.to_string(), &font, color, window);
+                let origin = window.pixel_snap_point(point(numbers_left, y));
+                frame.numbers.push((origin, number));
+            }
+            // Without a font there is no line, but the font is there by now.
+            let Some((text, shaped)) = self.shape_line(line, window) else {
+                continue;
+            };
+            width = width.max(f64::from(shaped.width().as_f32()));
+            let origin = window.pixel_snap_point(point(text_left, y));
+            let x = |column| origin.x + shaped.x_for_index(display_offset(&text, tab_size, column));
+            for (index, selection) in selections.iter().enumerate() {
+                let range = selection.range();
+                if selection.head.line == line {
+                    let cursor = cursor_bounds(x(selection.head.column), origin.y, content, &font);
+                    frame.cursors.push(cursor);
+                    if only_cursors {
+                        let row = point(content.left(), origin.y);
+                        let row = Bounds::new(row, size(content.size.width, frame.line_height));
+                        frame.current_lines.push(row);
+                    }
+                }
+                if range.is_empty() || !(range.start.line..=range.end.line).contains(&line) {
+                    continue;
+                }
+                let starts_here = line == range.start.line;
+                let ends_here = line == range.end.line;
+                if ends_here && range.end.column == 1 {
+                    continue;
+                }
+                let left = if starts_here {
+                    x(range.start.column)
+                } else {
+                    origin.x
+                };
+                let right = if ends_here {
+                    x(range.end.column)
+                } else {
+                    // The line break counts as one character.
+                    origin.x + shaped.width() + px(font.char_width)
+                };
+                let top = origin.y;
+                strips[index].push(Strip { top, left, right });
+            }
+            if let Some(Composing { before, after }) = self.composing
+                && line == primary
+            {
+                let column = selections[0].head.column;
+                let (left, right) = (x(column.saturating_sub(before).max(1)), x(column + after));
+                let top = origin.y + frame.line_height - px(1.0);
+                let underline = Bounds::new(point(left, top), size(right - left, px(1.0)));
+                frame.composing = Some(underline);
+            }
+            if !shaped.text.is_empty() {
+                frame.lines.push((origin, shaped));
+            }
         }
+        frame.current_lines.dedup();
+        for strips in &strips {
+            let slack = px(font.char_width / 4.0);
+            let quads = selection_quads(strips, frame.line_height, slack);
+            frame.selections.extend(quads);
+        }
+        // With the whole text in view, its width is known again.
+        self.max_line_width = if visible == (1..buffer.line_count() + 1) {
+            width
+        } else {
+            self.max_line_width.max(width)
+        };
+        // Again, now that the width of these lines is known.
+        self.resize(&layout, view_height, &font, buffer.line_count());
+        frame.bars = self.bars(content, window);
+        frame
+    }
+
+    /// A line as it is drawn, and the part of its text that is.
+    pub fn shape_line(&self, line: usize, window: &Window) -> Option<(String, ShapedLine)> {
+        let font = self.font.as_ref()?;
+        // One more than is drawn, so the cut shows.
+        let text = self.editor.buffer().line_prefix(line, MAX_LINE_CHARS + 1);
+        let display = display_text(&text, self.editor.options().tab_size);
+        let shaped = shape(display, font, colors::EDITOR_FG, window);
+        Some((text.into(), shaped))
+    }
+
+    /// How far a place is from the start of its line, and the width of that line.
+    fn x_at(&self, at: Position, window: &Window) -> (f64, f64) {
+        let Some((text, shaped)) = self.shape_line(at.line, window) else {
+            return (0.0, 0.0);
+        };
+        let offset = display_offset(&text, self.editor.options().tab_size, at.column);
+        let x = shaped.x_for_index(offset);
+        (f64::from(x.as_f32()), f64::from(shaped.width().as_f32()))
+    }
+
+    /// The top left corner of a place in the window, and the line height.
+    pub fn point_at(&self, at: Position, window: &Window) -> Option<(Point<Pixels>, Pixels)> {
+        let (area, font) = (self.text_area?, self.font.as_ref()?);
+        let x = self.x_at(at, window).0 - self.scroll.left();
+        let y = (at.line - 1) as f64 * f64::from(font.line_height) - self.scroll.top();
+        let origin = area.origin + point(px(x as f32), px(y as f32));
+        Some((origin, px(font.line_height)))
+    }
+
+    /// Draws again after a command, with the cursor visible.
+    pub fn changed(&mut self, reveal: Reveal, cx: &mut Context<Self>) {
+        self.composing = None;
+        self.reveal = Some(reveal);
+        self.restart_blink(cx);
+        cx.notify();
+    }
+
+    fn restart_blink(&mut self, cx: &mut Context<Self>) {
+        self.cursor_visible = true;
+        self.blink = self.focused.then(|| {
+            cx.spawn(async move |view, cx| {
+                loop {
+                    cx.background_executor().timer(BLINK_INTERVAL).await;
+                    let blink = view.update(cx, |view, cx| {
+                        view.cursor_visible = !view.cursor_visible;
+                        cx.notify();
+                    });
+                    if blink.is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+    }
+
+    /// The places that must come into view: from the first to the last.
+    fn revealed(&self, reveal: Reveal) -> Option<(Position, Position)> {
+        let selections = self.editor.selections();
+        let ends = |selection: &Selection| {
+            let range = selection.range();
+            (range.start, range.end)
+        };
+        match reveal {
+            Reveal::Nothing => None,
+            Reveal::All | Reveal::Minimal | Reveal::MinimalVertical if selections.len() == 1 => {
+                let head = selections[0].head;
+                Some((head, head))
+            }
+            Reveal::All | Reveal::Minimal | Reveal::MinimalVertical => {
+                let starts = selections.iter().map(|selection| ends(selection).0);
+                let last = selections.iter().map(|selection| ends(selection).1);
+                starts.min().zip(last.max())
+            }
+            Reveal::Top => selections.iter().map(ends).min(),
+            Reveal::Bottom => selections.iter().map(ends).max(),
+            Reveal::Last | Reveal::LastInCenter => selections.last().map(ends),
+        }
+    }
+
+    /// The width of the line that must come into view, so that there is room to scroll there.
+    fn reveal(&self, reveal: Reveal, window: &Window) -> f64 {
+        let last = self.revealed(reveal).map(|(_, last)| last);
+        last.map_or(0.0, |last| self.x_at(last, window).1)
+    }
+
+    /// Scrolls as little as needed. Follows `_computeScrollTopToRevealRange` and
+    /// `_computeScrollLeftToReveal` in VS Code's `viewLines.ts`.
+    fn scroll_to_reveal(&mut self, reveal: Reveal, window: &Window) {
+        let Some((first, last)) = self.revealed(reveal) else {
+            return;
+        };
+        let Some(font) = &self.font else { return };
+        let (line_height, size) = (f64::from(font.line_height), self.scroll.size());
+        // One line more, so that the cursor does not stick to the bottom edge.
+        let below = match reveal {
+            Reveal::Minimal | Reveal::MinimalVertical => 0,
+            _ => 1,
+        };
+        let start = (first.line - 1) as f64 * line_height;
+        let end = (last.line + below) as f64 * line_height;
+        let (mut left, mut top) = (self.scroll.left(), self.scroll.top());
+        let in_view = start >= top && end <= top + size.view_height;
+        if reveal == Reveal::LastInCenter && !in_view {
+            top = (start + end - size.view_height) / 2.0;
+        } else if first == last || end - start <= size.view_height {
+            top = editor::reveal(top, size.view_height, start..end);
+        }
+        if first.line == last.line && reveal != Reveal::MinimalVertical {
+            let view = size.view_width - VERTICAL_SCROLLBAR_WIDTH;
+            let start = (self.x_at(first, window).0 - REVEAL_LEFT).max(0.0);
+            let end = self.x_at(last, window).0 + REVEAL_RIGHT;
+            left = editor::reveal(left, view, start..end);
+        }
+        self.scroll.scroll_to(left, top);
     }
 
     /// Scrolls by pixels. Returns whether anything moved.
@@ -271,7 +534,7 @@ impl EditorView {
         let content_width = self.max_line_width
             + SCROLL_BEYOND_LAST_COLUMN * f64::from(font.char_width)
             + VERTICAL_SCROLLBAR_WIDTH;
-        let below_last_line = if self.options.scroll_beyond_last_line {
+        let below_last_line = if self.editor.options().scroll_beyond_last_line {
             (view_height - line_height).max(0.0)
         } else if content_width > view_width {
             HORIZONTAL_SCROLLBAR_HEIGHT
@@ -285,6 +548,20 @@ impl EditorView {
             content_height: line_count as f64 * line_height + below_last_line,
         });
     }
+}
+
+/// The cursor before a character. It starts one pixel early where there is room, as in VS Code.
+fn cursor_bounds(
+    x: Pixels,
+    top: Pixels,
+    content: Bounds<Pixels>,
+    font: &EditorFont,
+) -> Bounds<Pixels> {
+    let x = if x > content.left() { x - px(1.0) } else { x };
+    Bounds::new(
+        point(x.round(), top),
+        size(CURSOR_WIDTH, px(font.line_height)),
+    )
 }
 
 /// GPUI keeps the result for the next frame, so a line that stays in view is shaped once.
@@ -303,6 +580,13 @@ fn paint(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let EditorView {
+        focused,
+        cursor_visible,
+        ref focus,
+        ..
+    } = *view.read(cx);
+    let focus = focus.clone();
     // Painting a line only fails when a glyph cannot be drawn; the rest is still worth showing.
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         for (origin, number) in &frame.numbers {
@@ -322,6 +606,17 @@ fn paint(
             bounds: frame.content,
         }),
         |window| {
+            for line in &frame.current_lines {
+                window.paint_quad(fill(*line, rgba(colors::EDITOR_CURRENT_LINE)));
+            }
+            let color = if focused {
+                colors::EDITOR_SELECTION
+            } else {
+                colors::EDITOR_SELECTION_INACTIVE
+            };
+            for (bounds, corners) in &frame.selections {
+                window.paint_quad(fill(*bounds, rgba(color)).corner_radii(*corners));
+            }
             for (origin, line) in &frame.lines {
                 let _ = line.paint(
                     *origin,
@@ -332,8 +627,17 @@ fn paint(
                     cx,
                 );
             }
+            if let Some(underline) = frame.composing {
+                window.paint_quad(fill(underline, rgb(colors::EDITOR_FG)));
+            }
+            if focused && cursor_visible {
+                for cursor in &frame.cursors {
+                    window.paint_quad(fill(*cursor, rgb(colors::EDITOR_CURSOR)));
+                }
+            }
         },
     );
+    window.handle_input(&focus, ElementInputHandler::new(bounds, view.clone()), cx);
     paint_scrollbars(view, &frame, window, cx);
     handle_mouse(view, frame, window);
 }
@@ -358,7 +662,13 @@ fn paint_scrollbars(view: &Entity<EditorView>, frame: &Frame, window: &mut Windo
 }
 
 fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
-    let Frame { editor, bars, .. } = frame;
+    let Frame {
+        editor,
+        bars,
+        text,
+        numbers_area,
+        ..
+    } = frame;
 
     let (target, area) = (view.clone(), editor.clone());
     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
@@ -384,13 +694,20 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
 
     let (target, pressable) = (view.clone(), bars.clone());
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+        let left = event.button == MouseButton::Left;
+        if phase != DispatchPhase::Bubble || !(left || event.button == MouseButton::Middle) {
             return;
         }
-        if let Some(bar) = pressable.iter().find(|bar| bar.track.is_hovered(window)) {
-            target.update(cx, |view, cx| view.start_drag(bar, event.position, cx));
-            cx.stop_propagation();
-        }
+        let bar = pressable.iter().find(|bar| bar.track.is_hovered(window));
+        let on_numbers = numbers_area.is_hovered(window);
+        target.update(cx, |view, cx| match bar {
+            Some(bar) if left => view.start_drag(bar, event.position, cx),
+            Some(_) => {}
+            None if on_numbers || text.is_hovered(window) => {
+                view.press(event, on_numbers, window, cx);
+            }
+            None => {}
+        });
     });
 
     let target = view.clone();
@@ -406,7 +723,10 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
         if phase != DispatchPhase::Bubble {
             return;
         }
-        target.update(cx, |view, cx| view.drag_to(event, cx));
+        target.update(cx, |view, cx| {
+            view.drag_to(event, cx);
+            view.select_to(event, window, cx);
+        });
         let changed = watched
             .iter()
             .zip(&before)
@@ -418,27 +738,57 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
 
     let target = view.clone();
     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-        if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
-            target.update(cx, |view, cx| view.end_drag(cx));
+        if phase == DispatchPhase::Bubble {
+            target.update(cx, |view, cx| {
+                view.release(event.button);
+                if event.button == MouseButton::Left {
+                    view.end_drag(cx);
+                }
+            });
         }
     });
 }
 
+impl Focusable for EditorView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Render for EditorView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // GPUI draws the window again when either of these changes.
+        let focused = self.focus.is_focused(window) && window.is_window_active();
+        if focused != self.focused {
+            self.focused = focused;
+            // The release of the mouse button can go to another window.
+            self.selecting = None;
+            self.restart_blink(cx);
+        }
         let (view, painted): (Entity<Self>, Entity<Self>) = (cx.entity(), cx.entity());
-        div().debug_selector(|| "editor".into()).size_full().child(
-            canvas(
-                move |bounds, window, cx| view.update(cx, |view, _| view.prepaint(bounds, window)),
-                move |bounds, frame, window, cx| paint(&painted, bounds, frame, window, cx),
+        div()
+            .debug_selector(|| "editor".into())
+            .key_context("Editor")
+            // This also takes the focus when the mouse goes down here.
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|view, RunCommand(id), _, cx| {
+                view.run(id, cx);
+            }))
+            .size_full()
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        view.update(cx, |view, _| view.prepaint(bounds, window))
+                    },
+                    move |bounds, frame, window, cx| paint(&painted, bounds, frame, window, cx),
+                )
+                .size_full(),
             )
-            .size_full(),
-        )
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use buffer::Eol;
     use gpui::{
         Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, size,
@@ -446,14 +796,20 @@ mod tests {
 
     use super::*;
 
-    /// An editor of 852 x 477 px. GPUI's test font is 0.6 em wide, so 8.4 px at 14 px.
-    fn open<'a>(
+    /// An editor of 852 x 477 px with the focus. GPUI's test font is 0.6 em wide, so 8.4 px at
+    /// 14 px.
+    pub fn open<'a>(
         text: &str,
         cx: &'a mut TestAppContext,
     ) -> (Entity<EditorView>, &'a mut VisualTestContext) {
         let buffer = TextBuffer::new(text, Eol::Lf);
-        let (view, cx) =
-            cx.add_window_view(|_, _| EditorView::new(buffer, EditorOptions::default()));
+        cx.update(crate::editor_keys::bind);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let view = EditorView::new(buffer, EditorOptions::default(), cx);
+            window.focus(&view.focus, cx);
+            window.activate_window();
+            view
+        });
         cx.simulate_resize(size(px(852.0), px(477.0)));
         cx.run_until_parked();
         (view, cx)
@@ -576,5 +932,74 @@ mod tests {
         cx.simulate_mouse_move(at, None, Modifiers::default());
         cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
         close_to(scroll(&view, cx).top(), 189_981.0 / 2.0);
+    }
+
+    /// Lets pending work finish, such as drawing, and looks at the view.
+    fn look<R>(
+        view: &Entity<EditorView>,
+        cx: &mut VisualTestContext,
+        read: impl FnOnce(&EditorView) -> R,
+    ) -> R {
+        cx.run_until_parked();
+        cx.update(|_, cx| read(view.read(cx)))
+    }
+
+    #[gpui::test]
+    fn the_cursor_blinks_and_is_visible_after_a_key(cx: &mut TestAppContext) {
+        let (view, cx) = open("text", cx);
+        let visible = |cx: &mut VisualTestContext| look(&view, cx, |view| view.cursor_visible);
+        assert!(visible(cx));
+        cx.executor().advance_clock(Duration::from_millis(500));
+        assert!(!visible(cx));
+        cx.simulate_keystrokes("right");
+        assert!(visible(cx));
+        cx.executor().advance_clock(Duration::from_millis(400));
+        assert!(visible(cx));
+        cx.executor().advance_clock(Duration::from_millis(100));
+        assert!(!visible(cx));
+    }
+
+    #[gpui::test]
+    fn without_focus_nothing_blinks(cx: &mut TestAppContext) {
+        let (view, cx) = open("text", cx);
+        assert!(look(&view, cx, |view| view.focused && view.blink.is_some()));
+        cx.deactivate_window();
+        assert!(look(&view, cx, |view| !view.focused && view.blink.is_none()));
+    }
+
+    #[gpui::test]
+    fn moving_the_cursor_scrolls_it_into_view(cx: &mut TestAppContext) {
+        let (view, cx) = open(&ten_thousand_lines(), cx);
+        cx.simulate_keystrokes("pagedown");
+        // 25 whole lines in view, so line 24, with the line below it.
+        assert_eq!(scroll(&view, cx).top(), 0.0);
+        cx.simulate_keystrokes("down");
+        assert_eq!(scroll(&view, cx).top(), 26.0 * 19.0 - 477.0);
+        cx.simulate_keystrokes("ctrl-end");
+        assert_eq!(scroll(&view, cx).top(), 10_001.0 * 19.0 - 477.0);
+        cx.simulate_keystrokes("ctrl-home");
+        assert_eq!(scroll(&view, cx).top(), 0.0);
+        // All text is selected, and nothing scrolls.
+        cx.simulate_keystrokes("ctrl-a");
+        assert_eq!(scroll(&view, cx).top(), 0.0);
+    }
+
+    #[gpui::test]
+    fn the_end_of_a_long_line_scrolls_into_view(cx: &mut TestAppContext) {
+        let (view, cx) = open(&format!("{}\nx", "x".repeat(200)), cx);
+        cx.simulate_keystrokes("end");
+        // The end of the line and 15 px, left of the vertical scrollbar.
+        let width = 852.0 - 70.0 - 14.0;
+        close_to(scroll(&view, cx).left(), 200.0 * 8.4 + 15.0 - width);
+        cx.simulate_keystrokes("home");
+        assert_eq!(scroll(&view, cx).left(), 0.0);
+    }
+
+    #[gpui::test]
+    fn a_shorter_text_is_narrower_again(cx: &mut TestAppContext) {
+        let (view, cx) = open(&"x".repeat(200), cx);
+        cx.simulate_keystrokes("ctrl-a delete");
+        let width = scroll(&view, cx).size().content_width;
+        close_to(width, 4.0 * 8.4 + 14.0);
     }
 }

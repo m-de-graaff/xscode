@@ -9,3 +9,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+buffer.workspace = true
+unicode-segmentation = "1.14.0"

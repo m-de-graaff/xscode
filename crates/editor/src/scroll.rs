@@ -68,6 +68,29 @@ impl Scroll {
     }
 }
 
+/// The position nearest to `position` that shows `target` in a view of this size. A target that does
+/// not fit is shown from its start.
+pub fn reveal(position: f64, view: f64, target: Range<f64>) -> f64 {
+    if target.start < position || target.end - target.start > view {
+        target.start
+    } else {
+        position.max(target.end - view)
+    }
+}
+
+/// How fast to scroll while the mouse selects outside the view, in lines per second. Both numbers
+/// are in lines. VS Code's `TopBottomDragScrollingOperation` in
+/// `src/vs/editor/browser/controller/dragScrolling.ts`.
+pub fn drag_scroll_speed(distance: f64, view: f64) -> f64 {
+    if distance <= 1.5 {
+        (view * (1.0 + distance)).max(30.0)
+    } else if distance <= 3.0 {
+        (view * (2.0 + distance)).max(60.0)
+    } else {
+        (view * (7.0 + distance)).max(200.0)
+    }
+}
+
 /// The lines at least partly in view. Lines start at 1; the end is not included.
 pub fn visible_lines(scroll: &Scroll, line_height: f64, line_count: usize) -> Range<usize> {
     let first = (scroll.top / line_height).floor() as usize + 1;
@@ -171,5 +194,21 @@ mod tests {
         assert_eq!(wheel_scroll(1.0, -30.0, false), (0.0, 30.0));
         assert_eq!(wheel_scroll(-30.0, 1.0, false), (30.0, 0.0));
         assert_eq!(wheel_scroll(0.0, -30.0, true), (0.0, 150.0));
+    }
+
+    #[test]
+    fn revealing_scrolls_as_little_as_possible() {
+        assert_eq!(reveal(100.0, 50.0, 110.0..130.0), 100.0, "in view already");
+        assert_eq!(reveal(100.0, 50.0, 90.0..110.0), 90.0);
+        assert_eq!(reveal(100.0, 50.0, 140.0..160.0), 110.0);
+        assert_eq!(reveal(100.0, 50.0, 120.0..200.0), 120.0, "does not fit");
+    }
+
+    #[test]
+    fn dragging_further_out_scrolls_faster() {
+        assert_eq!(drag_scroll_speed(1.0, 10.0), 30.0);
+        assert_eq!(drag_scroll_speed(1.0, 40.0), 80.0);
+        assert_eq!(drag_scroll_speed(2.0, 40.0), 160.0);
+        assert_eq!(drag_scroll_speed(5.0, 40.0), 480.0);
     }
 }

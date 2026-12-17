@@ -2,6 +2,10 @@
 
 mod colors;
 mod editor_font;
+mod editor_input;
+mod editor_keys;
+mod editor_mouse;
+mod editor_shapes;
 mod editor_view;
 mod layout;
 mod scroll_test;
@@ -15,8 +19,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use buffer::{Eol, TextBuffer};
-pub use editor::{EditorOptions, FontOptions};
-use gpui::{App, TitlebarOptions, WindowOptions, prelude::*, px, size};
+pub use editor::{EditorOptions, FontOptions, LineNumbers};
+use gpui::{App, Focusable, TitlebarOptions, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
 use state::StateStore;
 
@@ -48,6 +52,7 @@ pub fn run(options: RunOptions) {
     } = options;
     let store = open_store(user_data_dir).map(Rc::new);
     application().run(move |cx: &mut App| {
+        editor_keys::bind(cx);
         let (window_bounds, display_id) = window_state::initial(store.as_deref(), cx);
         let window = cx.open_window(
             WindowOptions {
@@ -74,8 +79,11 @@ pub fn run(options: RunOptions) {
                 let editor = text.map(|text| {
                     // As in VS Code on Windows, text without line breaks gets CRLF.
                     let buffer = TextBuffer::new(&text, Eol::CrLf);
-                    cx.new(|_| EditorView::new(buffer, editor))
+                    cx.new(|cx| EditorView::new(buffer, editor, cx))
                 });
+                if let Some(editor) = &editor {
+                    window.focus(&editor.focus_handle(cx), cx);
+                }
                 if let (Some(duration), Some(editor)) = (scroll_test, &editor) {
                     scroll_test::start(editor.clone(), duration, window);
                 }

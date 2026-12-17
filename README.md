@@ -26,19 +26,16 @@ only draws.
 ## Status
 
 > [!WARNING]
-> You can look at a file in XSCode, but not edit or save it yet. There are no releases.
+> You can edit a file in XSCode, but not save it yet. There are no releases.
 
 **Works today**
 
 - A window with VS Code's layout and sizes, which reopens where you closed it
 - One UTF-8 file, given on the command line, drawn with line numbers
 - Scrolling with the wheel, the touchpad and draggable scrollbars
+- Editing with VS Code's keys and mouse: several cursors, rectangles, words, clipboard, undo
 
-**Built, but not connected to the window yet**
-
-- Editing, undo and redo in the text buffer, tested against edit sequences recorded from VS Code
-
-**Next:** cursors and selection, then opening and saving files. See the [roadmap](#roadmap).
+**Next:** opening and saving files. See the [roadmap](#roadmap).
 
 ## Build and run
 
@@ -121,7 +118,7 @@ flowchart LR
 | --- | --- | --- |
 | [`app`](crates/app) | The Windows program | Working |
 | [`ui`](crates/ui) | Window, drawing and input, on GPUI | Working |
-| [`editor`](crates/editor) | Font settings, layout and scrolling rules; later cursors, find and word wrap | Working |
+| [`editor`](crates/editor) | Cursors, typing, clipboard, settings, layout and scrolling rules; later find and word wrap | Working |
 | [`buffer`](crates/buffer) | Text in a rope, edits, undo and redo | Working |
 | [`state`](crates/state) | What is kept between runs, such as the window's place | Working |
 | [`bench`](crates/bench) | Measures startup, memory and CPU of XSCode and VS Code | Working |
@@ -137,7 +134,7 @@ has the details.
 | | Milestone | State |
 | --- | --- | --- |
 | M0 | Setup, CI and VS Code baselines | Done |
-| M1 | Foundation: editing, files, settings, find and replace, auto-save | In progress: 3 of 9 phases done |
+| M1 | Foundation: editing, files, settings, find and replace, auto-save | In progress: 4 of 9 phases done |
 | M2 | Syntax highlighting, folding, VS Code color and icon themes | |
 | M3 | Workbench: explorer, tabs, splits, command palette, search | |
 | M4 | WSL agent | |

@@ -164,7 +164,7 @@ mod tests {
     fn the_editor_fills_the_editor_area(cx: &mut TestAppContext) {
         let (_shell, cx) = cx.add_window_view(|window, cx| {
             let buffer = buffer::TextBuffer::new("hello", buffer::Eol::Lf);
-            let editor = cx.new(|_| EditorView::new(buffer, Default::default()));
+            let editor = cx.new(|cx| EditorView::new(buffer, Default::default(), cx));
             Shell::new(Some(editor), window, cx)
         });
         cx.simulate_resize(size(px(1200.0), px(800.0)));

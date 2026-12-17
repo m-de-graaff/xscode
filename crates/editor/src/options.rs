@@ -7,12 +7,51 @@ const DEFAULT_FONT_SIZE: f32 = 14.0;
 const GOLDEN_LINE_HEIGHT_RATIO: f32 = 1.35;
 const MINIMUM_LINE_HEIGHT: f32 = 8.0;
 
+/// `editor.lineNumbers`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineNumbers {
+    Off,
+    On,
+    /// How far each line is from the cursor.
+    Relative,
+    /// The cursor's line, every tenth line and the last line.
+    Interval,
+}
+
+impl LineNumbers {
+    /// The number to show at a line. `cursor` is the line of the primary cursor.
+    pub fn at(self, line: usize, cursor: usize, line_count: usize) -> Option<usize> {
+        match self {
+            LineNumbers::Off => None,
+            LineNumbers::On => Some(line),
+            LineNumbers::Relative if line == cursor => Some(line),
+            LineNumbers::Relative => Some(line.abs_diff(cursor)),
+            LineNumbers::Interval => {
+                let shown = line == cursor || line.is_multiple_of(10) || line == line_count;
+                shown.then_some(line)
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditorOptions {
     pub font: FontOptions,
-    /// `editor.lineNumbers`: on or off. Relative and interval need a cursor (P08).
-    pub line_numbers: bool,
+    pub line_numbers: LineNumbers,
     pub tab_size: usize,
+    /// `editor.insertSpaces`: indent with spaces.
+    pub insert_spaces: bool,
+    /// `editor.useTabStops`: Backspace and Shift+Tab remove whitespace up to a tab stop.
+    pub use_tab_stops: bool,
+    /// `editor.trimAutoWhitespace`: remove indentation that Enter or Tab added when the cursor
+    /// leaves it unused.
+    pub trim_auto_whitespace: bool,
+    /// `editor.wordSeparators`.
+    pub word_separators: String,
+    /// `editor.emptySelectionClipboard`: copy the whole line when nothing is selected.
+    pub empty_selection_clipboard: bool,
+    /// `editor.multiCursorPaste` is `spread`: one line per cursor when the numbers match.
+    pub spread_paste: bool,
     pub scroll_beyond_last_line: bool,
 }
 
@@ -20,8 +59,14 @@ impl Default for EditorOptions {
     fn default() -> Self {
         Self {
             font: FontOptions::default(),
-            line_numbers: true,
+            line_numbers: LineNumbers::On,
             tab_size: 4,
+            insert_spaces: true,
+            use_tab_stops: true,
+            trim_auto_whitespace: true,
+            word_separators: r#"`~!@#$%^&*()-=+[{]}\|;:'",.<>/?"#.into(),
+            empty_selection_clipboard: true,
+            spread_paste: true,
             scroll_beyond_last_line: true,
         }
     }
@@ -155,5 +200,15 @@ mod tests {
             ["Fira Code", "consolas", "Courier New"]
         );
         assert_eq!(families(""), ["Consolas", "Courier New"]);
+    }
+
+    #[test]
+    fn line_numbers_go_by_the_cursor() {
+        let numbers = |kind: LineNumbers| [8, 9, 10, 11, 12].map(|line| kind.at(line, 9, 12));
+        assert_eq!(numbers(LineNumbers::Off), [None; 5]);
+        assert_eq!(numbers(LineNumbers::On), [8, 9, 10, 11, 12].map(Some));
+        assert_eq!(numbers(LineNumbers::Relative), [1, 9, 1, 2, 3].map(Some));
+        let interval = [None, Some(9), Some(10), None, Some(12)];
+        assert_eq!(numbers(LineNumbers::Interval), interval);
     }
 }
