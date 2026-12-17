@@ -94,9 +94,9 @@ A language server listed as `editor` needs a marker in `crates/bench/src/classif
 ## Re-running in later phases
 
 Phases that touch rendering, files or memory run `startup` and `idle` for the `xscode-app`
-scenario with a source file as its last argument (since P07; now `D:\bench\p08.json`), and, once our
-app opens folders, scenarios for the same three projects. Compare the report with the targets.
-Re-measure VS Code only when the pinned tag moves.
+scenario with a source file as its last argument (since P07; now `D:\bench\p09.json`, which waits
+until the title names the file), and, once our app opens folders, scenarios for the same three
+projects. Compare the report with the targets. Re-measure VS Code only when the pinned tag moves.
 
 The `xscode-app` scenario passes `--user-data-dir D:\bench\profiles\xscode\user-data`, so runs
 never read or write the app's real state. Since P05 the window reopens where it was last closed

@@ -116,6 +116,7 @@ Everything above the Backend trait is identical for local and remote work. `Loca
 | `ui` | Window, rendering, input, layout | GPUI | App |
 | `workbench` | Explorer, tabs, splits, palette, panels, status bar | `ui` | App |
 | `buffer` / `editor` | Text storage, edits, undo, cursors, find, wrap | `ropey` | App |
+| `encoding` | Bytes of a file to text and back | `encoding_rs`, `chardetng` | App |
 | `syntax` / `theme` | Highlighting, folding, brackets, sticky scroll, themes | tree-sitter | App |
 | `lsp` | LSP client and built-in server configs | `lsp-types` | App (servers spawn via Backend) |
 | `search` | Text and file search | ripgrep crates (`grep-searcher`, `ignore`) | App and agent |
@@ -158,6 +159,7 @@ Every operation that touches the workspace goes through one `Backend` trait, fro
 - All calls are async and cancellable. The UI thread never waits on a backend.
 - One message protocol for every remote transport: length-prefixed binary frames (for example `postcard` or MessagePack), with request ids, streaming responses and cancellation.
 - The protocol is versioned. App and agent check versions in the handshake, and the app upgrades the agent when they differ.
+- Calls are added to the trait in the phase that first uses them. P09 has `read` and `write` for whole files. They return boxed futures, so the trait needs no async runtime; `LocalBackend` does its work on the thread that polls them.
 
 ## WSL support
 
@@ -195,11 +197,12 @@ Each subsystem is its own crate with no UI dependency, so it is testable without
 
 ### Editor core (`buffer`, `editor`)
 
-- **Text storage:** a rope (`ropey`), with edits as transactions for undo/redo and multi-cursor. Mixed line endings are made the same on loading, as in VS Code.
+- **Text storage:** a rope (`ropey`), with edits as transactions for undo/redo and multi-cursor. Mixed line endings are kept, unlike in VS Code, so saving changes only the edited lines. New lines get the ending that most lines have.
 - **Positions:** chars internally; lines and columns start at 1, as in VS Code. Converted to UTF-16 only at the LSP and extension boundaries, the way rscode does it.
 - **Large files:** open a 100 MB file without stalling. Highlighting and folding are done lazily for visible ranges.
 - **Drawing:** only the lines in view are shaped and painted. Scroll positions are `f64`, because `f32` skips pixels in files of about a million lines. P07 scrolled 10,000 lines at 60 Hz with a median frame of 16.6 ms and 0 of 601 frames late.
 - **Cursors:** one `Editor` per open file owns the text, the settings and all cursors, and has a method per command. It needs no window. Every command is one undo step for all cursors together.
+- **Files:** a file keeps its encoding, byte order mark and line endings. The encoding is guessed when the bytes are not UTF-8, and a guess only counts if it gives the same bytes back. Saving never replaces a character without asking.
 - **Features:** find/replace (regex, case, whole word, in selection), word wrap, auto-save (delay, focus change), format on save (via LSP or an extension formatter), inline diff gutter (from `git`).
 - **Reference:** port VS Code's text-buffer, cursor and word-wrap tests.
 
@@ -296,6 +299,7 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | Our app, P05 (window shell, patched GPUI) | 334 (313–408) | – | 65 | 68 | – | 0.04 | – |
 | Our app, P07 (one file open) | 534 (411–893) | – | 63 | 73 | – | 0.28 | – |
 | Our app, P08 (editing; idle use not measured yet) | 446 (429–488) | – | – | – | – | – | – |
+| Our app, P09 (opening and saving; startup until the file shows) | 531 (494–607) | – | 68 | 68 | – | 0.30 | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 
@@ -491,7 +495,7 @@ The biggest risk is scope. This is a solo side project, while Zed has had a fund
 - [x] Memory and CPU targets: set in P04, see Baselines and targets
 - [ ] Licence for the project (MIT/Apache-2.0 keeps borrowing from rscode simple)
 - [x] `ropey` or a custom sum-tree for the buffer: `ropey`, decided in P06. With 99 MB of text it opens in 200 ms, an edit takes 6 µs and an undo 3 µs
-- [ ] How a file with mixed line endings is saved: the buffer makes them the same, P09 wants a byte-for-byte round trip
+- [x] How a file with mixed line endings is saved: they are kept, decided in P09. A file that is opened and saved has the same bytes
 - [ ] `alacritty_terminal` or libghostty-vt for the terminal
 
 ## Tech stack

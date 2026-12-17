@@ -3635,6 +3635,19 @@ Open the PR with `gh pr create`, using the `writing-commits-and-prs` skill. Name
 - Folders, and noticing changes by other programs (P21); tabs (P22)
 - The remote backend (P27 and later)
 
+## Changes made while building
+
+A review after Task 6 found ways to lose text that the code above allows. The code blocks of the tasks are left as they were; this is what differs now.
+
+| Problem | Change |
+| --- | --- |
+| A new file with a name replaced a file that another program had created in the meantime, without a question | `WriteOptions::expected` is an `Expected`: `Anything`, `Missing` or `Same(FileStat)`. With `Missing`, the write fails with `FileError::Exists`, and the save asks. |
+| A save emptied the file before it wrote. If another program had locked it, or the disk was full, the content was gone. | The text is written over the old one, and then the file gets its new length. A locked file keeps its content. |
+| After such a failed save, undoing to the first text counted as saved, so the window closed without a question | `FileError::Incomplete`: the file counts as changed until a save succeeds. |
+| Shift_JIS and EUC-JP stored `¥`, `‾` and `−` as `\`, `~` and `－` without an error | `encode` reads its own bytes back, and a character that comes back as another one is `Unmappable`. |
+
+Known, and not changed: a UTF-16 file without a byte order mark that gets a character from U+0100 up in its first 512 bytes is written correctly, but looks like a binary file the next time. VS Code adds a mark to such files.
+
 ## Self-review (2026-12-17)
 
 1. **Spec coverage.** "`Backend` trait" and "`LocalBackend`": Task 3. "Open and save": Tasks 4, 5 and 6. "Encodings": Task 2, and the questions about them in Task 5. "Line endings": Task 1. "Dirty state": Task 4 for the title, Task 6 for the question. "Files round-trip byte-for-byte": the property test in Task 2, and the window tests in Task 5. The open question about mixed line endings: Tasks 1 and 7. The benchmark re-run that every phase with files needs: Task 7.
