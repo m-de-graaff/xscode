@@ -19,6 +19,10 @@ use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes};
 use crate::user_files::UserFiles;
 use crate::{WINDOW_TITLE, window_state};
 
+/// The commands that work in the open editor with the keyboard anywhere in the window: the ones
+/// whose keys have `editorIsOpen` in their when-clause.
+const OPEN_EDITOR_COMMANDS: &[&str] = &["actions.find", "editor.action.startFindReplaceAction"];
+
 pub struct Shell {
     pub backend: Arc<dyn Backend>,
     pub settings: Settings,
@@ -150,7 +154,11 @@ impl Render for Shell {
                 if shell.run(&command.id, window, cx) {
                     return;
                 }
-                // Keys such as Ctrl+F work in the open editor from anywhere in the window.
+                // Ctrl+F and Ctrl+H work in the open editor from anywhere in the window, through
+                // `editorIsOpen`. Other commands, such as undo and paste, stay where the keyboard is.
+                if !OPEN_EDITOR_COMMANDS.contains(&command.id.as_str()) {
+                    return;
+                }
                 if let Some(doc) = &shell.document {
                     let (id, args) = (&command.id, &command.args);
                     doc.view
@@ -277,5 +285,23 @@ mod tests {
             view.read(cx).editor.find_state().is_revealed
         });
         assert!(revealed);
+    }
+
+    #[gpui::test]
+    fn edit_keys_elsewhere_do_not_change_the_open_editor(cx: &mut TestAppContext) {
+        cx.update(keymap::install);
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let mut shell = empty(window, cx);
+            shell.show_text("hello", window, cx);
+            window.focus(&shell.focus, cx);
+            shell
+        });
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("pasted".into()));
+        cx.simulate_keystrokes("ctrl-a ctrl-v ctrl-x");
+        let text = cx.update(|_, cx| {
+            let view = &shell.read(cx).document.as_ref().unwrap().view;
+            view.read(cx).editor.buffer().text()
+        });
+        assert_eq!(text, "hello");
     }
 }

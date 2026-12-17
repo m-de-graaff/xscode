@@ -69,6 +69,36 @@ fn find_in_selection_moves_with_edits_and_grows_at_its_edges() {
 }
 
 #[test]
+fn find_again_keeps_the_scope_that_moved_with_edits() {
+    let mut editor = editor("x\none a\ntwo a\nthree a");
+    editor.set_selections(&[Selection::new(Position::new(2, 1), Position::new(3, 6))]);
+    editor.start_find_action();
+    editor.toggle_find_in_selection();
+    editor.edit(&[Edit::new(Range::new(1, 1, 1, 1), "new\n")]);
+    editor.refresh_find();
+    assert_eq!(scopes(&editor), [Range::new(3, 1, 4, 6)]);
+    // Ctrl+F with the widget open, as VS Code, keeps the find model and its scope.
+    editor.start_find_action();
+    editor.refresh_find();
+    assert_eq!(scopes(&editor), [Range::new(3, 1, 4, 6)]);
+}
+
+#[test]
+fn changing_the_line_endings_leaves_the_scope_where_it_is() {
+    // Short lines, so that the \r of each line above would add up to more than a line.
+    let text = "a\r\n".repeat(20);
+    let mut editor = Editor::new(TextBuffer::new(&text, Eol::CrLf), EditorOptions::default());
+    editor.set_selections(&[Selection::new(Position::new(10, 1), Position::new(12, 2))]);
+    editor.start_find_action();
+    editor.toggle_find_in_selection();
+    assert_eq!(scopes(&editor), [Range::new(10, 1, 12, 2)]);
+    editor.set_eol(Eol::Lf);
+    assert!(!editor.buffer().text().contains('\r'));
+    editor.refresh_find();
+    assert_eq!(scopes(&editor), [Range::new(10, 1, 12, 2)]);
+}
+
+#[test]
 fn replace_all_is_one_undo_step() {
     let mut editor = editor("a b a\na");
     search(&mut editor, "a", "c");

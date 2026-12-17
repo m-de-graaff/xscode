@@ -9443,7 +9443,14 @@ Open the PR with `gh pr create`, using the `writing-commits-and-prs` skill. Name
 
 ## Changes made while building
 
-None yet.
+- Builds ran in the Visual Studio dev shell (`msvcrt.lib` and `excpt.h` otherwise).
+- Task 4 Step 5: the corpus writes `"replace":"0"`, without a space.
+- A code review of Tasks 1 to 5 found four bugs, fixed in one commit with a test each:
+  - The shell passed every command it did not run to the open editor, so Ctrl+V, Ctrl+X, Ctrl+Z and Ctrl+A changed the text with the keyboard elsewhere. It now passes only `actions.find` and `editor.action.startFindReplaceAction`, whose keys have `editorIsOpen`.
+  - `start_find` made a new find model each time, so Ctrl+F with the widget open put Find in Selection back on its first lines. As VS Code (`if (!this._model)`), an open widget keeps its model.
+  - Changing the line endings moved Find in Selection by one character per line above it. A change without edits now leaves the scopes alone.
+  - With `editor.find.findOnType` off, every find command wrote the state's search string into the input, so Shift+Enter or a toggle threw away what was typed. As VS Code, the inputs are set only when their string in the state changed.
+- Three findings of the review were kept as they are, because VS Code 1.150.0 does the same: Enter and F3 start find again when the selection does not move (`matchFindAction`), Find with Selection keeps `\r\n` in a multi-line search string (`getSelectionSearchString`), and Find Next with whole word searches a slice of the line from the cursor (`TextModel.findNextMatch`).
 
 ## Self-review (2026-12-18)
 

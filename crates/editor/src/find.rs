@@ -275,7 +275,6 @@ impl Editor {
             AutoFindInSelection::Never => false,
             AutoFindInSelection::Multiline => selection.start.line != selection.end.line,
         };
-        self.find_model = None;
 
         let mut change = FindChange {
             is_revealed: Some(true),
@@ -317,6 +316,11 @@ impl Editor {
         change.loop_search = Some(start.loop_search);
         self.change_find(change, false);
 
+        // As VS Code, a widget that is already open keeps its model: the state change above
+        // searched again if it had to, and Find in Selection keeps the scopes that moved with edits.
+        if self.find_model.is_some() {
+            return;
+        }
         let start = self.primary().head;
         let scope = self.find.search_scope.clone();
         self.find_model = Some(FindModel {
@@ -628,7 +632,8 @@ impl Editor {
         let Some(model) = &mut self.find_model else {
             return;
         };
-        if let Some(scopes) = &mut model.scopes {
+        // No edits: only the line endings changed, which moves no line or column.
+        if let Some(scopes) = model.scopes.as_mut().filter(|_| !edits.is_empty()) {
             let new = self.model.buffer();
             for scope in scopes {
                 *scope = grow_with_edits(old, new, edits, *scope);

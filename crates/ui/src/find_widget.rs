@@ -86,6 +86,10 @@ impl Icon {
 pub struct FindFields {
     pub find: Entity<TextField>,
     pub replace: Entity<TextField>,
+    /// The find state's search and replace strings when the fields were last set from them. As
+    /// in VS Code, a field is set again only when its string in the state changed: with
+    /// `editor.find.findOnType` off, what is typed stays until Enter searches for it.
+    shown: (String, String),
     _subscriptions: [Subscription; 2],
 }
 
@@ -129,6 +133,7 @@ impl FindFields {
         Self {
             find,
             replace,
+            shown: (String::new(), String::new()),
             _subscriptions: subscriptions,
         }
     }
@@ -261,10 +266,17 @@ impl EditorView {
         let FindFields {
             find,
             replace: replace_field,
+            shown,
             ..
-        } = &self.find_fields;
-        find.update(cx, |field, cx| field.set_text(&search, cx));
-        replace_field.update(cx, |field, cx| field.set_text(&replace, cx));
+        } = &mut self.find_fields;
+        if search != shown.0 {
+            find.update(cx, |field, cx| field.set_text(&search, cx));
+            shown.0 = search;
+        }
+        if replace != shown.1 {
+            replace_field.update(cx, |field, cx| field.set_text(&replace, cx));
+            shown.1 = replace;
+        }
         match focus {
             FindFocus::Keep => {}
             FindFocus::FindInput => {
@@ -750,6 +762,28 @@ mod tests {
         // Enter searches, which selects the first match, and then goes to the next, as in VS Code.
         cx.simulate_keystrokes("enter");
         assert_eq!(selections(&view, cx), [[1, 5, 1, 6]]);
+    }
+
+    #[gpui::test]
+    fn without_find_on_type_other_commands_keep_what_was_typed(cx: &mut TestAppContext) {
+        let (view, cx) = open("foo bar foo", cx);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let mut options = view.editor.options().clone();
+                options.find.find_on_type = false;
+                view.set_options(options, cx);
+            })
+        });
+        // Ctrl+F takes `foo` from the cursor; then `bar` is typed over it.
+        cx.simulate_keystrokes("ctrl-f");
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("bar");
+        // As in VS Code, Shift+Enter and Alt+C search for the old string, and the input keeps `bar`.
+        cx.simulate_keystrokes("shift-enter alt-c");
+        assert_eq!(fields(&view, cx).0, "bar");
+        // Enter searches for it.
+        cx.simulate_keystrokes("enter");
+        assert_eq!(selections(&view, cx), [[1, 5, 1, 8]]);
     }
 
     #[gpui::test]
