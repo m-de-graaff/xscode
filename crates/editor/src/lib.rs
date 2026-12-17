@@ -1,6 +1,7 @@
 //! Editor rules that need no window: cursors, selections, typing, settings, layout, scrolling and
 //! how a line is shown. Later also find and replace, and word wrap.
 
+mod clipboard;
 mod column_select;
 mod columns;
 mod cursor;
@@ -18,6 +19,7 @@ mod scrollbar;
 mod typing;
 mod words;
 
+pub use clipboard::Clip;
 pub use cursor::Unit;
 pub use display::{MAX_LINE_CHARS, display_text};
 pub use editor::Editor;
