@@ -28,6 +28,11 @@ From the design document, VS Code's source and GPUI's source. None was put to th
 ## Amendments made while executing
 
 - **Line numbers get room for 3 digits, not 5.** VS Code's editor defaults to 5, but its workbench sets `lineNumbersMinChars` to 3 for files (`textEditor.ts`), which the side-by-side check in Task 3 showed. `LayoutInput` has a `min_digits` field for it, so the ported tests keep their 5.
+- **No frame limit for windows without focus.** GPUI draws those at 30 fps at most (`WindowOptions::inactive_frame_interval`), so the scroll test printed `NOT SMOOTH` whenever another window had the focus, and only then. The limit is now off for the app too: the wheel scrolls a window without focus as well, and an idle window draws nothing either way. Frames still follow the screen's refresh rate.
+- **The app has its icon.** Asked for during execution. `crates/app/build.rs` draws `icons/xscode.svg` and `icons/xscode-dark.svg` into app.exe, and the window uses the one that shows on the taskbar's theme.
+- **The caption buttons have Lucide's icons** instead of Windows' glyphs. Asked for during execution. They are drawn at 10 px with 1 px lines, on whole device pixels.
+- **The app has its own dark theme** instead of VS Code's Dark Modern. Asked for during execution. `colors.rs` holds the whole palette; most of it waits for later phases.
+- **From the code review:** a wheel set to "One screen at a time" scrolls one screen, long lines are read only as far as they are drawn, and arguments that start with one dash are not files.
 
 ## Global Constraints
 
