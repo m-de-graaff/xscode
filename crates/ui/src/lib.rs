@@ -4,6 +4,7 @@ mod colors;
 mod editor_font;
 mod editor_view;
 mod layout;
+mod scroll_test;
 mod shell;
 mod title_bar;
 mod window_icon;
@@ -11,6 +12,7 @@ mod window_state;
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use buffer::{Eol, TextBuffer};
 pub use editor::{EditorOptions, FontOptions};
@@ -32,6 +34,8 @@ pub struct RunOptions {
     /// The text to show. `None` leaves the editor area empty.
     pub text: Option<String>,
     pub editor: EditorOptions,
+    /// Scroll the text for this long, print how even the frames were, and quit.
+    pub scroll_test: Option<Duration>,
 }
 
 /// Opens the main window and runs the event loop. Returns when the app quits.
@@ -40,6 +44,7 @@ pub fn run(options: RunOptions) {
         user_data_dir,
         text,
         editor,
+        scroll_test,
     } = options;
     let store = open_store(user_data_dir).map(Rc::new);
     application().run(move |cx: &mut App| {
@@ -55,6 +60,9 @@ pub fn run(options: RunOptions) {
                     appears_transparent: true,
                     ..Default::default()
                 }),
+                // By default GPUI draws a window without focus at 30 fps at most. The wheel also
+                // scrolls the editor then, and an idle window draws nothing either way.
+                inactive_frame_interval: None,
                 window_min_size: Some(size(px(state::MINIMUM_SIZE.0), px(state::MINIMUM_SIZE.1))),
                 ..Default::default()
             },
@@ -68,6 +76,9 @@ pub fn run(options: RunOptions) {
                     let buffer = TextBuffer::new(&text, Eol::CrLf);
                     cx.new(|_| EditorView::new(buffer, editor))
                 });
+                if let (Some(duration), Some(editor)) = (scroll_test, &editor) {
+                    scroll_test::start(editor.clone(), duration, window);
+                }
                 cx.new(|cx| Shell::new(editor, window, cx))
             },
         );
