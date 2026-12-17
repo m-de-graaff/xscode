@@ -1,8 +1,6 @@
 //! Where the line numbers and the text go. Follows `EditorLayoutInfoComputer.computeLayout` in
 //! VS Code 1.150.0's `src/vs/editor/common/config/editorOptions.ts`, without the minimap.
 
-const LINE_NUMBERS_MIN_CHARS: usize = 5;
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutInput {
     pub width: f32,
@@ -10,6 +8,8 @@ pub struct LayoutInput {
     pub glyph_margin_width: f32,
     pub line_numbers: bool,
     pub line_count: usize,
+    /// Room for at least this many digits, so text does not move in short files.
+    pub min_digits: usize,
     /// The width of the widest digit.
     pub digit_width: f32,
     pub decorations_width: f32,
@@ -27,11 +27,14 @@ pub struct EditorLayout {
 impl EditorLayout {
     /// `lineDecorationsWidth` (10) and the folding controls (16).
     pub const DECORATIONS_WIDTH: f32 = 26.0;
+    /// `lineNumbersMinChars`. 5 by default, but the workbench sets 3 for files
+    /// (`src/vs/workbench/browser/parts/editor/textEditor.ts`).
+    pub const MIN_DIGITS: usize = 3;
 
     pub fn compute(input: LayoutInput) -> Self {
         let line_numbers_width = if input.line_numbers {
             let digits = input.line_count.max(1).ilog10() as usize + 1;
-            (digits.max(LINE_NUMBERS_MIN_CHARS) as f32 * input.digit_width).round()
+            (digits.max(input.min_digits) as f32 * input.digit_width).round()
         } else {
             0.0
         };
@@ -69,6 +72,7 @@ mod tests {
                 glyph_margin_width: 0.0,
                 line_numbers,
                 line_count,
+                min_digits: 5,
                 digit_width,
                 decorations_width: 10.0,
             });
@@ -85,12 +89,28 @@ mod tests {
             glyph_margin_width: 19.0,
             line_numbers: true,
             line_count: 10_000,
+            min_digits: EditorLayout::MIN_DIGITS,
             digit_width: 8.4,
             decorations_width: EditorLayout::DECORATIONS_WIDTH,
         });
         assert_eq!(layout.line_numbers_left, 19.0);
         assert_eq!(layout.content_left, 87.0);
         assert_eq!(layout.content_width, 765.0);
+    }
+
+    /// Measured in VS Code 1.150.0: a file of under 1,000 lines with 7.7 px digits starts its text at 68 px.
+    #[test]
+    fn a_short_file_has_room_for_three_digits() {
+        let layout = EditorLayout::compute(LayoutInput {
+            width: 852.0,
+            glyph_margin_width: 19.0,
+            line_numbers: true,
+            line_count: 12,
+            min_digits: EditorLayout::MIN_DIGITS,
+            digit_width: 7.7,
+            decorations_width: EditorLayout::DECORATIONS_WIDTH,
+        });
+        assert_eq!(layout.content_left, 68.0);
     }
 
     #[test]
@@ -100,6 +120,7 @@ mod tests {
             glyph_margin_width: 19.0,
             line_numbers: true,
             line_count: 1,
+            min_digits: EditorLayout::MIN_DIGITS,
             digit_width: 8.0,
             decorations_width: 26.0,
         });

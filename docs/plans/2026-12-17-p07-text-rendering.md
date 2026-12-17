@@ -25,6 +25,10 @@ From the design document, VS Code's source and GPUI's source. None was put to th
 | Very long lines | Cut at 10,000 characters with `…`, where VS Code shows a "Show more" button. |
 | Space left of the text | The glyph margin and folding column are reserved now, so text does not move when P16 fills them. |
 
+## Amendments made while executing
+
+- **Line numbers get room for 3 digits, not 5.** VS Code's editor defaults to 5, but its workbench sets `lineNumbersMinChars` to 3 for files (`textEditor.ts`), which the side-by-side check in Task 3 showed. `LayoutInput` has a `min_digits` field for it, so the ported tests keep their 5.
+
 ## Global Constraints
 
 - Rust `1.100.1`, edition 2024, GPUI `0.3.0`. Do not change the pins.
