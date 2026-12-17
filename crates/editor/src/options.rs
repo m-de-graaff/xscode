@@ -1,6 +1,6 @@
 //! Editor settings, with VS Code 1.150.0's defaults and limits. Follows
-//! `src/vs/editor/common/config/fontInfo.ts` and `editorOptions.ts`. They are read from
-//! `settings.json` from P10 on.
+//! `src/vs/editor/common/config/fontInfo.ts` and `editorOptions.ts`. The `settings` crate
+//! reads them from `settings.json`.
 
 const DEFAULT_FAMILIES: [&str; 2] = ["Consolas", "Courier New"];
 const DEFAULT_FONT_SIZE: f32 = 14.0;
@@ -39,8 +39,13 @@ pub struct EditorOptions {
     pub font: FontOptions,
     pub line_numbers: LineNumbers,
     pub tab_size: usize,
+    /// `editor.indentSize`: the width of one step. `None` is the tab size.
+    pub indent_size: Option<usize>,
     /// `editor.insertSpaces`: indent with spaces.
     pub insert_spaces: bool,
+    /// `editor.detectIndentation`: an editor takes the three settings above from its text, where
+    /// that has indentation.
+    pub detect_indentation: bool,
     /// `editor.useTabStops`: Backspace and Shift+Tab remove whitespace up to a tab stop.
     pub use_tab_stops: bool,
     /// `editor.trimAutoWhitespace`: remove indentation that Enter or Tab added when the cursor
@@ -61,7 +66,9 @@ impl Default for EditorOptions {
             font: FontOptions::default(),
             line_numbers: LineNumbers::On,
             tab_size: 4,
+            indent_size: None,
             insert_spaces: true,
+            detect_indentation: true,
             use_tab_stops: true,
             trim_auto_whitespace: true,
             word_separators: r#"`~!@#$%^&*()-=+[{]}\|;:'",.<>/?"#.into(),

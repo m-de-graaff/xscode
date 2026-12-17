@@ -187,10 +187,10 @@ fn select_all_and_cancel() {
     let mut editor = start();
     editor.select_all();
     assert_selections(&editor, &[sel(1, 1, 5, 2)]);
-    editor.cancel();
+    editor.cancel_selection();
     assert_selections(&editor, &[cur(5, 2)]);
     editor.set_selections(&[sel(2, 1, 2, 3), cur(1, 1)]);
-    editor.cancel();
+    editor.remove_secondary_cursors();
     assert_selections(&editor, &[sel(2, 1, 2, 3)]);
 }
 

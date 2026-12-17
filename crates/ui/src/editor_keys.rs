@@ -125,7 +125,7 @@ impl EditorView {
         let editor = &mut self.editor;
         let mut reveal = Reveal::All;
         match id {
-            "cancelSelection" => editor.cancel(),
+            "cancelSelection" => editor.cancel_selection(),
             "editor.action.selectAll" => {
                 editor.select_all();
                 // As in VS Code, the text does not scroll.

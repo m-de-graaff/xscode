@@ -9,6 +9,7 @@ mod cursors;
 mod display;
 mod edit;
 mod editor;
+mod guess;
 mod indent;
 mod layout;
 mod motion;

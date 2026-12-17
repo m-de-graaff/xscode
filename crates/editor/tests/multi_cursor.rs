@@ -72,7 +72,7 @@ fn issue_8817_all_occurrences_keep_the_primary_cursor() {
     editor.select_all_occurrences();
     let expected = [sel(2, 9, 2, 16), sel(1, 9, 1, 16), sel(3, 9, 3, 16)];
     assert_selections(&editor, &expected);
-    editor.cancel();
+    editor.remove_secondary_cursors();
     assert_selections(&editor, &[sel(2, 9, 2, 16)]);
 }
 
@@ -83,7 +83,7 @@ fn issue_23541_a_selection_over_several_lines() {
         editor.set_eol(eol);
         editor.set_selections(&[sel(2, 1, 3, 4)]);
         next(&mut editor, &[&[sel(2, 1, 3, 4), sel(8, 1, 9, 4)]]);
-        editor.cancel();
+        editor.remove_secondary_cursors();
         assert_selections(&editor, &[sel(2, 1, 3, 4)]);
     }
 }

@@ -55,9 +55,10 @@ impl Editor {
 
     /// `deleteLeft`
     pub fn delete_left(&mut self) {
-        let (tab_size, use_tab_stops) = (self.tab_size(), self.options().use_tab_stops);
+        let tab_size = self.tab_size();
+        let stops = self.options().use_tab_stops.then(|| self.indent_size());
         self.delete(EditKind::DeletingLeft, |buffer, at| {
-            before_backspace(buffer, at, tab_size, use_tab_stops)
+            before_backspace(buffer, at, tab_size, stops)
         });
     }
 
@@ -93,12 +94,13 @@ impl Editor {
     }
 }
 
-/// What Backspace deletes up to. In the indentation that is the tab stop before it.
+/// What Backspace deletes up to. In the indentation that is the stop before it, if it uses `stops`
+/// of this width.
 fn before_backspace(
     buffer: &TextBuffer,
     at: Position,
     tab_size: usize,
-    use_tab_stops: bool,
+    stops: Option<usize>,
 ) -> Position {
     if at.column == 1 {
         return left(buffer, at);
@@ -106,8 +108,8 @@ fn before_backspace(
     let line = buffer.line(at.line);
     let text_start = buffer.first_non_whitespace_column(at.line);
     let in_indentation = text_start.is_none_or(|start| at.column <= start);
-    let column = if use_tab_stops && in_indentation {
-        let stop = previous_stop(visible_column(&line, at.column, tab_size), tab_size);
+    let column = if let Some(size) = stops.filter(|_| in_indentation) {
+        let stop = previous_stop(visible_column(&line, at.column, tab_size), size);
         column_at_visible(&line, stop, tab_size)
     } else {
         after_delete_left(&line, at.column)
