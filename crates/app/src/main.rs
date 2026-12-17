@@ -2,7 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -12,11 +13,13 @@ struct Args {
 
 fn main() {
     let args = parse_args(std::env::args_os().skip(1));
-    ui::run(ui::RunOptions {
+    let options = ui::RunOptions {
         user_data_dir: args.user_data_dir,
-        text: args.file.as_deref().and_then(read_text),
+        // Only an empty path has no absolute one.
+        file: args.file.and_then(|file| std::path::absolute(file).ok()),
         ..Default::default()
-    });
+    };
+    ui::run(Arc::new(backend::LocalBackend), options);
 }
 
 /// `--user-data-dir <dir>` keeps state in `<dir>` instead of `%LOCALAPPDATA%\xscode`, as in
@@ -32,18 +35,6 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Args {
         }
     }
     parsed
-}
-
-/// Stand-in until P09 opens files through the `Backend` trait: UTF-8 only, read before the window
-/// opens.
-fn read_text(path: &Path) -> Option<String> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Some(text),
-        Err(err) => {
-            eprintln!("could not read {}: {err}", path.display());
-            None
-        }
-    }
 }
 
 #[cfg(test)]
@@ -81,10 +72,5 @@ mod tests {
             parse(&["-n", "main.rs"]).file,
             Some(PathBuf::from("main.rs"))
         );
-    }
-
-    #[test]
-    fn a_missing_file_gives_no_text() {
-        assert_eq!(read_text(std::path::Path::new("no-such-file.txt")), None);
     }
 }

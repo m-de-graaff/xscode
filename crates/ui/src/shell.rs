@@ -1,19 +1,32 @@
 //! The main window's root view: the workbench regions. Only the editor area has content so far.
+//! `files.rs` opens what is in it.
 
-use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, px, rgb};
+use std::sync::Arc;
 
+use backend::Backend;
+use editor::EditorOptions;
+use gpui::{Context, IntoElement, Render, SharedString, Task, Window, div, prelude::*, px, rgb};
+
+use crate::WINDOW_TITLE;
 use crate::colors;
-use crate::editor_view::EditorView;
+use crate::files::Document;
 use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes};
 
 pub struct Shell {
+    pub backend: Arc<dyn Backend>,
+    /// For every editor that opens.
+    pub options: EditorOptions,
     /// `None` when no file is open.
-    editor: Option<Entity<EditorView>>,
+    pub document: Option<Document>,
+    pub title: SharedString,
+    /// The work that was started last. It waits for what was started before it.
+    pub last_work: Option<Task<()>>,
 }
 
 impl Shell {
     pub fn new(
-        editor: Option<Entity<EditorView>>,
+        backend: Arc<dyn Backend>,
+        options: EditorOptions,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -23,7 +36,13 @@ impl Shell {
             .detach();
         cx.observe_window_bounds(window, |_, _, cx| cx.notify())
             .detach();
-        Self { editor }
+        Self {
+            backend,
+            options,
+            document: None,
+            title: WINDOW_TITLE.into(),
+            last_work: None,
+        }
     }
 }
 
@@ -32,7 +51,7 @@ impl Render for Shell {
         let viewport = window.viewport_size();
         let sizes = Sizes::for_window(viewport.width.as_f32(), viewport.height.as_f32());
 
-        let title_bar = crate::title_bar::title_bar(window);
+        let title_bar = crate::title_bar::title_bar(self.title.clone(), window);
         let activity_bar = div()
             .debug_selector(|| "activity-bar".into())
             .flex_none()
@@ -55,7 +74,7 @@ impl Render for Shell {
             .min_h(px(0.0))
             .w_full()
             .bg(rgb(colors::EDITOR_BG))
-            .children(self.editor.clone());
+            .children(self.document.as_ref().map(|doc| doc.view.clone()));
         let panel = div()
             .debug_selector(|| "panel".into())
             .flex_none()
@@ -108,6 +127,11 @@ mod tests {
 
     use super::*;
 
+    fn empty(window: &mut Window, cx: &mut Context<Shell>) -> Shell {
+        let backend = Arc::new(backend::LocalBackend);
+        Shell::new(backend, EditorOptions::default(), window, cx)
+    }
+
     fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
         cx.debug_bounds(name)
             .unwrap_or_else(|| panic!("no element {name}"))
@@ -119,7 +143,7 @@ mod tests {
 
     #[gpui::test]
     fn regions_have_vs_code_default_sizes(cx: &mut TestAppContext) {
-        let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(None, window, cx));
+        let (_shell, cx) = cx.add_window_view(empty);
         cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.run_until_parked();
 
@@ -134,7 +158,7 @@ mod tests {
 
     #[gpui::test]
     fn side_bar_and_panel_follow_the_window_size(cx: &mut TestAppContext) {
-        let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(None, window, cx));
+        let (_shell, cx) = cx.add_window_view(empty);
         cx.simulate_resize(size(px(1000.0), px(600.0)));
         cx.run_until_parked();
 
@@ -144,7 +168,7 @@ mod tests {
 
     #[gpui::test]
     fn caption_buttons_sit_at_the_right_of_the_title_bar(cx: &mut TestAppContext) {
-        let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(None, window, cx));
+        let (_shell, cx) = cx.add_window_view(empty);
         cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.run_until_parked();
 
@@ -163,9 +187,9 @@ mod tests {
     #[gpui::test]
     fn the_editor_fills_the_editor_area(cx: &mut TestAppContext) {
         let (_shell, cx) = cx.add_window_view(|window, cx| {
-            let buffer = buffer::TextBuffer::new("hello", buffer::Eol::Lf);
-            let editor = cx.new(|cx| EditorView::new(buffer, Default::default(), cx));
-            Shell::new(Some(editor), window, cx)
+            let mut shell = empty(window, cx);
+            shell.show_text("hello", window, cx);
+            shell
         });
         cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.run_until_parked();

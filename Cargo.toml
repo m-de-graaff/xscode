@@ -15,8 +15,10 @@ publish = false
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
 # Workspace crates. Add one here when another crate first depends on it.
+backend = { path = "crates/backend" }
 buffer = { path = "crates/buffer" }
 editor = { path = "crates/editor" }
+encoding = { path = "crates/encoding" }
 ui = { path = "crates/ui" }
 state = { path = "crates/state" }
 
