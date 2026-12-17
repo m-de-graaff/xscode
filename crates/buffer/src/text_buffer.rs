@@ -10,6 +10,10 @@ use crate::eol::{self, Eol, EolCounts};
 use crate::flags;
 use crate::position::{Position, Range};
 
+pub(crate) mod edits;
+
+pub use edits::{AppliedEdit, Edit, EditError};
+
 const BOM: char = '\u{FEFF}';
 
 /// Text in memory. Every line ends in the same [`Eol`]. Cloning is cheap and shares the text, so
