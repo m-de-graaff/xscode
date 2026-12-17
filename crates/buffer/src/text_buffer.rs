@@ -1,0 +1,210 @@
+//! The text of one file: a rope, its line ending and its byte order mark. Follows VS Code's
+//! `src/vs/editor/common/model/pieceTreeTextBuffer/pieceTreeTextBuffer.ts`, on a rope instead of
+//! a piece tree, and the range checks in `src/vs/editor/common/model/textModel.ts`.
+
+use std::borrow::Cow;
+
+use ropey::Rope;
+
+use crate::eol::{self, Eol, EolCounts};
+use crate::flags;
+use crate::position::{Position, Range};
+
+const BOM: char = '\u{FEFF}';
+
+/// Text in memory. Every line ends in the same [`Eol`]. Cloning is cheap and shares the text, so
+/// a clone is a snapshot that another thread can read while this one is edited.
+#[derive(Debug, Clone)]
+pub struct TextBuffer {
+    rope: Rope,
+    eol: Eol,
+    has_bom: bool,
+    might_contain_rtl: bool,
+    might_contain_non_basic_ascii: bool,
+}
+
+/// Equal text, line ending and byte order mark.
+impl PartialEq for TextBuffer {
+    fn eq(&self, other: &Self) -> bool {
+        self.eol == other.eol && self.has_bom == other.has_bom && self.rope == other.rope
+    }
+}
+
+impl Eq for TextBuffer {}
+
+impl TextBuffer {
+    /// A buffer with `text`, in the line ending most of its lines use: mixed line endings are
+    /// made the same. `default_eol` is for text without line breaks. A byte order mark at the
+    /// start is remembered but is not part of the text.
+    pub fn new(text: &str, default_eol: Eol) -> Self {
+        let body = text.strip_prefix(BOM).unwrap_or(text);
+        let eol = EolCounts::of(body).dominant(default_eol);
+        Self {
+            has_bom: body.len() < text.len(),
+            ..Self::from_raw(&eol::normalize(body, eol), eol)
+        }
+    }
+
+    /// A buffer with exactly `text`, whatever its line endings are.
+    fn from_raw(text: &str, eol: Eol) -> Self {
+        let non_basic_ascii = flags::has_non_basic_ascii(text);
+        Self {
+            rope: Rope::from_str(text),
+            eol,
+            has_bom: false,
+            might_contain_rtl: non_basic_ascii && flags::has_rtl(text),
+            might_contain_non_basic_ascii: non_basic_ascii,
+        }
+    }
+
+    pub fn eol(&self) -> Eol {
+        self.eol
+    }
+
+    /// Changes the line ending of every line. Lines and columns stay the same, char offsets do
+    /// not. Returns false when the buffer already used `eol`.
+    pub fn set_eol(&mut self, eol: Eol) -> bool {
+        if self.eol == eol {
+            return false;
+        }
+        self.rope = Rope::from_str(&eol::normalize(&self.text(), eol));
+        self.eol = eol;
+        true
+    }
+
+    /// The file started with a byte order mark.
+    pub fn has_bom(&self) -> bool {
+        self.has_bom
+    }
+
+    /// False only when there is certainly no right-to-left text. Stays true after deleting it.
+    pub fn might_contain_rtl(&self) -> bool {
+        self.might_contain_rtl
+    }
+
+    /// False only when the text is certainly tabs, line breaks and printable ASCII. Stays true
+    /// after deleting the rest.
+    pub fn might_contain_non_basic_ascii(&self) -> bool {
+        self.might_contain_non_basic_ascii
+    }
+
+    pub fn len_chars(&self) -> usize {
+        self.rope.len_chars()
+    }
+
+    /// The whole text, without the byte order mark.
+    pub fn text(&self) -> String {
+        self.rope.to_string()
+    }
+
+    /// The whole text in pieces, in order, without the byte order mark.
+    pub fn chunks(&self) -> impl Iterator<Item = &str> {
+        self.rope.chunks()
+    }
+
+    /// At least 1: an empty buffer has one empty line.
+    pub fn line_count(&self) -> usize {
+        self.rope.len_lines()
+    }
+
+    /// The text of a line without its line break.
+    ///
+    /// # Panics
+    /// When there is no such line. Lines start at 1.
+    pub fn line(&self, line: usize) -> Cow<'_, str> {
+        let start = self.line_start(line);
+        self.rope.slice(start..start + self.line_len(line)).into()
+    }
+
+    /// The number of chars in a line without its line break.
+    ///
+    /// # Panics
+    /// When there is no such line. Lines start at 1.
+    pub fn line_len(&self, line: usize) -> usize {
+        let start = self.line_start(line);
+        if line == self.line_count() {
+            return self.len_chars() - start;
+        }
+        let next = self.line_start(line + 1);
+        let ends_in_crlf = next - start >= 2
+            && self.rope.char(next - 2) == '\r'
+            && self.rope.char(next - 1) == '\n';
+        next - start - if ends_in_crlf { 2 } else { 1 }
+    }
+
+    /// The column after the last char of a line.
+    ///
+    /// # Panics
+    /// When there is no such line. Lines start at 1.
+    pub fn line_max_column(&self, line: usize) -> usize {
+        self.line_len(line) + 1
+    }
+
+    /// The column of the first char that is not a space or a tab, or `None` if there is none.
+    ///
+    /// # Panics
+    /// When there is no such line. Lines start at 1.
+    pub fn first_non_whitespace_column(&self, line: usize) -> Option<usize> {
+        let at = self
+            .line(line)
+            .chars()
+            .position(|c| c != ' ' && c != '\t')?;
+        Some(at + 1)
+    }
+
+    /// The column after the last char that is not a space or a tab, or `None` if there is none.
+    ///
+    /// # Panics
+    /// When there is no such line. Lines start at 1.
+    pub fn last_non_whitespace_column(&self, line: usize) -> Option<usize> {
+        let text = self.line(line);
+        let trimmed = text.trim_end_matches([' ', '\t']);
+        (!trimmed.is_empty()).then(|| trimmed.chars().count() + 1)
+    }
+
+    /// The nearest position that exists: in the text, and not inside a line break.
+    pub fn clamp_position(&self, position: Position) -> Position {
+        if position.line < 1 {
+            return Position::new(1, 1);
+        }
+        let last = self.line_count();
+        if position.line > last {
+            return Position::new(last, self.line_max_column(last));
+        }
+        let max = self.line_max_column(position.line);
+        Position::new(position.line, position.column.clamp(1, max))
+    }
+
+    /// The range with both ends moved to the nearest position that exists.
+    pub fn clamp_range(&self, range: Range) -> Range {
+        Range::between(
+            self.clamp_position(range.start),
+            self.clamp_position(range.end),
+        )
+    }
+
+    /// The number of chars before a position. The position is clamped first.
+    pub fn offset_at(&self, position: Position) -> usize {
+        let position = self.clamp_position(position);
+        self.line_start(position.line) + position.column - 1
+    }
+
+    /// The position after `offset` chars, or the end of the text if it is shorter. An offset
+    /// between \r and \n gives the position before the \r.
+    pub fn position_at(&self, offset: usize) -> Position {
+        let offset = offset.min(self.len_chars());
+        let line = self.rope.char_to_line(offset) + 1;
+        let column = offset - self.line_start(line) + 1;
+        Position::new(line, column.min(self.line_max_column(line)))
+    }
+
+    /// The text in a range, with the buffer's line ending. The range is clamped first.
+    pub fn text_in_range(&self, range: Range) -> String {
+        let (start, end) = (self.offset_at(range.start), self.offset_at(range.end));
+        self.rope.slice(start..end).to_string()
+    }
+
+    fn line_start(&self, line: usize) -> usize {
+        self.rope.line_to_char(line - 1)
+    }
+}

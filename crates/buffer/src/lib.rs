@@ -1,1 +1,14 @@
-//! Text storage: the rope, edit transactions, undo and redo.
+//! Text storage: the rope and its lines. UI-free, so it builds and is tested on Linux.
+//!
+//! Follows VS Code 1.150.0's `src/vs/editor/common/model` (MIT, Copyright (c) Microsoft
+//! Corporation): same line breaks, edit rules and undo stops. Lines and columns start at 1, as
+//! there, but a column counts chars where VS Code counts UTF-16 code units.
+
+mod eol;
+mod flags;
+mod position;
+mod text_buffer;
+
+pub use eol::Eol;
+pub use position::{Position, Range, Selection};
+pub use text_buffer::TextBuffer;
