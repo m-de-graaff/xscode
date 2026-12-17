@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use backend::{Backend, FileContent, FileStat, LocalBackend, Reply};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{EntityInputHandler, TestAppContext, VisualTestContext};
 use tempfile::{TempDir, tempdir};
 
 use super::*;
@@ -18,11 +18,10 @@ fn open<'a>(
     if let Some(bytes) = bytes {
         fs::write(&path, bytes).unwrap();
     }
-    cx.update(crate::editor_keys::bind);
+    cx.update(crate::keymap::install);
     let file = path.clone();
     let (shell, cx) = cx.add_window_view(|window, cx| {
-        let options = Default::default();
-        let mut shell = Shell::new(Arc::new(LocalBackend), options, None, window, cx);
+        let mut shell = Shell::new(Arc::new(LocalBackend), None, window, cx);
         shell.open(file, window, cx);
         shell
     });
@@ -237,8 +236,8 @@ fn the_window_closes_after_the_question(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 1);
-    assert!(!cx.simulate_close());
-    cx.run_until_parked();
+    // The same with a key.
+    cx.simulate_keystrokes("ctrl-shift-w");
     cx.simulate_prompt_answer("Save");
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 0);
@@ -246,11 +245,25 @@ fn the_window_closes_after_the_question(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_window_closes_while_an_input_method_composes(cx: &mut TestAppContext) {
+    let (_dir, _path, shell, cx) = open(cx, Some(b"one"));
+    let view = shell.read_with(cx, |shell, _| shell.document.as_ref().unwrap().view.clone());
+    view.update_in(cx, |view, window, cx| {
+        view.replace_and_mark_text_in_range(None, "k", Some(1..1), window, cx);
+    });
+    cx.simulate_keystrokes("ctrl-s");
+    assert!(view.read_with(cx, |view, _| view.composing.is_some()));
+    cx.simulate_keystrokes("alt-f4");
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt(), "asks about the changes");
+}
+
+#[gpui::test]
 fn the_window_waits_for_a_running_save(cx: &mut TestAppContext) {
     let (_dir, path, shell, cx) = open(cx, Some(b"one"));
     cx.simulate_input("x");
     shell.update_in(cx, |shell, window, cx| {
-        shell.run("workbench.action.files.save", window, cx);
+        assert!(shell.run("workbench.action.files.save", window, cx));
         assert!(!shell.may_close(window, cx));
     });
     cx.run_until_parked();

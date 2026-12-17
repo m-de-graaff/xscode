@@ -117,6 +117,7 @@ Everything above the Backend trait is identical for local and remote work. `Loca
 | `workbench` | Explorer, tabs, splits, palette, panels, status bar | `ui` | App |
 | `buffer` / `editor` | Text storage, edits, undo, cursors, find, wrap | `ropey` | App |
 | `encoding` | Bytes of a file to text and back | `encoding_rs`, `chardetng` | App |
+| `settings` | `settings.json`, `keybindings.json`, VS Code's default keys, the command for a key | `jsonc-parser` | App |
 | `syntax` / `theme` | Highlighting, folding, brackets, sticky scroll, themes | tree-sitter | App |
 | `lsp` | LSP client and built-in server configs | `lsp-types` | App (servers spawn via Backend) |
 | `search` | Text and file search | ripgrep crates (`grep-searcher`, `ignore`) | App and agent |
@@ -217,7 +218,8 @@ Each subsystem is its own crate with no UI dependency, so it is testable without
 - **Layout:** activity bar, side bar, editor groups with tabs and splits, bottom panel, status bar. Same sizes and keybindings as VS Code.
 - **Quick open and command palette:** `nucleo` fuzzy matcher (from Helix). Every action is a command with VS Code's command id, so keybindings, menus, the palette and `vscode.commands.executeCommand` all hit the same code.
 - **Search:** ripgrep's library crates (`grep-searcher`, `ignore`) in-process, results streamed into the view.
-- **Settings:** `settings.json` only (JSON with comments), with VS Code's setting keys and defaults.
+- **Settings:** `settings.json` only (JSON with comments), with VS Code's setting keys and defaults. It is in `User` in the user data folder, next to `keybindings.json`. A file that cannot be read changes nothing: the last good settings stay.
+- **Keys:** the last rule that matches wins, as in VS Code. GPUI's own keymap is not used, because it ranks by place in the window. Enter and Tab are commands; other keys without a rule are text.
 - **Notifications and zen mode** as in VS Code.
 
 ### Language intelligence (`lsp`)
@@ -300,6 +302,7 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | Our app, P07 (one file open) | 534 (411–893) | – | 63 | 73 | – | 0.28 | – |
 | Our app, P08 (editing; idle use not measured yet) | 446 (429–488) | – | – | – | – | – | – |
 | Our app, P09 (opening and saving; startup until the file shows) | 531 (494–607) | – | 68 | 68 | – | 0.30 | – |
+| Our app, P10 (settings and keybindings) | 522 (496–777) | – | 68 | 70 | – | 0.39 | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 

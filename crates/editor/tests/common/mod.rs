@@ -9,7 +9,12 @@ pub fn open(lines: &[&str]) -> Editor {
     open_with(lines, EditorOptions::default())
 }
 
+/// Without looking at how the lines are indented, like most of VS Code's tests.
 pub fn open_with(lines: &[&str], options: EditorOptions) -> Editor {
+    let options = EditorOptions {
+        detect_indentation: false,
+        ..options
+    };
     Editor::new(TextBuffer::new(&lines.join("\n"), Eol::Lf), options)
 }
 

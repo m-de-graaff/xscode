@@ -38,12 +38,21 @@ impl Editor {
         self.execute(EditKind::Other, (true, true), changes);
     }
 
-    /// `outdent`
+    /// `editor.action.indentLines`
+    pub fn indent_lines(&mut self) {
+        self.shift_all(true);
+    }
+
+    /// `outdent` and `editor.action.outdentLines`
     pub fn outdent(&mut self) {
+        self.shift_all(false);
+    }
+
+    fn shift_all(&mut self, more: bool) {
         let changes = self
             .selections()
             .into_iter()
-            .map(|s| self.shift(s, false))
+            .map(|s| self.shift(s, more))
             .collect();
         self.execute(EditKind::Other, (true, true), changes);
     }
@@ -72,7 +81,7 @@ impl Editor {
         // Up to the next tab stop.
         let text = if self.options().insert_spaces {
             let visible = visible_column(&line, range.start.column, self.tab_size());
-            " ".repeat(next_stop(visible, self.tab_size()) - visible)
+            " ".repeat(next_stop(visible, self.indent_size()) - visible)
         } else {
             "\t".into()
         };
@@ -120,21 +129,21 @@ impl Editor {
             let (end, new_text) = if stops {
                 let visible = visible_column(&text, indentation + 1, self.tab_size());
                 let stop = if more {
-                    next_stop(visible, self.tab_size())
+                    next_stop(visible, self.step())
                 } else {
-                    previous_stop(visible, self.tab_size())
+                    previous_stop(visible, self.step())
                 };
-                (indentation + 1, self.indentation(stop / self.tab_size()))
+                (indentation + 1, self.indentation(stop / self.step()))
             } else if more {
                 (1, self.indentation(1))
             } else {
-                // One tab, or as many spaces as a tab is wide.
+                // One tab, or as many spaces as a step is wide.
                 let spaces = text
                     .chars()
-                    .take(self.tab_size())
+                    .take(self.indent_size())
                     .take_while(|c| *c == ' ')
                     .count();
-                let tab = text.chars().nth(spaces) == Some('\t') && spaces < self.tab_size();
+                let tab = text.chars().nth(spaces) == Some('\t') && spaces < self.indent_size();
                 (spaces + usize::from(tab) + 1, String::new())
             };
             change
@@ -148,23 +157,33 @@ impl Editor {
         change
     }
 
+    /// How wide the indentation of one step is drawn.
+    fn step(&self) -> usize {
+        if self.options().insert_spaces {
+            self.indent_size()
+        } else {
+            self.tab_size()
+        }
+    }
+
     /// Indentation of this many steps, in tabs or spaces.
     fn indentation(&self, steps: usize) -> String {
         if self.options().insert_spaces {
-            " ".repeat(steps * self.tab_size())
+            " ".repeat(steps * self.indent_size())
         } else {
             "\t".repeat(steps)
         }
     }
 
-    /// Indentation of the same width in the tabs or spaces of the settings.
+    /// Indentation of the same width in the tabs or spaces of the settings. As in VS Code, a tab
+    /// counts as one step here.
     fn normalized(&self, indentation: &str) -> String {
-        let visible = visible_column(indentation, usize::MAX, self.tab_size());
+        let visible = visible_column(indentation, usize::MAX, self.indent_size());
         if self.options().insert_spaces {
             return " ".repeat(visible);
         }
-        let spaces = " ".repeat(visible % self.tab_size());
-        self.indentation(visible / self.tab_size()) + &spaces
+        let spaces = " ".repeat(visible % self.indent_size());
+        self.indentation(visible / self.indent_size()) + &spaces
     }
 }
 

@@ -34,8 +34,9 @@ only draws.
 - Opening and saving a file, in the encoding and with the line endings it had
 - Scrolling with the wheel, the touchpad and draggable scrollbars
 - Editing with VS Code's keys and mouse: several cursors, rectangles, words, clipboard, undo
+- VS Code's `settings.json` and `keybindings.json` for what is built so far (Ctrl+, and Ctrl+K Ctrl+S open them)
 
-**Next:** settings and keybindings. See the [roadmap](#roadmap).
+**Next:** find and replace. See the [roadmap](#roadmap).
 
 ## Build and run
 
@@ -56,7 +57,7 @@ The first build takes a few minutes. Leave out the file name to open an empty wi
 | Argument | What it does |
 | --- | --- |
 | `<file>` | Opens this file, or a new one with this name |
-| `--user-data-dir <dir>` | Keeps the app's state in `<dir>` instead of `%LOCALAPPDATA%\xscode` |
+| `--user-data-dir <dir>` | Keeps the app's state and settings in `<dir>` instead of `%LOCALAPPDATA%\xscode` |
 
 If linking fails with `could not open 'msvcrt.lib'`, see the fix in
 [the development environment guide](docs/reference/dev-environment.md#linking-fails-with-could-not-open-msvcrtlib).
@@ -70,9 +71,9 @@ Measured with this repo open and one source file showing:
 
 | | VS Code 1.150.0 | Target | XSCode today |
 | --- | ---: | ---: | ---: |
-| Startup to window | 7728 ms | ≤ 3860 ms | 531 ms |
+| Startup to window | 7728 ms | ≤ 3860 ms | 522 ms |
 | Idle memory | 1118 MiB | ≤ 279 MiB | 68 MiB |
-| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.30 |
+| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.39 |
 
 **This is not a like-for-like comparison.** XSCode does very little of what VS Code does, so its
 numbers will rise as features land. The table shows how much room is left. The VS Code figures
@@ -86,7 +87,7 @@ has the results for all three test projects.
 
 ## Architecture
 
-This is the design. Today the app only has the window, the editor view, the text buffer and local files.
+This is the design. Today the app only has the window, the editor view, the text buffer, local files and settings.
 
 ```mermaid
 flowchart LR
@@ -122,6 +123,7 @@ flowchart LR
 | [`buffer`](crates/buffer) | Text in a rope, edits, undo and redo | Working |
 | [`encoding`](crates/encoding) | Bytes of a file to text and back, and guessing the encoding | Working |
 | [`backend`](crates/backend) | Reading and writing files; later everything that touches a project, local or remote | Local files |
+| [`settings`](crates/settings) | `settings.json`, `keybindings.json` and VS Code's default keys | Working |
 | [`state`](crates/state) | What is kept between runs, such as the window's place | Working |
 | [`bench`](crates/bench) | Measures startup, memory and CPU of XSCode and VS Code | Working |
 | [`agent`](crates/agent) | The Linux program that will run inside WSL | Builds and prints its version |
@@ -136,7 +138,7 @@ has the details.
 | | Milestone | State |
 | --- | --- | --- |
 | M0 | Setup, CI and VS Code baselines | Done |
-| M1 | Foundation: editing, files, settings, find and replace, auto-save | In progress: 5 of 9 phases done |
+| M1 | Foundation: editing, files, settings, find and replace, auto-save | In progress: 6 of 9 phases done |
 | M2 | Syntax highlighting, folding, VS Code color and icon themes | |
 | M3 | Workbench: explorer, tabs, splits, command palette, search | |
 | M4 | WSL agent | |

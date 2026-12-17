@@ -1,0 +1,166 @@
+use std::sync::Arc;
+
+use backend::LocalBackend;
+use editor::{EditorOptions, LineNumbers};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use tempfile::{TempDir, tempdir};
+
+use super::*;
+
+/// A window with these user files and an empty text. `None` is a file that does not exist.
+fn start<'a>(
+    cx: &'a mut TestAppContext,
+    settings: Option<&str>,
+    keybindings: Option<&str>,
+) -> (TempDir, Entity<Shell>, &'a mut VisualTestContext) {
+    let dir = tempdir().unwrap();
+    for (name, text) in [(SETTINGS, settings), (KEYBINDINGS, keybindings)] {
+        if let Some(text) = text {
+            write(&dir, name, text);
+        }
+    }
+    cx.update(keymap::install);
+    let folder = dir.path().to_owned();
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let mut shell = Shell::new(Arc::new(LocalBackend), None, window, cx);
+        shell.use_files_in(&folder, window, cx);
+        shell.show_text("", window, cx);
+        shell
+    });
+    cx.run_until_parked();
+    (dir, shell, cx)
+}
+
+fn path(dir: &TempDir, name: &str) -> PathBuf {
+    dir.path().join("User").join(name)
+}
+
+fn write(dir: &TempDir, name: &str, text: &str) {
+    fs::create_dir_all(dir.path().join("User")).unwrap();
+    fs::write(path(dir, name), text).unwrap();
+}
+
+fn options(shell: &Entity<Shell>, cx: &VisualTestContext) -> EditorOptions {
+    shell.read_with(cx, |shell, cx| {
+        let doc = shell.document.as_ref().unwrap();
+        doc.view.read(cx).editor.options().clone()
+    })
+}
+
+fn text(shell: &Entity<Shell>, cx: &VisualTestContext) -> String {
+    shell.read_with(cx, |shell, cx| {
+        let doc = shell.document.as_ref().unwrap();
+        doc.view.read(cx).editor.buffer().text()
+    })
+}
+
+/// Goes to another program and comes back.
+fn come_back(cx: &mut VisualTestContext) {
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_files_are_used_from_the_start(cx: &mut TestAppContext) {
+    let settings = r#"{ "editor.lineNumbers": "off", "editor.tabSize": 2, "files.eol": "\n" }"#;
+    let keys = r#"[{ "key": "ctrl+e", "command": "type", "args": { "text": "é\n" } }]"#;
+    let (_dir, shell, cx) = start(cx, Some(settings), Some(keys));
+    assert_eq!(options(&shell, cx).line_numbers, LineNumbers::Off);
+    cx.simulate_keystrokes("tab ctrl-e");
+    assert_eq!(text(&shell, cx), "  é\n  ");
+}
+
+#[gpui::test]
+fn missing_files_are_fine(cx: &mut TestAppContext) {
+    let (dir, shell, cx) = start(cx, None, None);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(options(&shell, cx), EditorOptions::default());
+    assert!(!dir.path().join("User").exists(), "nothing is created");
+}
+
+#[gpui::test]
+fn a_saved_settings_file_works_at_once(cx: &mut TestAppContext) {
+    let (dir, shell, cx) = start(cx, None, None);
+    cx.simulate_keystrokes("ctrl-,");
+    cx.run_until_parked();
+    assert_eq!(text(&shell, cx), NEW_SETTINGS);
+    let line_height = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        shell.read_with(cx, |shell, cx| {
+            let view = shell.document.as_ref().unwrap().view.read(cx);
+            view.font.as_ref().unwrap().line_height
+        })
+    };
+    assert_eq!(line_height(cx), 19.0);
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("\"editor.lineHeight\": 30");
+    assert_eq!(line_height(cx), 19.0);
+    cx.simulate_keystrokes("ctrl-s");
+    assert_eq!(line_height(cx), 30.0);
+    let saved = fs::read_to_string(path(&dir, SETTINGS)).unwrap();
+    assert_eq!(saved, "{\"editor.lineHeight\": 30\n}");
+    // It is also there for the next file.
+    cx.simulate_keystrokes("ctrl-n");
+    assert_eq!(line_height(cx), 30.0);
+}
+
+#[gpui::test]
+fn saved_keybindings_work_at_once(cx: &mut TestAppContext) {
+    let (dir, shell, cx) = start(cx, None, None);
+    cx.simulate_keystrokes("ctrl-k ctrl-s");
+    cx.run_until_parked();
+    assert_eq!(text(&shell, cx), NEW_KEYBINDINGS);
+    let rules = r#"[{ "key": "ctrl+e", "command": "editor.action.selectAll" }]"#;
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(rules);
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(path(&dir, KEYBINDINGS)).unwrap(), rules);
+    cx.simulate_keystrokes("ctrl-e delete");
+    assert_eq!(text(&shell, cx), "");
+}
+
+#[gpui::test]
+fn changes_by_another_program_are_read_on_return(cx: &mut TestAppContext) {
+    let (dir, shell, cx) = start(cx, Some(r#"{ "editor.tabSize": 2 }"#), None);
+    write(&dir, SETTINGS, r#"{ "editor.tabSize": 3 }"#);
+    assert_eq!(options(&shell, cx).tab_size, 2);
+    come_back(cx);
+    assert_eq!(options(&shell, cx).tab_size, 3);
+    fs::remove_file(path(&dir, SETTINGS)).unwrap();
+    come_back(cx);
+    assert_eq!(options(&shell, cx).tab_size, 4);
+}
+
+#[gpui::test]
+fn a_mistake_is_reported_once_and_changes_nothing(cx: &mut TestAppContext) {
+    let (dir, shell, cx) = start(cx, Some(r#"{ "editor.tabSize": 2 }"#), None);
+    write(&dir, SETTINGS, "{\n  \"editor.tabSize\": \n}");
+    come_back(cx);
+    let (message, detail) = cx.pending_prompt().unwrap();
+    assert_eq!(message, "There is a problem in 'settings.json'.");
+    assert!(detail.contains("line 3"), "{detail}");
+    cx.simulate_prompt_answer("OK");
+    assert_eq!(options(&shell, cx).tab_size, 2);
+    come_back(cx);
+    assert!(!cx.has_pending_prompt());
+}
+
+#[gpui::test]
+fn one_bad_keybinding_does_not_stop_the_others(cx: &mut TestAppContext) {
+    let keys = r#"[
+        { "key": "ctrl+numpad1", "command": "undo" },
+        { "key": "ctrl+e", "command": "type", "args": { "text": "x" } }
+    ]"#;
+    let (_dir, shell, cx) = start(cx, None, Some(keys));
+    let (message, detail) = cx.pending_prompt().unwrap();
+    assert_eq!(message, "There is a problem in 'keybindings.json'.");
+    assert_eq!(
+        detail,
+        "Keybinding 1: The key 'ctrl+numpad1' is not supported."
+    );
+    cx.simulate_prompt_answer("OK");
+    cx.simulate_keystrokes("ctrl-e");
+    assert_eq!(text(&shell, cx), "x");
+}

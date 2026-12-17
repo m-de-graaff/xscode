@@ -12,17 +12,17 @@ use editor::{
 use gpui::{
     App, Axis, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase,
     ElementInputHandler, Entity, FocusHandle, Focusable, Hitbox, HitboxBehavior, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollDelta,
-    ScrollEvent, ShapedLine, SharedString, Task, TextAlign, Window, canvas, div, fill, point,
-    prelude::*, px, rgb, rgba, size,
+    KeyContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    ScrollDelta, ScrollEvent, ShapedLine, SharedString, Task, TextAlign, Window, canvas, div, fill,
+    point, prelude::*, px, rgb, rgba, size,
 };
 
 use crate::colors;
 use crate::editor_font::EditorFont;
 use crate::editor_input::Composing;
-use crate::editor_keys::RunCommand;
 use crate::editor_mouse::Selecting;
 use crate::editor_shapes::{Strip, selection_quads};
+use crate::keymap::RunCommand;
 
 pub const VERTICAL_SCROLLBAR_WIDTH: f64 = 14.0;
 const HORIZONTAL_SCROLLBAR_HEIGHT: f64 = 12.0;
@@ -142,6 +142,14 @@ impl EditorView {
             cursor_visible: true,
             blink: None,
         }
+    }
+
+    /// Takes new settings. The font is measured when the text is drawn next.
+    pub fn set_options(&mut self, options: EditorOptions, cx: &mut Context<Self>) {
+        self.editor.set_options(options);
+        self.font = None;
+        self.max_line_width = 0.0;
+        cx.notify();
     }
 
     fn prepaint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> Frame {
@@ -330,6 +338,27 @@ impl EditorView {
         cx.notify();
     }
 
+    /// What is true for the when-clauses of keybindings, as in VS Code's `editorContextKeys.ts`.
+    fn key_context(&self) -> KeyContext {
+        let mut context = KeyContext::default();
+        for key in [
+            "editorFocus",
+            "editorTextFocus",
+            "inputFocus",
+            "textInputFocus",
+        ] {
+            context.add(key);
+        }
+        let selections = self.editor.selections();
+        if selections.len() > 1 {
+            context.add("editorHasMultipleSelections");
+        }
+        if selections.iter().any(|s| !s.range().is_empty()) {
+            context.add("editorHasSelection");
+        }
+        context
+    }
+
     fn restart_blink(&mut self, cx: &mut Context<Self>) {
         self.cursor_visible = true;
         self.blink = self.focused.then(|| {
@@ -416,6 +445,14 @@ impl EditorView {
             cx.notify();
         }
         moved
+    }
+
+    /// Scrolls down this many lines, or up, and leaves the cursors.
+    pub fn scroll_lines(&mut self, lines: isize, cx: &mut Context<Self>) {
+        if let Some(font) = &self.font {
+            let pixels = lines as f64 * f64::from(font.line_height);
+            self.scroll_by(0.0, pixels, cx);
+        }
     }
 
     fn position(&self, axis: Axis) -> f64 {
@@ -768,11 +805,11 @@ impl Render for EditorView {
         let (view, painted): (Entity<Self>, Entity<Self>) = (cx.entity(), cx.entity());
         div()
             .debug_selector(|| "editor".into())
-            .key_context("Editor")
+            .key_context(self.key_context())
             // This also takes the focus when the mouse goes down here.
             .track_focus(&self.focus)
-            .on_action(cx.listener(|view, RunCommand(id), _, cx| {
-                if !view.run(id, cx) {
+            .on_action(cx.listener(|view, command: &RunCommand, _, cx| {
+                if !view.run(&command.id, &command.args, cx) {
                     // Perhaps one for the window.
                     cx.propagate();
                 }
@@ -806,7 +843,7 @@ pub mod tests {
         cx: &'a mut TestAppContext,
     ) -> (Entity<EditorView>, &'a mut VisualTestContext) {
         let buffer = TextBuffer::new(text, Eol::Lf);
-        cx.update(crate::editor_keys::bind);
+        cx.update(crate::keymap::install);
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = EditorView::new(buffer, EditorOptions::default(), cx);
             window.focus(&view.focus, cx);

@@ -19,7 +19,6 @@ use gpui::{
 use crate::WINDOW_TITLE;
 use crate::editor_view::EditorView;
 use crate::shell::Shell;
-use crate::window_state;
 
 /// VS Code's name for a file that was never saved.
 const UNTITLED: &str = "Untitled-1";
@@ -49,19 +48,15 @@ struct Loaded {
 }
 
 impl Loaded {
-    fn empty() -> Self {
+    /// Text that is in no file. `eol` is for text without line breaks.
+    fn new(text: &str, eol: Eol) -> Self {
         Self {
-            buffer: new_buffer(""),
+            buffer: TextBuffer::exact(text, eol),
             encoding: Encoding::UTF8,
             exact: true,
             on_disk: Expected::Missing,
         }
     }
-}
-
-/// As in VS Code on Windows, text without line breaks gets CRLF.
-fn new_buffer(text: &str) -> TextBuffer {
-    TextBuffer::exact(text, Eol::CrLf)
 }
 
 /// Why a file was not saved.
@@ -87,7 +82,7 @@ fn name(path: &Path) -> String {
 }
 
 /// Asks a question. Returns the button, or the last one when the question was closed.
-async fn ask(
+pub async fn ask(
     cx: &mut AsyncWindowContext,
     message: &str,
     detail: Option<&str>,
@@ -99,40 +94,55 @@ async fn ask(
 }
 
 impl Shell {
-    /// Runs a command about files. Returns false when there is none with this id.
-    pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        match id {
-            "workbench.action.files.newUntitledFile" => {
-                self.start(window, cx, async |shell, cx| {
-                    if may_discard(&shell, cx).await {
-                        show(&shell, None, Loaded::empty(), cx);
-                    }
+    /// `workbench.action.files.newUntitledFile`
+    pub fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(window, cx, async |shell, cx| {
+            if may_discard(&shell, cx).await {
+                // Fails only when the window is gone.
+                let _ = shell.update_in(cx, |shell, window, cx| {
+                    shell.show_text("", window, cx);
                 });
             }
-            "workbench.action.files.openFile" => {
-                let chosen = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: None,
-                });
-                self.start(window, cx, async |shell, cx| {
-                    if let Ok(Ok(Some(paths))) = chosen.await
-                        && let Some(path) = paths.into_iter().next()
-                    {
-                        open(&shell, path, false, cx).await;
-                    }
-                });
+        });
+    }
+
+    /// `workbench.action.files.openFile`
+    pub fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        self.start(window, cx, async |shell, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                open(&shell, path, false, cx).await;
             }
-            "workbench.action.files.save" => self.start(window, cx, async |shell, cx| {
-                save(&shell, false, cx).await;
-            }),
-            "workbench.action.files.saveAs" => self.start(window, cx, async |shell, cx| {
-                save(&shell, true, cx).await;
-            }),
-            _ => return false,
+        });
+    }
+
+    /// `workbench.action.files.save`
+    pub fn save_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(window, cx, async |shell, cx| {
+            save(&shell, false, cx).await;
+        });
+    }
+
+    /// `workbench.action.files.saveAs`
+    pub fn save_file_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(window, cx, async |shell, cx| {
+            save(&shell, true, cx).await;
+        });
+    }
+
+    /// `workbench.action.closeWindow`
+    pub fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_close(window, cx) {
+            self.save_placement(window, cx);
+            window.remove_window();
         }
-        true
     }
 
     /// Shows the file from the command line. It can be one that does not exist yet.
@@ -149,10 +159,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<EditorView> {
-        let loaded = Loaded {
-            buffer: new_buffer(text),
-            ..Loaded::empty()
-        };
+        let loaded = Loaded::new(text, self.settings.eol);
         self.show(None, loaded, window, cx)
     }
 
@@ -170,9 +177,7 @@ impl Shell {
                 let _ = shell.update_in(cx, |shell, window, cx| {
                     shell.closing = false;
                     if close {
-                        if let Some(store) = &shell.store {
-                            window_state::save(window, cx, store);
-                        }
+                        shell.save_placement(window, cx);
                         window.remove_window();
                     }
                 });
@@ -183,7 +188,7 @@ impl Shell {
 
     /// Starts something that takes a while, after everything that was started before it. So two
     /// saves never write at the same time, and a window that closes waits for both.
-    fn start(
+    pub fn start(
         &mut self,
         window: &Window,
         cx: &Context<Self>,
@@ -207,7 +212,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<EditorView> {
-        let options = self.options.clone();
+        let options = self.settings.editor.clone();
         let view = cx.new(|cx| EditorView::new(loaded.buffer, options, cx));
         window.focus(&view.focus_handle(cx), cx);
         self.document = Some(Document {
@@ -243,19 +248,14 @@ impl Shell {
     }
 }
 
-fn show(
-    shell: &WeakEntity<Shell>,
-    path: Option<PathBuf>,
-    loaded: Loaded,
-    cx: &mut AsyncWindowContext,
-) {
-    // Fails only when the window is gone.
-    let _ = shell.update_in(cx, |shell, window, cx| shell.show(path, loaded, window, cx));
-}
-
 /// Shows a file in place of the current one. With `create`, a file that does not exist is a new
 /// one with this name.
-async fn open(shell: &WeakEntity<Shell>, path: PathBuf, create: bool, cx: &mut AsyncWindowContext) {
+pub async fn open(
+    shell: &WeakEntity<Shell>,
+    path: PathBuf,
+    create: bool,
+    cx: &mut AsyncWindowContext,
+) {
     // Again when the text changed while the file was read.
     loop {
         if !may_discard(shell, cx).await {
@@ -264,7 +264,13 @@ async fn open(shell: &WeakEntity<Shell>, path: PathBuf, create: bool, cx: &mut A
         let version = version(shell, cx);
         match load(shell, &path, create, cx).await {
             Ok(_) if version != self::version(shell, cx) => {}
-            Ok(loaded) => return show(shell, Some(path), loaded, cx),
+            Ok(loaded) => {
+                // Fails only when the window is gone.
+                let _ = shell.update_in(cx, |shell, window, cx| {
+                    shell.show(Some(path), loaded, window, cx);
+                });
+                return;
+            }
             Err(err) => {
                 let message = format!("Could not open '{}'.", name(&path));
                 ask(cx, &message, Some(&err), &["OK"]).await;
@@ -289,17 +295,19 @@ async fn load(
     create: bool,
     cx: &AsyncWindowContext,
 ) -> Result<Loaded, String> {
-    let read = shell.read_with(cx, |shell, _| shell.backend.read(path));
-    let read = read.map_err(|err| err.to_string())?;
+    let start = shell.read_with(cx, |shell, _| {
+        (shell.backend.read(path), shell.settings.eol)
+    });
+    let (read, eol) = start.map_err(|err| err.to_string())?;
     cx.background_spawn(async move {
         let content = match read.await {
-            Err(FileError::NotFound) if create => return Ok(Loaded::empty()),
+            Err(FileError::NotFound) if create => return Ok(Loaded::new("", eol)),
             content => content.map_err(|err| err.to_string())?,
         };
         let decoded = encoding::decode(content.bytes)
             .ok_or("It is a binary file, or its encoding is not supported.")?;
         Ok(Loaded {
-            buffer: new_buffer(&decoded.text),
+            buffer: TextBuffer::exact(&decoded.text, eol),
             encoding: decoded.encoding,
             exact: decoded.exact,
             on_disk: Expected::Same(content.stat),
@@ -485,6 +493,7 @@ async fn write(
         doc.saved_version = version;
         let saved = !doc.is_dirty(cx);
         shell.update_title(window, cx);
+        shell.saved(path, window, cx);
         Some(saved)
     });
     saved.ok()?.map(Ok)

@@ -1,27 +1,28 @@
 //! Window, rendering, input and layout. The only crate that depends on GPUI.
 
 mod colors;
+mod commands;
 mod editor_font;
 mod editor_input;
-mod editor_keys;
 mod editor_mouse;
 mod editor_shapes;
 mod editor_view;
 mod files;
+mod keymap;
 mod layout;
 mod scroll_test;
 mod shell;
 mod title_bar;
+mod user_files;
 mod window_icon;
 mod window_state;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use backend::Backend;
-pub use editor::{EditorOptions, FontOptions, LineNumbers};
 use gpui::{App, TitlebarOptions, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
 use state::StateStore;
@@ -34,12 +35,12 @@ const WINDOW_TITLE: &str = "xscode";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RunOptions {
-    /// Where state is kept. `None` means `state::default_user_data_dir()`.
+    /// Where state and settings are kept. `None` means `state::default_user_data_dir()`.
+    /// Needs an absolute path, for the same reason as `file`.
     pub user_data_dir: Option<PathBuf>,
     /// The file to show. `None` leaves the editor area empty. Needs an absolute path: a file dialog
     /// can change the current folder.
     pub file: Option<PathBuf>,
-    pub editor: EditorOptions,
     /// Scroll this text for a while, print how even the frames were, and quit.
     pub scroll_test: Option<(String, Duration)>,
 }
@@ -50,12 +51,12 @@ pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
     let RunOptions {
         user_data_dir,
         file,
-        editor,
         scroll_test,
     } = options;
-    let store = open_store(user_data_dir).map(Rc::new);
+    let user_data_dir = user_data_dir.or_else(state::default_user_data_dir);
+    let store = user_data_dir.as_deref().and_then(open_store).map(Rc::new);
     application().run(move |cx: &mut App| {
-        editor_keys::bind(cx);
+        keymap::install(cx);
         let (window_bounds, display_id) = window_state::initial(store.as_deref(), cx);
         let window = cx.open_window(
             WindowOptions {
@@ -80,7 +81,10 @@ pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
                     window_state::save_on_quit(window, cx, store.clone());
                 }
                 cx.new(|cx| {
-                    let mut shell = Shell::new(backend, editor, store, window, cx);
+                    let mut shell = Shell::new(backend, store, window, cx);
+                    if let Some(dir) = &user_data_dir {
+                        shell.use_files_in(dir, window, cx);
+                    }
                     if let Some((text, duration)) = scroll_test {
                         let view = shell.show_text(&text, window, cx);
                         scroll_test::start(view, duration, window);
@@ -105,11 +109,9 @@ pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
 }
 
 /// The state store, or `None` (the window still opens, at the default place, and nothing is
-/// saved) when there is no user data folder or the file can't be opened, for example because
-/// another instance has it open.
-fn open_store(user_data_dir: Option<PathBuf>) -> Option<StateStore> {
-    let dir = user_data_dir.or_else(state::default_user_data_dir)?;
-    match StateStore::open(&dir) {
+/// saved) when the file can't be opened, for example because another instance has it open.
+fn open_store(user_data_dir: &Path) -> Option<StateStore> {
+    match StateStore::open(user_data_dir) {
         Ok(store) => Some(store),
         Err(err) => {
             eprintln!("window placement will not be saved: {err}");

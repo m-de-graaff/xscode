@@ -8,6 +8,7 @@ use crate::column_select::ColumnSelect;
 use crate::cursor::Cursor;
 use crate::cursors::Cursors;
 use crate::edit::EditKind;
+use crate::guess::guess_indentation;
 use crate::multi_cursor::Occurrences;
 
 /// How many cursor positions [`Editor::cursor_undo`] remembers.
@@ -18,6 +19,9 @@ const CURSOR_UNDO_LIMIT: usize = 50;
 pub struct Editor {
     pub(crate) model: TextModel,
     pub(crate) cursors: Cursors,
+    /// As the user set them.
+    settings: EditorOptions,
+    /// The same, with the indentation of the text.
     options: EditorOptions,
     /// Lines that Page Up and Page Down move.
     pub(crate) page_lines: usize,
@@ -34,9 +38,10 @@ pub struct Editor {
 impl Editor {
     pub fn new(buffer: TextBuffer, options: EditorOptions) -> Self {
         Self {
+            options: for_text(&options, &buffer),
+            settings: options,
             model: TextModel::new(buffer),
             cursors: Cursors::new(),
-            options,
             page_lines: 1,
             column_select: None,
             cursor_history: Vec::new(),
@@ -50,8 +55,33 @@ impl Editor {
         self.model.buffer()
     }
 
+    /// The settings in use. The indentation can be that of the text.
     pub fn options(&self) -> &EditorOptions {
         &self.options
+    }
+
+    /// Takes new settings. What was detected in the text stays, unless the user changed how to
+    /// indent.
+    pub fn set_options(&mut self, options: EditorOptions) {
+        let indentation = |options: &EditorOptions| {
+            (
+                options.detect_indentation,
+                options.tab_size,
+                options.indent_size,
+                options.insert_spaces,
+            )
+        };
+        self.options = if indentation(&options) == indentation(&self.settings) {
+            EditorOptions {
+                tab_size: self.options.tab_size,
+                indent_size: self.options.indent_size,
+                insert_spaces: self.options.insert_spaces,
+                ..options.clone()
+            }
+        } else {
+            for_text(&options, self.buffer())
+        };
+        self.settings = options;
     }
 
     /// Goes up with every change of the text.
@@ -75,9 +105,19 @@ impl Editor {
         self.options.tab_size.max(1)
     }
 
+    /// The width of one step of indentation, at least 1.
+    pub(crate) fn indent_size(&self) -> usize {
+        self.options.indent_size.unwrap_or(self.tab_size()).max(1)
+    }
+
     /// Sets how many lines fit in the view. Page Up and Page Down move two fewer.
     pub fn set_view_lines(&mut self, lines: usize) {
         self.page_lines = lines.saturating_sub(2).max(1);
+    }
+
+    /// How many lines Page Up and Page Down move.
+    pub fn page_lines(&self) -> usize {
+        self.page_lines
     }
 
     /// What is selected, per cursor. The first is the primary cursor.
@@ -145,14 +185,15 @@ impl Editor {
         }
     }
 
-    /// `removeSecondaryCursors`, or `cancelSelection` when there is one cursor.
-    pub fn cancel(&mut self) {
-        let primary = self.cursors.primary();
-        if self.cursors.all().len() > 1 {
-            self.move_cursors_to(vec![primary]);
-        } else if primary.has_selection() {
-            self.move_cursors_to(vec![Cursor::at(primary.head)]);
-        }
+    /// `removeSecondaryCursors`
+    pub fn remove_secondary_cursors(&mut self) {
+        self.move_cursors_to(vec![self.cursors.primary()]);
+    }
+
+    /// `cancelSelection`
+    pub fn cancel_selection(&mut self) {
+        let head = self.cursors.primary().head;
+        self.move_cursors_to(vec![Cursor::at(head)]);
     }
 
     /// `editor.action.selectAll`.
@@ -180,6 +221,18 @@ impl Editor {
             .collect();
         self.move_cursors_to(cursors);
     }
+}
+
+/// The settings for a text, with its own indentation where that can be told.
+fn for_text(settings: &EditorOptions, buffer: &TextBuffer) -> EditorOptions {
+    let mut options = settings.clone();
+    if options.detect_indentation {
+        (options.tab_size, options.insert_spaces) =
+            guess_indentation(buffer, options.tab_size, options.insert_spaces);
+        // As in VS Code, also when nothing was found.
+        options.indent_size = None;
+    }
+    options
 }
 
 /// The start of the next line, or the end of the last line.

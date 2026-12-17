@@ -1,0 +1,362 @@
+//! The commands, with VS Code 1.150.0's ids. Everything that runs one goes through here: keys now,
+//! later also menus, the command palette and extensions.
+
+use editor::{Clip, Editor, Motion, WordStop};
+use gpui::{App, ClipboardItem, Context, Window};
+use settings::Value;
+
+use crate::editor_view::{EditorView, Reveal};
+use crate::shell::Shell;
+
+/// What a command does.
+pub enum Command {
+    /// Moves the cursors, and selects with `true`.
+    Move(Motion, bool),
+    ColumnSelect(Motion),
+    /// Changes the text or the cursors, and then scrolls.
+    Edit(fn(&mut Editor), Reveal),
+    /// Does something else in an editor, with the arguments of the keybinding.
+    View(fn(&mut EditorView, &Value, &mut Context<EditorView>)),
+    /// Works without an editor too.
+    Window(fn(&mut Shell, &mut Window, &mut Context<Shell>)),
+}
+
+use Command::{ColumnSelect, Edit, Move, View};
+
+const COMMANDS: &[(&str, Command)] = &[
+    ("cursorLeft", Move(Motion::Left, false)),
+    ("cursorLeftSelect", Move(Motion::Left, true)),
+    ("cursorRight", Move(Motion::Right, false)),
+    ("cursorRightSelect", Move(Motion::Right, true)),
+    ("cursorUp", Move(Motion::Up, false)),
+    ("cursorUpSelect", Move(Motion::Up, true)),
+    ("cursorDown", Move(Motion::Down, false)),
+    ("cursorDownSelect", Move(Motion::Down, true)),
+    ("cursorPageUp", Move(Motion::PageUp, false)),
+    ("cursorPageUpSelect", Move(Motion::PageUp, true)),
+    ("cursorPageDown", Move(Motion::PageDown, false)),
+    ("cursorPageDownSelect", Move(Motion::PageDown, true)),
+    ("cursorHome", Move(Motion::LineStart, false)),
+    ("cursorHomeSelect", Move(Motion::LineStart, true)),
+    ("cursorEnd", Move(Motion::LineEnd, false)),
+    ("cursorEndSelect", Move(Motion::LineEnd, true)),
+    ("cursorTop", Move(Motion::Top, false)),
+    ("cursorTopSelect", Move(Motion::Top, true)),
+    ("cursorBottom", Move(Motion::Bottom, false)),
+    ("cursorBottomSelect", Move(Motion::Bottom, true)),
+    ("cursorWordLeft", Move(Motion::WordLeft, false)),
+    ("cursorWordLeftSelect", Move(Motion::WordLeft, true)),
+    ("cursorWordEndRight", Move(Motion::WordRight, false)),
+    ("cursorWordEndRightSelect", Move(Motion::WordRight, true)),
+    ("cursorColumnSelectLeft", ColumnSelect(Motion::Left)),
+    ("cursorColumnSelectRight", ColumnSelect(Motion::Right)),
+    ("cursorColumnSelectUp", ColumnSelect(Motion::Up)),
+    ("cursorColumnSelectDown", ColumnSelect(Motion::Down)),
+    ("cursorColumnSelectPageUp", ColumnSelect(Motion::PageUp)),
+    ("cursorColumnSelectPageDown", ColumnSelect(Motion::PageDown)),
+    (
+        "scrollLineUp",
+        View(|view, _, cx| view.scroll_lines(-1, cx)),
+    ),
+    (
+        "scrollLineDown",
+        View(|view, _, cx| view.scroll_lines(1, cx)),
+    ),
+    (
+        "scrollPageUp",
+        View(|view, _, cx| view.scroll_lines(-(view.editor.page_lines() as isize), cx)),
+    ),
+    (
+        "scrollPageDown",
+        View(|view, _, cx| view.scroll_lines(view.editor.page_lines() as isize, cx)),
+    ),
+    (
+        "cancelSelection",
+        Edit(Editor::cancel_selection, Reveal::All),
+    ),
+    (
+        "removeSecondaryCursors",
+        Edit(Editor::remove_secondary_cursors, Reveal::All),
+    ),
+    // As in VS Code, the text does not scroll.
+    (
+        "editor.action.selectAll",
+        Edit(Editor::select_all, Reveal::Nothing),
+    ),
+    (
+        "expandLineSelection",
+        Edit(Editor::expand_line_selection, Reveal::All),
+    ),
+    ("cursorUndo", Edit(Editor::cursor_undo, Reveal::All)),
+    ("type", View(type_text)),
+    ("tab", Edit(Editor::tab, Reveal::All)),
+    ("outdent", Edit(Editor::outdent, Reveal::All)),
+    (
+        "editor.action.indentLines",
+        Edit(Editor::indent_lines, Reveal::All),
+    ),
+    (
+        "editor.action.outdentLines",
+        Edit(Editor::outdent, Reveal::All),
+    ),
+    ("deleteLeft", Edit(Editor::delete_left, Reveal::All)),
+    ("deleteRight", Edit(Editor::delete_right, Reveal::All)),
+    (
+        "deleteWordLeft",
+        Edit(
+            |editor| editor.delete_word_left(WordStop::Whitespace),
+            Reveal::All,
+        ),
+    ),
+    (
+        "deleteWordRight",
+        Edit(
+            |editor| editor.delete_word_right(WordStop::Whitespace),
+            Reveal::All,
+        ),
+    ),
+    ("undo", Edit(Editor::undo, Reveal::All)),
+    ("redo", Edit(Editor::redo, Reveal::All)),
+    ("editor.action.clipboardCopyAction", View(copy)),
+    ("editor.action.clipboardCutAction", View(cut)),
+    ("editor.action.clipboardPasteAction", View(paste)),
+    (
+        "editor.action.insertCursorAbove",
+        Edit(|editor| editor.add_cursors(false), Reveal::Top),
+    ),
+    (
+        "editor.action.insertCursorBelow",
+        Edit(|editor| editor.add_cursors(true), Reveal::Bottom),
+    ),
+    (
+        "editor.action.insertCursorAtEndOfEachLineSelected",
+        Edit(Editor::cursors_at_line_ends, Reveal::All),
+    ),
+    (
+        "editor.action.addSelectionToNextFindMatch",
+        Edit(
+            |editor| editor.select_next_occurrence(false),
+            Reveal::LastInCenter,
+        ),
+    ),
+    (
+        "editor.action.moveSelectionToNextFindMatch",
+        Edit(
+            |editor| editor.select_next_occurrence(true),
+            Reveal::LastInCenter,
+        ),
+    ),
+    (
+        "editor.action.selectHighlights",
+        Edit(Editor::select_all_occurrences, Reveal::Nothing),
+    ),
+    (
+        "editor.action.changeAll",
+        Edit(Editor::select_all_occurrences, Reveal::Nothing),
+    ),
+    (
+        "workbench.action.files.newUntitledFile",
+        Command::Window(Shell::new_file),
+    ),
+    (
+        "workbench.action.files.openFile",
+        Command::Window(Shell::choose_file),
+    ),
+    (
+        "workbench.action.files.save",
+        Command::Window(Shell::save_file),
+    ),
+    (
+        "workbench.action.files.saveAs",
+        Command::Window(Shell::save_file_as),
+    ),
+    (
+        "workbench.action.closeWindow",
+        Command::Window(Shell::close_window),
+    ),
+    // VS Code opens its own pages with these two. Here they open the files as well.
+    (
+        "workbench.action.openSettings",
+        Command::Window(Shell::open_settings),
+    ),
+    (
+        "workbench.action.openGlobalKeybindings",
+        Command::Window(Shell::open_keybindings),
+    ),
+    (
+        "workbench.action.openSettingsJson",
+        Command::Window(Shell::open_settings),
+    ),
+    (
+        "workbench.action.openGlobalKeybindingsFile",
+        Command::Window(Shell::open_keybindings),
+    ),
+];
+
+/// The command with this id.
+pub fn find(id: &str) -> Option<&'static Command> {
+    COMMANDS
+        .iter()
+        .find(|(known, _)| *known == id)
+        .map(|(_, command)| command)
+}
+
+impl EditorView {
+    /// Runs a command. Returns false when it is not one for an editor.
+    pub fn run(&mut self, id: &str, args: &Value, cx: &mut Context<Self>) -> bool {
+        if self.composing.is_some() {
+            // Alt+F4 has to work always, as in every window.
+            return id != "workbench.action.closeWindow";
+        }
+        match find(id) {
+            Some(Move(motion, select)) => {
+                self.editor.move_cursors(*motion, *select);
+                self.changed(Reveal::All, cx);
+            }
+            Some(ColumnSelect(motion)) => {
+                self.editor.column_select(*motion);
+                self.changed(Reveal::Last, cx);
+            }
+            Some(Edit(edit, reveal)) => {
+                edit(&mut self.editor);
+                self.changed(*reveal, cx);
+            }
+            Some(View(run)) => run(self, args, cx),
+            Some(Command::Window(_)) | None => return false,
+        }
+        true
+    }
+}
+
+impl Shell {
+    /// Runs a command that needs no editor. Returns false when there is none with this id.
+    pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(Command::Window(run)) = find(id) else {
+            return false;
+        };
+        run(self, window, cx);
+        true
+    }
+}
+
+/// `type`: types the `text` of its arguments. Enter is a line break.
+fn type_text(view: &mut EditorView, args: &Value, cx: &mut Context<EditorView>) {
+    if let Some(text) = args.get("text").and_then(Value::as_str) {
+        view.editor.type_text(text);
+        view.changed(Reveal::All, cx);
+    }
+}
+
+fn copy(view: &mut EditorView, _: &Value, cx: &mut Context<EditorView>) {
+    if let Some(clip) = view.editor.copy() {
+        write_clip(clip, cx);
+    }
+}
+
+fn cut(view: &mut EditorView, _: &Value, cx: &mut Context<EditorView>) {
+    if let Some(clip) = view.editor.cut() {
+        write_clip(clip, cx);
+    }
+    view.changed(Reveal::All, cx);
+}
+
+fn paste(view: &mut EditorView, _: &Value, cx: &mut Context<EditorView>) {
+    let Some(item) = cx.read_from_clipboard() else {
+        return;
+    };
+    let Some(text) = item.text() else { return };
+    let metadata = item.metadata().map(String::as_str);
+    view.editor.paste(&Clip::from_clipboard(text, metadata));
+    view.changed(Reveal::All, cx);
+}
+
+fn write_clip(clip: Clip, cx: &mut App) {
+    let metadata = clip.metadata();
+    cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(clip.text, metadata));
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::editor_view::tests::open;
+
+    #[test]
+    fn every_default_key_has_a_command() {
+        for rule in settings::default_rules() {
+            assert!(find(&rule.command).is_some(), "{}", rule.command);
+        }
+        assert!(find("cursorNowhere").is_none());
+    }
+
+    #[test]
+    fn every_id_is_there_once() {
+        let mut ids: Vec<&str> = COMMANDS.iter().map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), COMMANDS.len());
+    }
+
+    fn text(view: &gpui::Entity<EditorView>, cx: &mut gpui::VisualTestContext) -> String {
+        cx.update(|_, cx| view.read(cx).editor.buffer().text())
+    }
+
+    #[gpui::test]
+    fn keys_change_the_text(cx: &mut TestAppContext) {
+        let (view, cx) = open("if x {é🐶}", cx);
+        cx.simulate_keystrokes("end left enter left left left enter tab");
+        assert_eq!(text(&view, cx), "if x {\n    é🐶\n}");
+        cx.simulate_keystrokes("ctrl-a backspace");
+        assert_eq!(text(&view, cx), "");
+        cx.simulate_keystrokes("ctrl-z");
+        assert_eq!(text(&view, cx), "if x {\n    é🐶\n}");
+        cx.simulate_keystrokes("ctrl-home ctrl-] ctrl-] ctrl-[");
+        assert_eq!(text(&view, cx), "    if x {\n    é🐶\n}");
+    }
+
+    #[gpui::test]
+    fn the_clipboard_remembers_whole_lines_and_pieces(cx: &mut TestAppContext) {
+        let (view, cx) = open("one\ntwo\n", cx);
+        cx.simulate_keystrokes("ctrl-c down ctrl-v");
+        assert_eq!(text(&view, cx), "one\none\ntwo\n");
+        cx.simulate_keystrokes("ctrl-home ctrl-alt-down shift-end ctrl-x");
+        assert_eq!(text(&view, cx), "\n\ntwo\n");
+        cx.simulate_keystrokes("ctrl-v");
+        assert_eq!(text(&view, cx), "one\none\ntwo\n");
+        // Text from another program has no metadata.
+        cx.write_to_clipboard(ClipboardItem::new_string("x\r\n".into()));
+        cx.simulate_keystrokes("escape ctrl-home ctrl-v");
+        assert_eq!(text(&view, cx), "x\none\none\ntwo\n");
+    }
+
+    #[gpui::test]
+    fn escape_first_removes_the_other_cursors(cx: &mut TestAppContext) {
+        let (view, cx) = open("ab ab", cx);
+        cx.simulate_keystrokes("ctrl-d ctrl-d escape");
+        let selections =
+            |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| view.read(cx).editor.selections());
+        assert_eq!(selections(cx).len(), 1);
+        assert!(!selections(cx)[0].range().is_empty());
+        cx.simulate_keystrokes("escape");
+        assert!(selections(cx)[0].range().is_empty());
+    }
+
+    #[gpui::test]
+    fn scrolling_leaves_the_cursor(cx: &mut TestAppContext) {
+        let (view, cx) = open(&"x\n".repeat(1000), cx);
+        let mut top = |keys: &str| {
+            cx.simulate_keystrokes(keys);
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                assert_eq!(view.editor.primary().head.line, 1);
+                view.scroll.top()
+            })
+        };
+        assert_eq!(top("ctrl-down ctrl-down"), 2.0 * 19.0);
+        // 25 whole lines fit, and two of them stay.
+        assert_eq!(top("alt-pagedown"), 25.0 * 19.0);
+        assert_eq!(top("ctrl-up alt-pageup"), 19.0);
+        assert_eq!(top("ctrl-up ctrl-up"), 0.0);
+    }
+}
