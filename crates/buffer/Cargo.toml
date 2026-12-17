@@ -12,3 +12,4 @@ workspace = true
 # cr_lines: a lone \r ends a line, as in VS Code. Not unicode_lines: U+2028, NEL and form feed do
 # not end a line there.
 ropey = { version = "1.6.1", default-features = false, features = ["cr_lines", "simd"] }
+thiserror = "2.0.21"
