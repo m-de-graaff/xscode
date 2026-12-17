@@ -146,14 +146,8 @@ const COMMANDS: &[(&str, Command)] = &[
             Reveal::LastInCenter,
         ),
     ),
-    (
-        "editor.action.selectHighlights",
-        Edit(Editor::select_all_occurrences, Reveal::Nothing),
-    ),
-    (
-        "editor.action.changeAll",
-        Edit(Editor::select_all_occurrences, Reveal::Nothing),
-    ),
+    ("editor.action.selectHighlights", View(select_highlights)),
+    ("editor.action.changeAll", View(select_highlights)),
     (
         "workbench.action.files.newUntitledFile",
         Command::Window(Shell::new_file),
@@ -193,7 +187,7 @@ const COMMANDS: &[(&str, Command)] = &[
     ),
 ];
 
-/// The command with this id.
+/// The command with this id. The find commands are in `find_widget.rs`.
 pub fn find(id: &str) -> Option<&'static Command> {
     COMMANDS
         .iter()
@@ -203,10 +197,19 @@ pub fn find(id: &str) -> Option<&'static Command> {
 
 impl EditorView {
     /// Runs a command. Returns false when it is not one for an editor.
-    pub fn run(&mut self, id: &str, args: &Value, cx: &mut Context<Self>) -> bool {
+    pub fn run(
+        &mut self,
+        id: &str,
+        args: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.composing.is_some() {
             // Alt+F4 has to work always, as in every window.
             return id != "workbench.action.closeWindow";
+        }
+        if self.run_find(id, args, window, cx) {
+            return true;
         }
         match find(id) {
             Some(Move(motion, select)) => {
@@ -247,6 +250,14 @@ fn type_text(view: &mut EditorView, args: &Value, cx: &mut Context<EditorView>) 
     }
 }
 
+/// `editor.action.selectHighlights`: with the keyboard in the find widget, its regular
+/// expression decides.
+fn select_highlights(view: &mut EditorView, _: &Value, cx: &mut Context<EditorView>) {
+    let text_focused = view.focused();
+    view.editor.select_highlights(text_focused);
+    view.changed(Reveal::Nothing, cx);
+}
+
 fn copy(view: &mut EditorView, _: &Value, cx: &mut Context<EditorView>) {
     if let Some(clip) = view.editor.copy() {
         write_clip(clip, cx);
@@ -285,17 +296,23 @@ mod tests {
     #[test]
     fn every_default_key_has_a_command() {
         for rule in settings::default_rules() {
-            assert!(find(&rule.command).is_some(), "{}", rule.command);
+            let id = rule.command.as_str();
+            let find_command = crate::find_widget::FIND_COMMANDS
+                .iter()
+                .any(|(known, _)| *known == id);
+            assert!(find(id).is_some() || find_command, "{id}");
         }
         assert!(find("cursorNowhere").is_none());
     }
 
     #[test]
     fn every_id_is_there_once() {
-        let mut ids: Vec<&str> = COMMANDS.iter().map(|(id, _)| *id).collect();
+        let find_ids = crate::find_widget::FIND_COMMANDS.iter().map(|(id, _)| *id);
+        let mut ids: Vec<&str> = COMMANDS.iter().map(|(id, _)| *id).chain(find_ids).collect();
+        let count = ids.len();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), COMMANDS.len());
+        assert_eq!(ids.len(), count);
     }
 
     fn text(view: &gpui::Entity<EditorView>, cx: &mut gpui::VisualTestContext) -> String {
