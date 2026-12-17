@@ -22,7 +22,7 @@ fn open<'a>(
     let file = path.clone();
     let (shell, cx) = cx.add_window_view(|window, cx| {
         let options = Default::default();
-        let mut shell = Shell::new(Arc::new(LocalBackend), options, window, cx);
+        let mut shell = Shell::new(Arc::new(LocalBackend), options, None, window, cx);
         shell.open(file, window, cx);
         shell
     });
@@ -91,6 +91,20 @@ fn a_missing_file_is_created_by_saving(cx: &mut TestAppContext) {
     assert!(!path.exists());
     cx.simulate_keystrokes("ctrl-s");
     assert_eq!(fs::read(&path).unwrap(), b"");
+}
+
+#[gpui::test]
+fn a_new_file_asks_for_a_name(cx: &mut TestAppContext) {
+    let (dir, _, shell, cx) = open(cx, Some(b"one"));
+    cx.simulate_keystrokes("ctrl-n");
+    cx.simulate_input("x");
+    shows(&shell, cx, "\u{25cf} Untitled-1", "x");
+    cx.simulate_keystrokes("ctrl-s");
+    let path = dir.path().join("b.txt");
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    cx.run_until_parked();
+    shows(&shell, cx, "b.txt", "x");
+    assert_eq!(fs::read(&path).unwrap(), b"x");
 }
 
 #[gpui::test]
@@ -177,4 +191,70 @@ fn a_binary_file_is_not_shown(cx: &mut TestAppContext) {
     assert!(detail.starts_with("It is a binary file"));
     cx.simulate_prompt_answer("OK");
     shell.read_with(cx, |shell, _| assert!(shell.document.is_none()));
+    // The keys still work.
+    cx.simulate_keystrokes("ctrl-n");
+    shows(&shell, cx, "Untitled-1", "");
+}
+
+#[gpui::test]
+fn opening_another_file_asks_about_changes(cx: &mut TestAppContext) {
+    let (dir, path, shell, cx) = open(cx, Some(b"one"));
+    let other = dir.path().join("b.txt");
+    fs::write(&other, "two").unwrap();
+    cx.simulate_input("x");
+    for (answer, title, text) in [
+        ("Cancel", "\u{25cf} a.txt", "xone"),
+        ("Save", "b.txt", "two"),
+    ] {
+        cx.simulate_keystrokes("ctrl-o");
+        cx.simulate_path_prompt_response(|_| Some(vec![other.clone()]));
+        cx.run_until_parked();
+        cx.simulate_prompt_answer(answer);
+        cx.run_until_parked();
+        shows(&shell, cx, title, text);
+    }
+    assert_eq!(fs::read(&path).unwrap(), b"xone");
+}
+
+#[gpui::test]
+fn opening_the_same_file_shows_what_was_just_saved(cx: &mut TestAppContext) {
+    let (_dir, path, shell, cx) = open(cx, Some(b"one"));
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-o");
+    cx.simulate_path_prompt_response(|_| Some(vec![path]));
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Save");
+    cx.run_until_parked();
+    shows(&shell, cx, "a.txt", "xone");
+}
+
+#[gpui::test]
+fn the_window_closes_after_the_question(cx: &mut TestAppContext) {
+    let (_dir, path, _, cx) = open(cx, Some(b"one"));
+    cx.simulate_input("x");
+    assert!(!cx.simulate_close());
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert!(!cx.simulate_close());
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Save");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 0);
+    assert_eq!(fs::read(&path).unwrap(), b"xone");
+}
+
+#[gpui::test]
+fn the_window_waits_for_a_running_save(cx: &mut TestAppContext) {
+    let (_dir, path, shell, cx) = open(cx, Some(b"one"));
+    cx.simulate_input("x");
+    shell.update_in(cx, |shell, window, cx| {
+        shell.run("workbench.action.files.save", window, cx);
+        assert!(!shell.may_close(window, cx));
+    });
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(cx.windows().len(), 0);
+    assert_eq!(fs::read(&path).unwrap(), b"xone");
 }

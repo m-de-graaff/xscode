@@ -83,6 +83,8 @@ const KEYS: &[(&str, &str)] = &[
 
 /// Keys that also work without an editor. `files.rs` has their commands.
 const WINDOW_KEYS: &[(&str, &str)] = &[
+    ("ctrl-n", "workbench.action.files.newUntitledFile"),
+    ("ctrl-o", "workbench.action.files.openFile"),
     ("ctrl-s", "workbench.action.files.save"),
     ("ctrl-shift-s", "workbench.action.files.saveAs"),
 ];

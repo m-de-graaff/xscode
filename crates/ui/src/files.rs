@@ -1,6 +1,7 @@
-//! Opening and saving files. Follows VS Code 1.150.0's
-//! `src/vs/workbench/services/textfile/common/textFileEditorModel.ts`, and the messages of
-//! `src/vs/workbench/contrib/files/browser/editors/textFileSaveErrorHandler.ts`.
+//! Opening and saving files, and the questions about them. Follows VS Code 1.150.0's
+//! `src/vs/workbench/services/textfile/common/textFileEditorModel.ts`, the messages of
+//! `src/vs/workbench/contrib/files/browser/editors/textFileSaveErrorHandler.ts` and
+//! `src/vs/workbench/services/dialogs/browser/abstractFileDialogService.ts`.
 
 #[cfg(test)]
 mod tests;
@@ -11,13 +12,14 @@ use backend::{FileError, FileStat, WriteOptions};
 use buffer::{Eol, TextBuffer};
 use encoding::{Encoding, Unmappable};
 use gpui::{
-    App, AsyncWindowContext, Context, Entity, Focusable, PromptLevel, Subscription, WeakEntity,
-    Window, prelude::*,
+    App, AsyncWindowContext, Context, Entity, Focusable, PathPromptOptions, PromptLevel,
+    Subscription, WeakEntity, Window, prelude::*,
 };
 
 use crate::WINDOW_TITLE;
 use crate::editor_view::EditorView;
 use crate::shell::Shell;
+use crate::window_state;
 
 /// VS Code's name for a file that was never saved.
 const UNTITLED: &str = "Untitled-1";
@@ -98,6 +100,28 @@ impl Shell {
     /// Runs a command about files. Returns false when there is none with this id.
     pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match id {
+            "workbench.action.files.newUntitledFile" => {
+                self.start(window, cx, async |shell, cx| {
+                    if may_discard(&shell, cx).await {
+                        show(&shell, None, Loaded::empty(), cx);
+                    }
+                });
+            }
+            "workbench.action.files.openFile" => {
+                let chosen = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: None,
+                });
+                self.start(window, cx, async |shell, cx| {
+                    if let Ok(Ok(Some(paths))) = chosen.await
+                        && let Some(path) = paths.into_iter().next()
+                    {
+                        open(&shell, path, false, cx).await;
+                    }
+                });
+            }
             "workbench.action.files.save" => self.start(window, cx, async |shell, cx| {
                 save(&shell, false, cx).await;
             }),
@@ -130,8 +154,33 @@ impl Shell {
         self.show(None, loaded, window, cx)
     }
 
+    /// Whether the window may close now. If not, it closes later, when the running saves are done
+    /// and the question about unsaved changes is answered.
+    pub fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let dirty = self.document.as_ref().is_some_and(|doc| doc.is_dirty(cx));
+        if !dirty && self.running == 0 {
+            return true;
+        }
+        if !self.closing {
+            self.closing = true;
+            self.start(window, cx, async |shell, cx| {
+                let close = may_discard(&shell, cx).await;
+                let _ = shell.update_in(cx, |shell, window, cx| {
+                    shell.closing = false;
+                    if close {
+                        if let Some(store) = &shell.store {
+                            window_state::save(window, cx, store);
+                        }
+                        window.remove_window();
+                    }
+                });
+            });
+        }
+        false
+    }
+
     /// Starts something that takes a while, after everything that was started before it. So two
-    /// saves never write at the same time.
+    /// saves never write at the same time, and a window that closes waits for both.
     fn start(
         &mut self,
         window: &Window,
@@ -139,11 +188,13 @@ impl Shell {
         work: impl AsyncFnOnce(WeakEntity<Self>, &mut AsyncWindowContext) + 'static,
     ) {
         let before = self.last_work.take();
+        self.running += 1;
         self.last_work = Some(cx.spawn_in(window, async move |shell, cx| {
             if let Some(before) = before {
                 before.await;
             }
-            work(shell, cx).await;
+            work(shell.clone(), cx).await;
+            let _ = shell.update(cx, |shell, _| shell.running -= 1);
         }));
     }
 
@@ -190,21 +241,43 @@ impl Shell {
     }
 }
 
+fn show(
+    shell: &WeakEntity<Shell>,
+    path: Option<PathBuf>,
+    loaded: Loaded,
+    cx: &mut AsyncWindowContext,
+) {
+    // Fails only when the window is gone.
+    let _ = shell.update_in(cx, |shell, window, cx| shell.show(path, loaded, window, cx));
+}
+
 /// Shows a file in place of the current one. With `create`, a file that does not exist is a new
 /// one with this name.
 async fn open(shell: &WeakEntity<Shell>, path: PathBuf, create: bool, cx: &mut AsyncWindowContext) {
-    match load(shell, &path, create, cx).await {
-        Ok(loaded) => {
-            // Fails only when the window is gone.
-            let _ = shell.update_in(cx, |shell, window, cx| {
-                shell.show(Some(path), loaded, window, cx);
-            });
+    // Again when the text changed while the file was read.
+    loop {
+        if !may_discard(shell, cx).await {
+            return;
         }
-        Err(err) => {
-            let message = format!("Could not open '{}'.", name(&path));
-            ask(cx, &message, Some(&err), &["OK"]).await;
+        let version = version(shell, cx);
+        match load(shell, &path, create, cx).await {
+            Ok(_) if version != self::version(shell, cx) => {}
+            Ok(loaded) => return show(shell, Some(path), loaded, cx),
+            Err(err) => {
+                let message = format!("Could not open '{}'.", name(&path));
+                ask(cx, &message, Some(&err), &["OK"]).await;
+                return;
+            }
         }
     }
+}
+
+fn version(shell: &WeakEntity<Shell>, cx: &AsyncWindowContext) -> Option<u64> {
+    let version = shell.read_with(cx, |shell, cx| {
+        let doc = shell.document.as_ref()?;
+        Some(doc.view.read(cx).editor.alternative_version())
+    });
+    version.ok().flatten()
 }
 
 /// Reads and decodes a file in the background. The error is for the user.
@@ -231,6 +304,23 @@ async fn load(
         })
     })
     .await
+}
+
+/// Asks what to do with unsaved changes. False when they have to stay.
+async fn may_discard(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> bool {
+    let dirty = shell.read_with(cx, |shell, cx| {
+        let doc = shell.document.as_ref()?;
+        doc.is_dirty(cx).then(|| doc.name())
+    });
+    let Ok(Some(name)) = dirty else { return true };
+    let message = format!("Do you want to save the changes you made to {name}?");
+    let detail = "Your changes will be lost if you don't save them.";
+    let buttons = ["Save", "Don't Save", "Cancel"];
+    match ask(cx, &message, Some(detail), &buttons).await {
+        0 => save(shell, false, cx).await,
+        1 => true,
+        _ => false,
+    }
 }
 
 /// Saves the file, under another name with `save_as`. Returns whether everything is saved: false

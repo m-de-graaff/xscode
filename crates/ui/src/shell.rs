@@ -1,6 +1,7 @@
 //! The main window's root view: the workbench regions. Only the editor area has content so far.
 //! `files.rs` opens and saves what is in it.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use backend::Backend;
@@ -8,22 +9,29 @@ use editor::EditorOptions;
 use gpui::{
     Context, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*, px, rgb,
 };
+use state::StateStore;
 
-use crate::WINDOW_TITLE;
 use crate::colors;
 use crate::editor_keys::RunCommand;
 use crate::files::Document;
 use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes};
+use crate::{WINDOW_TITLE, window_state};
 
 pub struct Shell {
     pub backend: Arc<dyn Backend>,
     /// For every editor that opens.
     pub options: EditorOptions,
+    /// Where the placement of the window is kept.
+    pub store: Option<Rc<StateStore>>,
     /// `None` when no file is open.
     pub document: Option<Document>,
     pub title: SharedString,
     /// The work that was started last. It waits for what was started before it.
     pub last_work: Option<Task<()>>,
+    /// How much work has not finished.
+    pub running: usize,
+    /// The question whether the window may close was asked, or waits for other work.
+    pub closing: bool,
     /// Has the focus when no editor is open, so that keys work.
     focus: FocusHandle,
 }
@@ -32,6 +40,7 @@ impl Shell {
     pub fn new(
         backend: Arc<dyn Backend>,
         options: EditorOptions,
+        store: Option<Rc<StateStore>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -41,14 +50,28 @@ impl Shell {
             .detach();
         cx.observe_window_bounds(window, |_, _, cx| cx.notify())
             .detach();
+        let shell = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let close = shell.update(cx, |shell, cx| {
+                let close = shell.may_close(window, cx);
+                if close && let Some(store) = &shell.store {
+                    window_state::save(window, cx, store);
+                }
+                close
+            });
+            close.unwrap_or(true)
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self {
             backend,
             options,
+            store,
             document: None,
             title: WINDOW_TITLE.into(),
             last_work: None,
+            running: 0,
+            closing: false,
             focus,
         }
     }
@@ -142,7 +165,7 @@ mod tests {
 
     fn empty(window: &mut Window, cx: &mut Context<Shell>) -> Shell {
         let backend = Arc::new(backend::LocalBackend);
-        Shell::new(backend, EditorOptions::default(), window, cx)
+        Shell::new(backend, EditorOptions::default(), None, window, cx)
     }
 
     fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {

@@ -76,11 +76,11 @@ pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
             },
             move |window, cx| {
                 window_icon::follow_theme(window, cx);
-                if let Some(store) = store {
-                    window_state::save_on_close(window, cx, store);
+                if let Some(store) = &store {
+                    window_state::save_on_quit(window, cx, store.clone());
                 }
                 cx.new(|cx| {
-                    let mut shell = Shell::new(backend, editor, window, cx);
+                    let mut shell = Shell::new(backend, editor, store, window, cx);
                     if let Some((text, duration)) = scroll_test {
                         let view = shell.show_text(&text, window, cx);
                         scroll_test::start(view, duration, window);
