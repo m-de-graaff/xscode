@@ -34,11 +34,22 @@ pub struct FileContent {
     pub stat: FileStat,
 }
 
+/// What a write may replace.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Expected {
+    /// Whatever is there.
+    #[default]
+    Anything,
+    /// No file. If there is one, the write fails with [`FileError::Exists`].
+    Missing,
+    /// The file as it was last read or written. If it has changed since, the write fails with
+    /// [`FileError::Changed`].
+    Same(FileStat),
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WriteOptions {
-    /// The file as it was last read or written. If it has changed since, the write fails with
-    /// [`FileError::Changed`]. `None` overwrites it.
-    pub expected: Option<FileStat>,
+    pub expected: Expected,
     /// Make a read-only file writable.
     pub unlock: bool,
 }
@@ -53,6 +64,11 @@ pub enum FileError {
     ReadOnly,
     #[error("Another program has changed the file.")]
     Changed,
+    #[error("Another program has created the file.")]
+    Exists,
+    /// The write failed after it had started.
+    #[error("The file may now be incomplete. {0}")]
+    Incomplete(String),
     /// Anything else, in the words of the system.
     #[error("{0}")]
     Other(String),

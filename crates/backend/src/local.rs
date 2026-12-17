@@ -6,7 +6,7 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::{Backend, FileContent, FileError, FileStat, Reply, WriteOptions};
+use crate::{Backend, Expected, FileContent, FileError, FileStat, Reply, WriteOptions};
 
 /// Does the work on the thread that polls the [`Reply`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -60,10 +60,16 @@ fn write(path: &Path, bytes: &[u8], options: WriteOptions) -> Result<FileStat, F
             if metadata.is_dir() {
                 return Err(FileError::IsFolder);
             }
-            if let Some(expected) = options.expected
-                && has_changed(path, bytes, expected, stat(&metadata)?)
-            {
-                return Err(FileError::Changed);
+            match options.expected {
+                Expected::Same(expected)
+                    if has_changed(path, bytes, expected, stat(&metadata)?) =>
+                {
+                    return Err(FileError::Changed);
+                }
+                Expected::Missing if differs(path, bytes, metadata.len()) => {
+                    return Err(FileError::Exists);
+                }
+                _ => {}
             }
             if metadata.permissions().readonly() {
                 if !options.unlock {
@@ -81,18 +87,22 @@ fn write(path: &Path, bytes: &[u8], options: WriteOptions) -> Result<FileStat, F
     }
 
     // In place, not through a new file: that keeps permissions, links, the hidden flag and other
-    // streams of the file. For the same reason it is emptied after opening it.
+    // streams of the file.
     let mut file = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(false)
         .open(path)?;
-    file.set_len(0)?;
-    file.write_all(bytes)?;
-    file.sync_data()?;
-    // Windows can set the time of the change when the file closes.
-    drop(file);
-    Ok(stat(&fs::metadata(path)?)?)
+    let written = (|| {
+        // Not emptied first: if another program has locked the file, nothing is lost.
+        file.write_all(bytes)?;
+        file.set_len(bytes.len() as u64)?;
+        file.sync_data()?;
+        // Windows can set the time of the change when the file closes.
+        drop(file);
+        stat(&fs::metadata(path)?)
+    })();
+    written.map_err(|err| FileError::Incomplete(err.to_string()))
 }
 
 /// A later time alone is not enough: some file systems change it without a reason. So the size
@@ -101,7 +111,11 @@ fn has_changed(path: &Path, bytes: &[u8], expected: FileStat, now: FileStat) -> 
     if now.modified <= expected.modified || now.size == expected.size {
         return false;
     }
-    now.size != bytes.len() as u64 || fs::read(path).map_or(true, |content| content != bytes)
+    differs(path, bytes, now.size)
+}
+
+fn differs(path: &Path, bytes: &[u8], size: u64) -> bool {
+    size != bytes.len() as u64 || fs::read(path).map_or(true, |content| content != bytes)
 }
 
 fn make_writable(path: &Path, metadata: &Metadata) -> io::Result<()> {

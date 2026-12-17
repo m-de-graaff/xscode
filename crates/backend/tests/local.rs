@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use backend::{Backend, FileError, FileStat, LocalBackend, Reply, WriteOptions};
+use backend::{Backend, Expected, FileError, FileStat, LocalBackend, Reply, WriteOptions};
 use tempfile::{TempDir, tempdir};
 
 fn file(content: &[u8]) -> (TempDir, PathBuf) {
@@ -65,7 +65,7 @@ fn a_folder_is_not_a_file() {
 #[test]
 fn a_change_by_another_program_is_not_overwritten() {
     let (_dir, path) = file(b"one");
-    let expected = Some(now(LocalBackend.read(&path)).unwrap().stat);
+    let expected = Expected::Same(now(LocalBackend.read(&path)).unwrap().stat);
     let options = WriteOptions {
         expected,
         unlock: false,
@@ -81,7 +81,7 @@ fn a_change_by_another_program_is_not_overwritten() {
 #[test]
 fn a_deleted_file_is_written_again() {
     let (_dir, path) = file(b"one");
-    let expected = Some(now(LocalBackend.read(&path)).unwrap().stat);
+    let expected = Expected::Same(now(LocalBackend.read(&path)).unwrap().stat);
     fs::remove_file(&path).unwrap();
     let options = WriteOptions {
         expected,
@@ -100,9 +100,35 @@ fn a_read_only_file_needs_unlocking() {
     let locked = save(&path, b"two", WriteOptions::default());
     assert_eq!(locked, Err(FileError::ReadOnly));
     let options = WriteOptions {
-        expected: None,
+        expected: Expected::Anything,
         unlock: true,
     };
     assert!(save(&path, b"two", options).is_ok());
     assert_eq!(fs::read(&path).unwrap(), b"two");
+}
+
+#[test]
+fn a_file_that_should_not_exist_is_not_overwritten() {
+    let (_dir, path) = file(b"theirs");
+    let options = WriteOptions {
+        expected: Expected::Missing,
+        unlock: false,
+    };
+    assert_eq!(save(&path, b"", options), Err(FileError::Exists));
+    assert_eq!(save(&path, b"mine", options), Err(FileError::Exists));
+    assert_eq!(fs::read(&path).unwrap(), b"theirs");
+    assert!(save(&path, b"theirs", options).is_ok());
+}
+
+/// On Linux a lock does not stop other programs.
+#[cfg(windows)]
+#[test]
+fn a_locked_file_keeps_its_content() {
+    let (_dir, path) = file(b"theirs");
+    let other = File::open(&path).unwrap();
+    other.lock().unwrap();
+    let locked = save(&path, b"new", WriteOptions::default());
+    assert!(matches!(locked, Err(FileError::Incomplete(_))));
+    drop(other);
+    assert_eq!(fs::read(&path).unwrap(), b"theirs");
 }

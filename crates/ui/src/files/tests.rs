@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
-use backend::LocalBackend;
+use backend::{Backend, FileContent, FileStat, LocalBackend, Reply};
 use gpui::{TestAppContext, VisualTestContext};
 use tempfile::{TempDir, tempdir};
 
@@ -257,4 +257,51 @@ fn the_window_waits_for_a_running_save(cx: &mut TestAppContext) {
     assert!(!cx.has_pending_prompt());
     assert_eq!(cx.windows().len(), 0);
     assert_eq!(fs::read(&path).unwrap(), b"xone");
+}
+
+#[gpui::test]
+fn a_file_created_by_another_program_is_not_overwritten(cx: &mut TestAppContext) {
+    let (_dir, path, _, cx) = open(cx, None);
+    fs::write(&path, "theirs").unwrap();
+    cx.simulate_keystrokes("ctrl-s");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(fs::read(&path).unwrap(), b"theirs");
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.simulate_prompt_answer("Overwrite");
+    cx.run_until_parked();
+    assert_eq!(fs::read(&path).unwrap(), b"x");
+}
+
+/// Every write stops halfway.
+struct FullDisk;
+
+impl Backend for FullDisk {
+    fn read(&self, path: &Path) -> Reply<FileContent> {
+        LocalBackend.read(path)
+    }
+
+    fn write(&self, path: &Path, _: Vec<u8>, _: WriteOptions) -> Reply<FileStat> {
+        fs::write(path, "").unwrap();
+        Box::pin(async { Err(FileError::Incomplete("The disk is full.".into())) })
+    }
+}
+
+#[gpui::test]
+fn after_a_failed_write_the_text_counts_as_unsaved(cx: &mut TestAppContext) {
+    let (_dir, path, shell, cx) = open(cx, Some(b"one"));
+    shell.update(cx, |shell, _| shell.backend = Arc::new(FullDisk));
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    // The text is as it was opened, but the file is not.
+    cx.simulate_keystrokes("ctrl-z");
+    shows(&shell, cx, "\u{25cf} a.txt", "one");
+    shell.update(cx, |shell, _| shell.backend = Arc::new(LocalBackend));
+    cx.simulate_keystrokes("ctrl-s");
+    assert!(!cx.has_pending_prompt());
+    shows(&shell, cx, "a.txt", "one");
+    assert_eq!(fs::read(&path).unwrap(), b"one");
 }

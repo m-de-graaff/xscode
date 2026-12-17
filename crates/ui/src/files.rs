@@ -8,7 +8,7 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
-use backend::{FileError, FileStat, WriteOptions};
+use backend::{Expected, FileError, WriteOptions};
 use buffer::{Eol, TextBuffer};
 use encoding::{Encoding, Unmappable};
 use gpui::{
@@ -32,8 +32,9 @@ pub struct Document {
     encoding: Encoding,
     /// Saving keeps every byte that was not edited. False when some were not valid text.
     exact: bool,
-    /// The file as last read or written. `None` when it does not exist yet.
-    stat: Option<FileStat>,
+    /// The file as last read or written. `Anything` after a write that failed halfway: the file can
+    /// then have any content, so the text has to be saved again.
+    on_disk: Expected,
     /// `Editor::alternative_version` when the text was the same as the file.
     saved_version: u64,
     _changes: Subscription,
@@ -44,7 +45,7 @@ struct Loaded {
     buffer: TextBuffer,
     encoding: Encoding,
     exact: bool,
-    stat: Option<FileStat>,
+    on_disk: Expected,
 }
 
 impl Loaded {
@@ -53,7 +54,7 @@ impl Loaded {
             buffer: new_buffer(""),
             encoding: Encoding::UTF8,
             exact: true,
-            stat: None,
+            on_disk: Expected::Missing,
         }
     }
 }
@@ -71,7 +72,8 @@ enum SaveError {
 
 impl Document {
     pub fn is_dirty(&self, cx: &App) -> bool {
-        self.view.read(cx).editor.alternative_version() != self.saved_version
+        self.on_disk == Expected::Anything
+            || self.view.read(cx).editor.alternative_version() != self.saved_version
     }
 
     fn name(&self) -> String {
@@ -212,7 +214,7 @@ impl Shell {
             path,
             encoding: loaded.encoding,
             exact: loaded.exact,
-            stat: loaded.stat,
+            on_disk: loaded.on_disk,
             saved_version: view.read(cx).editor.alternative_version(),
             _changes: cx.observe_in(&view, window, |shell, _, window, cx| {
                 shell.update_title(window, cx);
@@ -300,7 +302,7 @@ async fn load(
             buffer: new_buffer(&decoded.text),
             encoding: decoded.encoding,
             exact: decoded.exact,
-            stat: Some(content.stat),
+            on_disk: Expected::Same(content.stat),
         })
     })
     .await
@@ -328,18 +330,18 @@ async fn may_discard(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> 
 async fn save(shell: &WeakEntity<Shell>, save_as: bool, cx: &mut AsyncWindowContext) -> bool {
     let start = shell.read_with(cx, |shell, cx| {
         let doc = shell.document.as_ref()?;
-        let needed = save_as || doc.stat.is_none() || doc.is_dirty(cx);
+        let needed = save_as || doc.on_disk == Expected::Missing || doc.is_dirty(cx);
         needed.then(|| {
             (
                 doc.path.clone(),
-                doc.stat,
+                doc.on_disk,
                 doc.encoding,
                 doc.exact,
                 doc.name(),
             )
         })
     });
-    let Ok(Some((own_path, stat, mut encoding, exact, own_name))) = start else {
+    let Ok(Some((own_path, on_disk, mut encoding, exact, own_name))) = start else {
         return true;
     };
     if !exact {
@@ -353,7 +355,7 @@ async fn save(shell: &WeakEntity<Shell>, save_as: bool, cx: &mut AsyncWindowCont
 
     let mut target = own_path.clone().filter(|_| !save_as);
     let mut options = WriteOptions {
-        expected: stat,
+        expected: on_disk,
         unlock: false,
     };
     loop {
@@ -361,7 +363,7 @@ async fn save(shell: &WeakEntity<Shell>, save_as: bool, cx: &mut AsyncWindowCont
             Some(path) => path,
             None => {
                 // The dialog asks before it replaces a file.
-                options.expected = None;
+                options.expected = Expected::Anything;
                 match choose_path(own_path.as_deref(), &own_name, cx).await {
                     Some(path) => path,
                     None => return false,
@@ -388,13 +390,17 @@ async fn save(shell: &WeakEntity<Shell>, save_as: bool, cx: &mut AsyncWindowCont
             SaveError::File(error) => {
                 let mut next = options;
                 let first = match error {
-                    FileError::Changed => {
-                        next.expected = None;
+                    FileError::Changed | FileError::Exists => {
+                        next.expected = Expected::Anything;
                         "Overwrite"
                     }
                     FileError::ReadOnly => {
                         next.unlock = true;
                         "Overwrite"
+                    }
+                    FileError::Incomplete(_) => {
+                        next.expected = Expected::Anything;
+                        "Retry"
                     }
                     _ => "Retry",
                 };
@@ -454,13 +460,27 @@ async fn write(
         .await;
     let stat = match written {
         Ok(stat) => stat,
-        Err(error) => return Some(Err(error)),
+        Err(error) => {
+            if let SaveError::File(FileError::Incomplete(_)) = error {
+                shell
+                    .update_in(cx, |shell, window, cx| {
+                        if let Some(doc) = &mut shell.document
+                            && doc.path.as_deref() == Some(path)
+                        {
+                            doc.on_disk = Expected::Anything;
+                            shell.update_title(window, cx);
+                        }
+                    })
+                    .ok()?;
+            }
+            return Some(Err(error));
+        }
     };
     let saved = shell.update_in(cx, |shell, window, cx| {
         let doc = shell.document.as_mut()?;
         doc.path = Some(path.to_owned());
         doc.encoding = encoding;
-        doc.stat = Some(stat);
+        doc.on_disk = Expected::Same(stat);
         doc.exact = true;
         doc.saved_version = version;
         let saved = !doc.is_dirty(cx);
