@@ -1,0 +1,158 @@
+//! A text with cursors. Follows VS Code 1.150.0's `src/vs/editor/common/cursor/cursor.ts` and
+//! `src/vs/editor/contrib/cursorUndo/browser/cursorUndo.ts`. The other modules add the commands.
+
+use buffer::{Position, Selection, TextBuffer, TextModel};
+
+use crate::EditorOptions;
+use crate::column_select::ColumnSelect;
+use crate::cursor::Cursor;
+use crate::cursors::Cursors;
+
+/// How many cursor positions [`Editor::cursor_undo`] remembers.
+const CURSOR_UNDO_LIMIT: usize = 50;
+
+/// A text, its cursors and its undo history, with VS Code's commands as methods.
+#[derive(Debug)]
+pub struct Editor {
+    pub(crate) model: TextModel,
+    pub(crate) cursors: Cursors,
+    options: EditorOptions,
+    /// Lines that Page Up and Page Down move.
+    pub(crate) page_lines: usize,
+    /// The rectangle being selected, until the cursors change in another way.
+    pub(crate) column_select: Option<ColumnSelect>,
+    /// Earlier cursors, the latest last. Empty after an edit.
+    cursor_history: Vec<Vec<Cursor>>,
+}
+
+impl Editor {
+    pub fn new(buffer: TextBuffer, options: EditorOptions) -> Self {
+        Self {
+            model: TextModel::new(buffer),
+            cursors: Cursors::new(),
+            options,
+            page_lines: 1,
+            column_select: None,
+            cursor_history: Vec::new(),
+        }
+    }
+
+    pub fn buffer(&self) -> &TextBuffer {
+        self.model.buffer()
+    }
+
+    pub fn options(&self) -> &EditorOptions {
+        &self.options
+    }
+
+    /// Goes up with every change of the text.
+    pub fn version(&self) -> u64 {
+        self.model.version()
+    }
+
+    /// At least 1. A visible column can not be divided into stops of 0.
+    pub(crate) fn tab_size(&self) -> usize {
+        self.options.tab_size.max(1)
+    }
+
+    /// Sets how many lines fit in the view. Page Up and Page Down move two fewer.
+    pub fn set_view_lines(&mut self, lines: usize) {
+        self.page_lines = lines.saturating_sub(2).max(1);
+    }
+
+    /// What is selected, per cursor. The first is the primary cursor.
+    pub fn selections(&self) -> Vec<Selection> {
+        self.cursors.selections()
+    }
+
+    pub fn primary(&self) -> Selection {
+        self.cursors.primary().selection()
+    }
+
+    /// Replaces all cursors. The first becomes the primary one.
+    pub fn set_selections(&mut self, selections: &[Selection]) {
+        let buffer = self.model.buffer();
+        let cursors = selections
+            .iter()
+            .map(|selection| {
+                Cursor::from_selection(Selection::new(
+                    buffer.clamp_position(selection.anchor),
+                    buffer.clamp_position(selection.head),
+                ))
+            })
+            .collect();
+        self.set_cursors(cursors);
+    }
+
+    /// Replaces the cursors without changing the text.
+    pub(crate) fn set_cursors(&mut self, cursors: Vec<Cursor>) {
+        let before = self.cursors.all().to_vec();
+        self.cursors.set(cursors);
+        self.column_select = None;
+        if self.cursors.all() != before {
+            if self.cursor_history.len() == CURSOR_UNDO_LIMIT {
+                self.cursor_history.remove(0);
+            }
+            self.cursor_history.push(before);
+        }
+    }
+
+    /// Replaces the cursors for a command: edits before and after it are undone separately.
+    pub(crate) fn move_cursors_to(&mut self, cursors: Vec<Cursor>) {
+        self.model.push_undo_stop();
+        self.set_cursors(cursors);
+    }
+
+    /// `cursorUndo`: puts the cursors back where they were, as long as the text is the same.
+    pub fn cursor_undo(&mut self) {
+        if let Some(cursors) = self.cursor_history.pop() {
+            self.cursors.set(cursors);
+            self.column_select = None;
+        }
+    }
+
+    /// `removeSecondaryCursors`, or `cancelSelection` when there is one cursor.
+    pub fn cancel(&mut self) {
+        let primary = self.cursors.primary();
+        if self.cursors.all().len() > 1 {
+            self.move_cursors_to(vec![primary]);
+        } else if primary.has_selection() {
+            self.move_cursors_to(vec![Cursor::at(primary.head)]);
+        }
+    }
+
+    /// `editor.action.selectAll`.
+    pub fn select_all(&mut self) {
+        let buffer = self.model.buffer();
+        let last = buffer.line_count();
+        let end = Position::new(last, buffer.line_max_column(last));
+        let all = Selection::new(Position::new(1, 1), end);
+        self.move_cursors_to(vec![Cursor::from_selection(all)]);
+    }
+
+    /// `expandLineSelection`: selects whole lines, and one more line every time.
+    pub fn expand_line_selection(&mut self) {
+        let buffer = self.model.buffer();
+        let cursors = self
+            .cursors
+            .all()
+            .iter()
+            .map(|cursor| {
+                let range = cursor.selection().range();
+                let start = Position::new(range.start.line, 1);
+                let end = line_end_or_next(buffer, range.end.line);
+                Cursor::from_selection(Selection::new(start, end))
+            })
+            .collect();
+        self.move_cursors_to(cursors);
+    }
+}
+
+/// The start of the next line, or the end of the last line.
+pub(crate) fn line_end_or_next(buffer: &TextBuffer, line: usize) -> Position {
+    if line < buffer.line_count() {
+        Position::new(line + 1, 1)
+    } else {
+        Position::new(line, buffer.line_max_column(line))
+    }
+}

@@ -13,6 +13,19 @@ pub struct EditorOptions {
     /// `editor.lineNumbers`: on or off. Relative and interval need a cursor (P08).
     pub line_numbers: bool,
     pub tab_size: usize,
+    /// `editor.insertSpaces`: indent with spaces.
+    pub insert_spaces: bool,
+    /// `editor.useTabStops`: Backspace and Shift+Tab remove whitespace up to a tab stop.
+    pub use_tab_stops: bool,
+    /// `editor.trimAutoWhitespace`: remove indentation that Enter or Tab added when the cursor
+    /// leaves it unused.
+    pub trim_auto_whitespace: bool,
+    /// `editor.wordSeparators`.
+    pub word_separators: String,
+    /// `editor.emptySelectionClipboard`: copy the whole line when nothing is selected.
+    pub empty_selection_clipboard: bool,
+    /// `editor.multiCursorPaste` is `spread`: one line per cursor when the numbers match.
+    pub spread_paste: bool,
     pub scroll_beyond_last_line: bool,
 }
 
@@ -22,6 +35,12 @@ impl Default for EditorOptions {
             font: FontOptions::default(),
             line_numbers: true,
             tab_size: 4,
+            insert_spaces: true,
+            use_tab_stops: true,
+            trim_auto_whitespace: true,
+            word_separators: r#"`~!@#$%^&*()-=+[{]}\|;:'",.<>/?"#.into(),
+            empty_selection_clipboard: true,
+            spread_paste: true,
             scroll_beyond_last_line: true,
         }
     }

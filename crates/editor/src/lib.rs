@@ -1,14 +1,22 @@
-//! Editor rules that need no window: settings, layout, scrolling and how a line is shown. Later
-//! also cursors, selections, find and replace, and word wrap over a `buffer`.
+//! Editor rules that need no window: cursors, selections, typing, settings, layout, scrolling and
+//! how a line is shown. Later also find and replace, and word wrap.
 
+mod column_select;
+mod columns;
+mod cursor;
+mod cursors;
 mod display;
+mod editor;
 mod layout;
+mod motion;
 mod options;
 mod scroll;
 mod scrollbar;
 
 pub use display::{MAX_LINE_CHARS, display_text};
+pub use editor::Editor;
 pub use layout::{EditorLayout, LayoutInput};
+pub use motion::Motion;
 pub use options::{EditorOptions, FontOptions};
 pub use scroll::{Scroll, ScrollSize, visible_lines, wheel_pixels, wheel_scroll};
 pub use scrollbar::Scrollbar;
