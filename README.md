@@ -1,0 +1,188 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="crates/app/icons/xscode-dark.svg">
+  <img src="crates/app/icons/xscode.svg" alt="" width="96">
+</picture>
+
+# XSCode
+
+A native code editor for Windows, written from scratch in Rust, that looks and behaves like VS Code without Electron.
+
+[![CI](https://github.com/m-de-graaff/xscode/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/m-de-graaff/xscode/actions/workflows/ci.yml)
+
+[Status](#status) · [Build and run](#build-and-run) · [Performance](#performance) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Development](#development)
+
+<img src="docs/images/editor.png" alt="The XSCode window with a Rust file and its line numbers in the editor area. The activity bar, side bar, panel and status bar are still empty." width="900">
+
+</div>
+
+XSCode is for people who like how VS Code works but not what it costs to keep open. The plan is
+one native process on the GPU-rendered [GPUI](https://github.com/zed-industries/zed) framework,
+with VS Code's layout, keybindings, `settings.json` keys and, later, its extensions. Projects in
+WSL are the main use case: a small Linux agent will work next to the code while the Windows app
+only draws.
+
+## Status
+
+> [!WARNING]
+> You can look at a file in XSCode, but not edit or save it yet. There are no releases.
+
+**Works today**
+
+- A window with VS Code's layout and sizes, which reopens where you closed it
+- One UTF-8 file, given on the command line, drawn with line numbers
+- Scrolling with the wheel, the touchpad and draggable scrollbars
+
+**Built, but not connected to the window yet**
+
+- Editing, undo and redo in the text buffer, tested against edit sequences recorded from VS Code
+
+**Next:** cursors and selection, then opening and saving files. See the [roadmap](#roadmap).
+
+## Build and run
+
+XSCode is built and tested on Windows 11. You need:
+
+- [rustup](https://rustup.rs), which installs the Rust version pinned in `rust-toolchain.toml`
+- [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/downloads/) with the
+  "Desktop development with C++" workload and a Windows 11 SDK
+
+```powershell
+git clone https://github.com/m-de-graaff/xscode.git
+cd xscode
+cargo run --release -p app -- README.md
+```
+
+The first build takes a few minutes. Leave out the file name to open an empty window.
+
+| Argument | What it does |
+| --- | --- |
+| `<file>` | Shows this file |
+| `--user-data-dir <dir>` | Keeps the app's state in `<dir>` instead of `%LOCALAPPDATA%\xscode` |
+
+If linking fails with `could not open 'msvcrt.lib'`, see the fix in
+[the development environment guide](docs/reference/dev-environment.md#linking-fails-with-could-not-open-msvcrtlib).
+
+## Performance
+
+The targets, against VS Code with only its built-in extensions and the WSL extension, on the
+same project: at most 25 % of its idle memory and idle CPU, and at most 50 % of its startup time.
+
+Measured with this repo open and one source file showing:
+
+| | VS Code 1.150.0 | Target | XSCode today |
+| --- | ---: | ---: | ---: |
+| Startup to window | 7728 ms | ≤ 3860 ms | 534 ms |
+| Idle memory | 1118 MiB | ≤ 279 MiB | 63 MiB |
+| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.28 |
+
+**This is not a like-for-like comparison.** XSCode does very little of what VS Code does, so its
+numbers will rise as features land. The table shows how much room is left. The VS Code figures
+are also rough: they come from a shortened run with other programs open.
+
+Scrolling through 10,000 lines at 60 Hz had a median frame of 16.6 ms, with 0 of 601 frames late.
+
+The harness is in [`crates/bench`](crates/bench). [Benchmarks](docs/reference/benchmarks.md)
+explains the method, and the [design document](docs/design/XSCode%20design%20document.md#baselines-and-targets)
+has the results for all three test projects.
+
+## Architecture
+
+This is the design. Today the app only has the window, the editor view and the text buffer.
+
+```mermaid
+flowchart LR
+  subgraph WIN["Windows: one app process"]
+    UI["ui + workbench<br/>GPUI"] --> CORE["editor, buffer, syntax, lsp"]
+    CORE --> BT["Backend trait"]
+    BT --> LB["LocalBackend"]
+    BT --> RB["RemoteBackend"]
+  end
+  subgraph WSL["WSL distro"]
+    AG["agent<br/>files, search, git, PTY"] --> LS["language servers, shells"]
+  end
+  RB -- "messages over stdio" --> AG
+```
+
+- **Local and remote share one path.** Files, search, git, terminals and language servers all go
+  through the `Backend` trait, so WSL is not an add-on.
+- **WSL files are never read through `\\wsl$`.** The agent reads, searches and watches them inside
+  the distro, and only results cross to Windows.
+- **Only `ui` depends on GPUI.** CI checks this. Everything below the UI builds and is tested on
+  Linux too, because the agent will use the same crates.
+- **VS Code is the reference, not the code base.** Behaviour is checked against the source and
+  release of one pinned version, [1.150.0](docs/reference/vscode.md), and its tests are ported
+  where they exist.
+
+### Crates
+
+| Crate | Job | State |
+| --- | --- | --- |
+| [`app`](crates/app) | The Windows program | Working |
+| [`ui`](crates/ui) | Window, drawing and input, on GPUI | Working |
+| [`editor`](crates/editor) | Font settings, layout and scrolling rules; later cursors, find and word wrap | Working |
+| [`buffer`](crates/buffer) | Text in a rope, edits, undo and redo | Working |
+| [`state`](crates/state) | What is kept between runs, such as the window's place | Working |
+| [`bench`](crates/bench) | Measures startup, memory and CPU of XSCode and VS Code | Working |
+| [`agent`](crates/agent) | The Linux program that will run inside WSL | Builds and prints its version |
+| `workbench`, `syntax`, `theme`, `backend`, `search`, `git`, `lsp`, `terminal`, `fuzzy`, `exthost`, `ai` | See the [design document](docs/design/XSCode%20design%20document.md#crates) | Empty |
+
+[`vendor/gpui_platform_windows`](vendor/gpui_platform_windows) is GPUI's Windows backend with one
+patch: it stops redrawing idle windows on every screen refresh. [PATCHES.md](vendor/gpui_platform_windows/PATCHES.md)
+has the details.
+
+## Roadmap
+
+| | Milestone | State |
+| --- | --- | --- |
+| M0 | Setup, CI and VS Code baselines | Done |
+| M1 | Foundation: editing, files, settings, find and replace, auto-save | In progress: 3 of 9 phases done |
+| M2 | Syntax highlighting, folding, VS Code color and icon themes | |
+| M3 | Workbench: explorer, tabs, splits, command palette, search | |
+| M4 | WSL agent | |
+| M5 | Language servers, after which it should be usable every day | |
+| M6 | Terminal | |
+| M7 | Git | |
+| M8 | VS Code extensions from [Open VSX](https://open-vsx.org) | |
+| M9 | SSH and dev containers | |
+| M10 | AI, still to be designed | |
+
+Each milestone is split into phases of one to three weeks, listed with their "done when" in the
+[design document](docs/design/XSCode%20design%20document.md#detailed-phases).
+
+Not planned: a debugger, notebooks, Live Share, Settings Sync, a minimap, macOS support, and
+Microsoft's marketplace, whose licence does not allow other editors.
+[The full list](docs/design/XSCode%20design%20document.md#out-of-scope) is in the design document.
+
+## Development
+
+Run these before pushing. CI runs the same checks, and `main` only takes changes through a pull
+request.
+
+```powershell
+cargo fmt --all --check
+pwsh -NoProfile -File scripts/check-gpui-boundary.ps1
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo deny check bans licenses sources
+```
+
+| Read | For |
+| --- | --- |
+| [Design document](docs/design/XSCode%20design%20document.md) | Goals, scope, decisions, phases and open questions |
+| [Development environment](docs/reference/dev-environment.md) | Tools, building the Linux agent, CI and known problems |
+| [Benchmarks](docs/reference/benchmarks.md) | Measuring startup, memory, CPU and scrolling |
+| [VS Code reference](docs/reference/vscode.md) | The pinned version and how to get its source |
+| [Crate review](docs/reference/crates.md) | Why each dependency was chosen |
+| [Phase plans](docs/plans) | What each phase built, and what changed along the way |
+
+## Licence
+
+XSCode has no licence yet, so you may read the code here but have no permission to reuse it.
+Third-party parts keep their own licences: code and tests ported from
+[VS Code](https://github.com/microsoft/vscode) (MIT), the patched GPUI backend
+([Apache-2.0](vendor/gpui_platform_windows/LICENSE-APACHE)) and the
+[Lucide](https://lucide.dev) icons ([licence](crates/ui/icons/LICENSE-LUCIDE)).
+
+XSCode is not affiliated with Microsoft. Visual Studio Code is a Microsoft product.
