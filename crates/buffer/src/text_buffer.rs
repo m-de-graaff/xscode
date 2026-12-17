@@ -212,3 +212,6 @@ impl TextBuffer {
         self.rope.line_to_char(line - 1)
     }
 }
+
+#[cfg(test)]
+mod piece_tree_tests;
