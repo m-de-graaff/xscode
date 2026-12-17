@@ -5358,6 +5358,8 @@ dependencies = [
 name = "ui"
 version = "0.0.0"
 dependencies = [
+ "buffer",
+ "editor",
  "gpui",
  "gpui_platform",
  "state",

@@ -18,3 +18,6 @@ pub const TITLE_BAR_INACTIVE_FG: u32 = 0x9d9d9d; // titleBar.inactiveForeground
 pub const CAPTION_HOVER_BG: u32 = 0xffffff1a; // white at 10 %, 0xRRGGBBAA for gpui::rgba
 pub const CAPTION_CLOSE_HOVER_BG: u32 = 0xc42b1c;
 pub const CAPTION_CLOSE_HOVER_FG: u32 = 0xffffff;
+
+pub const EDITOR_FG: u32 = 0xcccccc; // editor.foreground
+pub const LINE_NUMBER_FG: u32 = 0x6e7681; // editorLineNumber.foreground

@@ -1,21 +1,29 @@
-//! The main window's root view: the workbench regions, empty for now.
+//! The main window's root view: the workbench regions. Only the editor area has content so far.
 
-use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, px, rgb};
 
 use crate::colors;
+use crate::editor_view::EditorView;
 use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes};
 
-pub struct Shell;
+pub struct Shell {
+    /// `None` when no file is open.
+    editor: Option<Entity<EditorView>>,
+}
 
 impl Shell {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        editor: Option<Entity<EditorView>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // The title bar dims when the window loses focus, and swaps the maximize glyph for the
         // restore glyph while maximized.
         cx.observe_window_activation(window, |_, _, cx| cx.notify())
             .detach();
         cx.observe_window_bounds(window, |_, _, cx| cx.notify())
             .detach();
-        Self
+        Self { editor }
     }
 }
 
@@ -46,7 +54,8 @@ impl Render for Shell {
             .flex_1()
             .min_h(px(0.0))
             .w_full()
-            .bg(rgb(colors::EDITOR_BG));
+            .bg(rgb(colors::EDITOR_BG))
+            .children(self.editor.clone());
         let panel = div()
             .debug_selector(|| "panel".into())
             .flex_none()
@@ -110,7 +119,7 @@ mod tests {
 
     #[gpui::test]
     fn regions_have_vs_code_default_sizes(cx: &mut TestAppContext) {
-        let (_shell, cx) = cx.add_window_view(Shell::new);
+        let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(None, window, cx));
         cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.run_until_parked();
 
@@ -125,7 +134,7 @@ mod tests {
 
     #[gpui::test]
     fn side_bar_and_panel_follow_the_window_size(cx: &mut TestAppContext) {
-        let (_shell, cx) = cx.add_window_view(Shell::new);
+        let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(None, window, cx));
         cx.simulate_resize(size(px(1000.0), px(600.0)));
         cx.run_until_parked();
 
@@ -135,7 +144,7 @@ mod tests {
 
     #[gpui::test]
     fn caption_buttons_sit_at_the_right_of_the_title_bar(cx: &mut TestAppContext) {
-        let (_shell, cx) = cx.add_window_view(Shell::new);
+        let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(None, window, cx));
         cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.run_until_parked();
 
@@ -149,5 +158,18 @@ mod tests {
         assert_eq!(bounds(cx, "title-drag").origin.x, px(0.0));
         assert_eq!(bounds(cx, "title-drag").size.width, px(1062.0));
         assert_eq!(bounds(cx, "title-bar"), rect(0.0, 0.0, 1200.0, 35.0));
+    }
+
+    #[gpui::test]
+    fn the_editor_fills_the_editor_area(cx: &mut TestAppContext) {
+        let (_shell, cx) = cx.add_window_view(|window, cx| {
+            let buffer = buffer::TextBuffer::new("hello", buffer::Eol::Lf);
+            let editor = cx.new(|_| EditorView::new(buffer, Default::default()));
+            Shell::new(Some(editor), window, cx)
+        });
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        cx.run_until_parked();
+
+        assert_eq!(bounds(cx, "editor"), bounds(cx, "editor-area"));
     }
 }
