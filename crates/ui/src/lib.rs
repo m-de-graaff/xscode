@@ -4,6 +4,7 @@ mod colors;
 mod editor_font;
 mod editor_input;
 mod editor_keys;
+mod editor_mouse;
 mod editor_shapes;
 mod editor_view;
 mod layout;

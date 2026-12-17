@@ -21,6 +21,7 @@ use crate::colors;
 use crate::editor_font::EditorFont;
 use crate::editor_input::Composing;
 use crate::editor_keys::RunCommand;
+use crate::editor_mouse::Selecting;
 use crate::editor_shapes::{Strip, selection_quads};
 
 const VERTICAL_SCROLLBAR_WIDTH: f64 = 14.0;
@@ -43,6 +44,8 @@ pub enum Reveal {
     Nothing,
     /// All cursors, if they fit.
     All,
+    /// The same, without a line of space below.
+    Minimal,
     /// The selection nearest to the start or the end of the text.
     Top,
     Bottom,
@@ -82,13 +85,14 @@ fn along(point: Point<Pixels>, axis: Axis) -> (f64, f64) {
 pub struct EditorView {
     pub editor: Editor,
     /// Measured when first drawn.
-    font: Option<EditorFont>,
+    pub font: Option<EditorFont>,
     /// Where the text was last drawn, without the line numbers.
     pub text_area: Option<Bounds<Pixels>>,
-    scroll: Scroll,
+    pub scroll: Scroll,
     /// The widest line drawn so far. Measuring every line of a large file would take too long.
     max_line_width: f64,
     drag: Option<Drag>,
+    pub selecting: Option<Selecting>,
     pub composing: Option<Composing>,
     /// Scrolls when the text is drawn next: only then are its size and font known.
     reveal: Option<Reveal>,
@@ -112,6 +116,7 @@ struct Frame {
     /// The line under text that an input method is composing.
     composing: Option<Bounds<Pixels>>,
     editor: Hitbox,
+    numbers_area: Hitbox,
     text: Hitbox,
     bars: Vec<Bar>,
 }
@@ -125,6 +130,7 @@ impl EditorView {
             scroll: Scroll::default(),
             max_line_width: 0.0,
             drag: None,
+            selecting: None,
             composing: None,
             reveal: None,
             focus: cx.focus_handle(),
@@ -186,6 +192,13 @@ impl EditorView {
             composing: None,
             // Order matters: later hitboxes lie on top.
             editor: window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            numbers_area: window.insert_hitbox(
+                Bounds::new(
+                    point(numbers_left, bounds.top()),
+                    size(px(layout.line_numbers_width), bounds.size.height),
+                ),
+                HitboxBehavior::Normal,
+            ),
             text: window.insert_hitbox(content, HitboxBehavior::Normal),
             bars: Vec::new(),
         };
@@ -277,7 +290,7 @@ impl EditorView {
     }
 
     /// A line as it is drawn, and the part of its text that is.
-    fn shape_line(&self, line: usize, window: &Window) -> Option<(String, ShapedLine)> {
+    pub fn shape_line(&self, line: usize, window: &Window) -> Option<(String, ShapedLine)> {
         let font = self.font.as_ref()?;
         // One more than is drawn, so the cut shows.
         let text = self.editor.buffer().line_prefix(line, MAX_LINE_CHARS + 1);
@@ -340,11 +353,11 @@ impl EditorView {
         };
         match reveal {
             Reveal::Nothing => None,
-            Reveal::All if selections.len() == 1 => {
+            Reveal::All | Reveal::Minimal if selections.len() == 1 => {
                 let head = selections[0].head;
                 Some((head, head))
             }
-            Reveal::All => {
+            Reveal::All | Reveal::Minimal => {
                 let starts = selections.iter().map(|selection| ends(selection).0);
                 let last = selections.iter().map(|selection| ends(selection).1);
                 starts.min().zip(last.max())
@@ -369,9 +382,10 @@ impl EditorView {
         };
         let Some(font) = &self.font else { return };
         let (line_height, size) = (f64::from(font.line_height), self.scroll.size());
-        let start = (first.line - 1) as f64 * line_height;
         // One line more, so that the cursor does not stick to the bottom edge.
-        let end = (last.line + 1) as f64 * line_height;
+        let below = if reveal == Reveal::Minimal { 0 } else { 1 };
+        let start = (first.line - 1) as f64 * line_height;
+        let end = (last.line + below) as f64 * line_height;
         let (mut left, mut top) = (self.scroll.left(), self.scroll.top());
         let in_view = start >= top && end <= top + size.view_height;
         if reveal == Reveal::LastInCenter && !in_view {
@@ -641,7 +655,13 @@ fn paint_scrollbars(view: &Entity<EditorView>, frame: &Frame, window: &mut Windo
 }
 
 fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
-    let Frame { editor, bars, .. } = frame;
+    let Frame {
+        editor,
+        bars,
+        text,
+        numbers_area,
+        ..
+    } = frame;
 
     let (target, area) = (view.clone(), editor.clone());
     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
@@ -667,13 +687,20 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
 
     let (target, pressable) = (view.clone(), bars.clone());
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+        let left = event.button == MouseButton::Left;
+        if phase != DispatchPhase::Bubble || !(left || event.button == MouseButton::Middle) {
             return;
         }
-        if let Some(bar) = pressable.iter().find(|bar| bar.track.is_hovered(window)) {
-            target.update(cx, |view, cx| view.start_drag(bar, event.position, cx));
-            cx.stop_propagation();
-        }
+        let bar = pressable.iter().find(|bar| bar.track.is_hovered(window));
+        let on_numbers = numbers_area.is_hovered(window);
+        target.update(cx, |view, cx| match bar {
+            Some(bar) if left => view.start_drag(bar, event.position, cx),
+            Some(_) => {}
+            None if on_numbers || text.is_hovered(window) => {
+                view.press(event, on_numbers, window, cx);
+            }
+            None => {}
+        });
     });
 
     let target = view.clone();
@@ -689,7 +716,10 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
         if phase != DispatchPhase::Bubble {
             return;
         }
-        target.update(cx, |view, cx| view.drag_to(event, cx));
+        target.update(cx, |view, cx| {
+            view.drag_to(event, cx);
+            view.select_to(event, window, cx);
+        });
         let changed = watched
             .iter()
             .zip(&before)
@@ -701,8 +731,13 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
 
     let target = view.clone();
     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-        if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
-            target.update(cx, |view, cx| view.end_drag(cx));
+        if phase == DispatchPhase::Bubble {
+            target.update(cx, |view, cx| {
+                view.release(event.button);
+                if event.button == MouseButton::Left {
+                    view.end_drag(cx);
+                }
+            });
         }
     });
 }
