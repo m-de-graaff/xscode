@@ -116,6 +116,16 @@ impl<'a> Words<'a> {
         })
     }
 
+    /// The columns of the word that touches a column, for finding its occurrences.
+    pub(crate) fn touching(&self, column: usize) -> Option<(usize, usize)> {
+        let offset = column - 1;
+        [self.before(offset), self.after(offset)]
+            .into_iter()
+            .flatten()
+            .find(|word| word.class == Class::Regular && (word.start..=word.end).contains(&offset))
+            .map(|word| (word.start + 1, word.end + 1))
+    }
+
     /// The columns a double click selects: a word, separators, or the gap between them.
     pub(crate) fn clicked(&self, column: usize) -> (usize, usize) {
         let offset = column - 1;
@@ -142,6 +152,14 @@ impl<'a> Words<'a> {
         let word = self.after(offset)?;
         let inside = word.class == Class::Regular && word.start < offset && offset < word.end;
         inside.then_some((word.start + 1, word.end + 1))
+    }
+
+    /// Whether a match at these offsets is a whole word.
+    pub(crate) fn is_whole(&self, start: usize, end: usize) -> bool {
+        let regular = |index: usize| self.class(index) == Class::Regular;
+        let left = start == 0 || !regular(start - 1) || !regular(start);
+        let right = end == self.chars.len() || !regular(end) || !regular(end - 1);
+        left && right
     }
 }
 

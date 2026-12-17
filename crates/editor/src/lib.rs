@@ -12,6 +12,7 @@ mod editor;
 mod indent;
 mod layout;
 mod motion;
+mod multi_cursor;
 mod options;
 mod pointer;
 mod scroll;

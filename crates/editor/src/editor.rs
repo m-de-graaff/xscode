@@ -8,6 +8,7 @@ use crate::column_select::ColumnSelect;
 use crate::cursor::Cursor;
 use crate::cursors::Cursors;
 use crate::edit::EditKind;
+use crate::multi_cursor::Occurrences;
 
 /// How many cursor positions [`Editor::cursor_undo`] remembers.
 const CURSOR_UNDO_LIMIT: usize = 50;
@@ -27,6 +28,7 @@ pub struct Editor {
     pub(crate) last_edit: EditKind,
     /// Lines that got only whitespace from Enter or Tab. The next edit elsewhere removes it.
     pub(crate) auto_whitespace: Vec<usize>,
+    pub(crate) occurrences: Option<Occurrences>,
 }
 
 impl Editor {
@@ -40,6 +42,7 @@ impl Editor {
             cursor_history: Vec::new(),
             last_edit: EditKind::Other,
             auto_whitespace: Vec::new(),
+            occurrences: None,
         }
     }
 
