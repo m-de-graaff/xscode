@@ -1,0 +1,9 @@
+{
+  "name": "xscode-find-corpus",
+  "publisher": "xscode",
+  "version": "0.0.1",
+  "description": "Records what VS Code's find and replace does on xscode's corpus.",
+  "engines": { "vscode": "^1.100.0" },
+  "main": "./extension.js",
+  "activationEvents": []
+}

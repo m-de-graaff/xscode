@@ -1277,6 +1277,7 @@ dependencies = [
  "buffer",
  "proptest",
  "regress",
+ "serde_json",
  "unicode-segmentation",
 ]
 
