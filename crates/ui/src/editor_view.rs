@@ -10,15 +10,16 @@ use editor::{
     ScrollSize, Scrollbar, display_offset, display_text, visible_lines, wheel_pixels, wheel_scroll,
 };
 use gpui::{
-    App, Axis, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase, Entity,
-    FocusHandle, Focusable, Hitbox, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollDelta, ScrollEvent, ShapedLine,
-    SharedString, Task, TextAlign, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba,
-    size,
+    App, Axis, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase,
+    ElementInputHandler, Entity, FocusHandle, Focusable, Hitbox, HitboxBehavior, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollDelta,
+    ScrollEvent, ShapedLine, SharedString, Task, TextAlign, Window, canvas, div, fill, point,
+    prelude::*, px, rgb, rgba, size,
 };
 
 use crate::colors;
 use crate::editor_font::EditorFont;
+use crate::editor_input::Composing;
 use crate::editor_keys::RunCommand;
 use crate::editor_shapes::{Strip, selection_quads};
 
@@ -82,10 +83,13 @@ pub struct EditorView {
     pub editor: Editor,
     /// Measured when first drawn.
     font: Option<EditorFont>,
+    /// Where the text was last drawn, without the line numbers.
+    pub text_area: Option<Bounds<Pixels>>,
     scroll: Scroll,
     /// The widest line drawn so far. Measuring every line of a large file would take too long.
     max_line_width: f64,
     drag: Option<Drag>,
+    pub composing: Option<Composing>,
     /// Scrolls when the text is drawn next: only then are its size and font known.
     reveal: Option<Reveal>,
     focus: FocusHandle,
@@ -105,6 +109,8 @@ struct Frame {
     current_lines: Vec<Bounds<Pixels>>,
     selections: Vec<(Bounds<Pixels>, Corners<Pixels>)>,
     cursors: Vec<Bounds<Pixels>>,
+    /// The line under text that an input method is composing.
+    composing: Option<Bounds<Pixels>>,
     editor: Hitbox,
     text: Hitbox,
     bars: Vec<Bar>,
@@ -115,9 +121,11 @@ impl EditorView {
         Self {
             editor: Editor::new(buffer, options),
             font: None,
+            text_area: None,
             scroll: Scroll::default(),
             max_line_width: 0.0,
             drag: None,
+            composing: None,
             reveal: None,
             focus: cx.focus_handle(),
             focused: false,
@@ -148,6 +156,7 @@ impl EditorView {
             point(bounds.left() + px(layout.content_left), bounds.top()),
             size(px(layout.content_width), bounds.size.height),
         );
+        self.text_area = Some(content);
         let view_height = f64::from(bounds.size.height.as_f32());
         let line_height = f64::from(font.line_height);
         self.editor
@@ -174,6 +183,7 @@ impl EditorView {
             current_lines: Vec::new(),
             selections: Vec::new(),
             cursors: Vec::new(),
+            composing: None,
             // Order matters: later hitboxes lie on top.
             editor: window.insert_hitbox(bounds, HitboxBehavior::Normal),
             text: window.insert_hitbox(content, HitboxBehavior::Normal),
@@ -235,6 +245,15 @@ impl EditorView {
                 let top = origin.y;
                 strips[index].push(Strip { top, left, right });
             }
+            if let Some(Composing { before, after }) = self.composing
+                && line == primary
+            {
+                let column = selections[0].head.column;
+                let (left, right) = (x(column.saturating_sub(before).max(1)), x(column + after));
+                let top = origin.y + frame.line_height - px(1.0);
+                let underline = Bounds::new(point(left, top), size(right - left, px(1.0)));
+                frame.composing = Some(underline);
+            }
             if !shaped.text.is_empty() {
                 frame.lines.push((origin, shaped));
             }
@@ -277,8 +296,18 @@ impl EditorView {
         (f64::from(x.as_f32()), f64::from(shaped.width().as_f32()))
     }
 
+    /// The top left corner of a place in the window, and the line height.
+    pub fn point_at(&self, at: Position, window: &Window) -> Option<(Point<Pixels>, Pixels)> {
+        let (area, font) = (self.text_area?, self.font.as_ref()?);
+        let x = self.x_at(at, window).0 - self.scroll.left();
+        let y = (at.line - 1) as f64 * f64::from(font.line_height) - self.scroll.top();
+        let origin = area.origin + point(px(x as f32), px(y as f32));
+        Some((origin, px(font.line_height)))
+    }
+
     /// Draws again after a command, with the cursor visible.
     pub fn changed(&mut self, reveal: Reveal, cx: &mut Context<Self>) {
+        self.composing = None;
         self.reveal = Some(reveal);
         self.restart_blink(cx);
         cx.notify();
@@ -533,8 +562,10 @@ fn paint(
     let EditorView {
         focused,
         cursor_visible,
+        ref focus,
         ..
     } = *view.read(cx);
+    let focus = focus.clone();
     // Painting a line only fails when a glyph cannot be drawn; the rest is still worth showing.
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         for (origin, number) in &frame.numbers {
@@ -575,6 +606,9 @@ fn paint(
                     cx,
                 );
             }
+            if let Some(underline) = frame.composing {
+                window.paint_quad(fill(underline, rgb(colors::EDITOR_FG)));
+            }
             if focused && cursor_visible {
                 for cursor in &frame.cursors {
                     window.paint_quad(fill(*cursor, rgb(colors::EDITOR_CURSOR)));
@@ -582,6 +616,7 @@ fn paint(
             }
         },
     );
+    window.handle_input(&focus, ElementInputHandler::new(bounds, view.clone()), cx);
     paint_scrollbars(view, &frame, window, cx);
     handle_mouse(view, frame, window);
 }
