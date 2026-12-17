@@ -4,6 +4,11 @@
 //! Corporation): same line breaks, edit rules and undo stops. Lines and columns start at 1, as
 //! there, but a column counts chars where VS Code counts UTF-16 code units.
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the undo stack in Task 5 uses it")
+)]
+mod compress;
 mod eol;
 mod flags;
 mod position;
