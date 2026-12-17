@@ -8,5 +8,10 @@ publish.workspace = true
 [dependencies]
 ui.workspace = true
 
+[build-dependencies]
+# Both are in GPUI's tree already.
+embed-resource = "3.0.12"
+resvg = { version = "0.49.0", default-features = false }
+
 [lints]
 workspace = true

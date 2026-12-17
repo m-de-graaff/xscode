@@ -6,6 +6,7 @@ mod editor_view;
 mod layout;
 mod shell;
 mod title_bar;
+mod window_icon;
 mod window_state;
 
 use std::path::PathBuf;
@@ -58,6 +59,7 @@ pub fn run(options: RunOptions) {
                 ..Default::default()
             },
             move |window, cx| {
+                window_icon::follow_theme(window, cx);
                 if let Some(store) = store {
                     window_state::save_on_close(window, cx, store);
                 }
