@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 /// `editor.stopRenderingLineAfter`.
-const MAX_CHARS: usize = 10_000;
+pub const MAX_LINE_CHARS: usize = 10_000;
 
 /// The text to draw for a line: tabs as spaces, control characters visible, and cut with `…` when
 /// it is very long. The result has no line breaks or control characters.
@@ -13,7 +13,7 @@ pub fn display_text(line: &str, tab_size: usize) -> String {
     let mut text = String::with_capacity(line.len());
     let mut column = 0;
     for (index, c) in line.chars().enumerate() {
-        if index == MAX_CHARS {
+        if index == MAX_LINE_CHARS {
             text.push('…');
             break;
         }

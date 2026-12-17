@@ -6,7 +6,14 @@ use std::ops::Range;
 
 /// Pixels per line of wheel movement. VS Code scrolls 50 px per notch, and a notch is 3 lines
 /// unless the user changed that in Windows.
-pub const WHEEL_LINE: f64 = 50.0 / 3.0;
+const WHEEL_LINE: f64 = 50.0 / 3.0;
+
+/// The number of lines per notch that stands for "one screen at a time" in Windows' mouse settings
+/// (`WHEEL_PAGESCROLL`). GPUI passes it on as if it were a number of lines.
+const WHEEL_PAGE: f64 = u32::MAX as f64;
+/// More lines than any other setting gives, and less than a small part of a notch does with
+/// `WHEEL_PAGE`.
+const MAX_WHEEL_LINES: f64 = 1e6;
 
 /// `editor.fastScrollSensitivity`.
 const FAST_SCROLL: f64 = 5.0;
@@ -66,6 +73,16 @@ pub fn visible_lines(scroll: &Scroll, line_height: f64, line_count: usize) -> Ra
     let first = (scroll.top / line_height).floor() as usize + 1;
     let last = ((scroll.top + scroll.size.view_height) / line_height).ceil() as usize;
     first..last.min(line_count) + 1
+}
+
+/// The pixels for a wheel movement that Windows gives in lines. `view` is the size of the view in
+/// the same direction, for wheels that scroll a screen per notch.
+pub fn wheel_pixels(lines: f64, view: f64) -> f64 {
+    if lines.abs() > MAX_WHEEL_LINES {
+        lines / WHEEL_PAGE * view
+    } else {
+        lines * WHEEL_LINE
+    }
 }
 
 /// How far to scroll for a wheel or touchpad movement in pixels: only along the axis that moved
@@ -136,6 +153,17 @@ mod tests {
         let mut scroll = scroll(100.0, 27_000_000.0);
         scroll.scroll_to(0.0, 20_000_001.0);
         assert_eq!(scroll.top(), 20_000_001.0);
+    }
+
+    #[test]
+    fn a_wheel_notch_is_50_pixels_or_one_screen() {
+        assert_eq!(wheel_pixels(-3.0, 477.0), -50.0);
+        let page = f64::from(u32::MAX as f32);
+        assert!((wheel_pixels(-page, 477.0) + 477.0).abs() < 1e-3);
+        assert!(
+            (wheel_pixels(page / 120.0, 480.0) - 4.0).abs() < 1e-3,
+            "a smooth wheel"
+        );
     }
 
     #[test]

@@ -4,8 +4,8 @@
 
 use buffer::{TextBuffer, TextModel};
 use editor::{
-    EditorLayout, EditorOptions, LayoutInput, Scroll, ScrollSize, Scrollbar, WHEEL_LINE,
-    display_text, visible_lines, wheel_scroll,
+    EditorLayout, EditorOptions, LayoutInput, MAX_LINE_CHARS, Scroll, ScrollSize, Scrollbar,
+    display_text, visible_lines, wheel_pixels, wheel_scroll,
 };
 use gpui::{
     App, Axis, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity, Hitbox,
@@ -117,7 +117,9 @@ impl EditorView {
                 let number = shape(line.to_string(), &font, colors::LINE_NUMBER_FG, window);
                 numbers.push((window.pixel_snap_point(point(numbers_left, y)), number));
             }
-            let text = display_text(&buffer.line(line), self.options.tab_size);
+            // One more than is drawn, so the cut shows.
+            let start = buffer.line_prefix(line, MAX_LINE_CHARS + 1);
+            let text = display_text(&start, self.options.tab_size);
             if !text.is_empty() {
                 let text = shape(text, &font, colors::EDITOR_FG, window);
                 self.max_line_width = self.max_line_width.max(f64::from(text.width().as_f32()));
@@ -363,17 +365,20 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
         if phase != DispatchPhase::Bubble || !area.should_handle_scroll(window) {
             return;
         }
-        let (dx, dy) = match event.delta {
-            ScrollDelta::Pixels(delta) => {
-                (f64::from(delta.x.as_f32()), f64::from(delta.y.as_f32()))
-            }
-            ScrollDelta::Lines(delta) => (
-                f64::from(delta.x) * WHEEL_LINE,
-                f64::from(delta.y) * WHEEL_LINE,
-            ),
-        };
-        let (dx, dy) = wheel_scroll(dx, dy, event.modifiers.alt);
-        target.update(cx, |view, cx| view.scroll_by(dx, dy, cx));
+        target.update(cx, |view, cx| {
+            let size = view.scroll.size();
+            let (dx, dy) = match event.delta {
+                ScrollDelta::Pixels(delta) => {
+                    (f64::from(delta.x.as_f32()), f64::from(delta.y.as_f32()))
+                }
+                ScrollDelta::Lines(delta) => (
+                    wheel_pixels(f64::from(delta.x), size.view_width),
+                    wheel_pixels(f64::from(delta.y), size.view_height),
+                ),
+            };
+            let (dx, dy) = wheel_scroll(dx, dy, event.modifiers.alt);
+            view.scroll_by(dx, dy, cx);
+        });
         cx.stop_propagation();
     });
 
@@ -524,9 +529,17 @@ mod tests {
     }
 
     #[gpui::test]
+    fn one_notch_can_be_one_screen(cx: &mut TestAppContext) {
+        let (view, cx) = open(&ten_thousand_lines(), cx);
+        // What GPUI sends with "One screen at a time" in Windows' mouse settings.
+        wheel(cx, 0.0, -(u32::MAX as f32), Modifiers::default());
+        close_to(scroll(&view, cx).top(), 477.0);
+    }
+
+    #[gpui::test]
     fn scrolling_stops_with_the_last_line_at_the_top(cx: &mut TestAppContext) {
         let (view, cx) = open(&ten_thousand_lines(), cx);
-        wheel(cx, 0.0, -1e9, Modifiers::default());
+        wheel(cx, 0.0, -1e5, Modifiers::default());
         assert_eq!(scroll(&view, cx).top(), 9_999.0 * 19.0);
     }
 
