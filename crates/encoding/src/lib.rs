@@ -92,10 +92,16 @@ impl Encoding {
                 Charset::Utf16Le => bytes.extend(piece.encode_utf16().flat_map(u16::to_le_bytes)),
                 Charset::Utf16Be => bytes.extend(piece.encode_utf16().flat_map(u16::to_be_bytes)),
                 Charset::Legacy(legacy) => {
-                    encode_legacy(legacy, piece, &mut bytes).map_err(|character| Unmappable {
-                        character,
-                        encoding: self,
-                    })?;
+                    let start = bytes.len();
+                    let encoded = encode_legacy(legacy, piece, &mut bytes);
+                    let lost = encoded.err();
+                    let lost = lost.or_else(|| first_changed(legacy, piece, &bytes[start..]));
+                    if let Some(character) = lost {
+                        return Err(Unmappable {
+                            character,
+                            encoding: self,
+                        });
+                    }
                 }
             }
         }
@@ -122,6 +128,19 @@ fn encode_legacy(
             EncoderResult::Unmappable(character) => return Err(character),
         }
     }
+}
+
+/// The first character that `bytes` has another one for. As browsers do, the Japanese encoders write
+/// a few characters as one that looks alike, such as a yen sign as a backslash, without an error.
+fn first_changed(
+    encoding: &'static encoding_rs::Encoding,
+    text: &str,
+    bytes: &[u8],
+) -> Option<char> {
+    let (again, _) = encoding.decode_without_bom_handling(bytes);
+    let mut again = again.chars();
+    text.chars()
+        .find(|character| again.next() != Some(*character))
 }
 
 /// The text in the bytes of a file, or `None` when the file seems to be binary.

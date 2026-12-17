@@ -108,6 +108,18 @@ fn a_character_the_encoding_lacks_is_an_error() {
 }
 
 #[test]
+fn a_character_that_would_come_back_as_another_is_an_error() {
+    // The encoder writes these as a backslash, a tilde and a full-width minus, without an error.
+    let japanese = decode(fixture("some.shiftjis.txt")).unwrap().encoding;
+    for character in ['\u{A5}', '\u{203E}', '\u{2212}'] {
+        let text = format!("日本{character}a");
+        let error = japanese.encode([text.as_str()]).unwrap_err();
+        assert_eq!(error.character, character);
+    }
+    assert!(japanese.encode(["日本\\~\u{FF0D}"]).is_ok());
+}
+
+#[test]
 fn an_edit_changes_only_its_own_line() {
     let decoded = decode(b"\xEF\xBB\xBFone\r\ntwo\nthree\rfour\r\n".to_vec()).unwrap();
     let mut buffer = TextBuffer::exact(&decoded.text, Eol::CrLf);
