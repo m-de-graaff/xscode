@@ -4,7 +4,11 @@
 mod display;
 mod layout;
 mod options;
+mod scroll;
+mod scrollbar;
 
 pub use display::display_text;
 pub use layout::{EditorLayout, LayoutInput};
 pub use options::{EditorOptions, FontOptions};
+pub use scroll::{Scroll, ScrollSize, WHEEL_LINE, visible_lines, wheel_scroll};
+pub use scrollbar::Scrollbar;
