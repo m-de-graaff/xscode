@@ -5444,6 +5444,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "raw-window-handle",
+ "settings",
  "state",
  "tempfile",
  "windows-sys 0.101.0",

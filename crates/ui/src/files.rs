@@ -19,7 +19,6 @@ use gpui::{
 use crate::WINDOW_TITLE;
 use crate::editor_view::EditorView;
 use crate::shell::Shell;
-use crate::window_state;
 
 /// VS Code's name for a file that was never saved.
 const UNTITLED: &str = "Untitled-1";
@@ -99,40 +98,52 @@ async fn ask(
 }
 
 impl Shell {
-    /// Runs a command about files. Returns false when there is none with this id.
-    pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        match id {
-            "workbench.action.files.newUntitledFile" => {
-                self.start(window, cx, async |shell, cx| {
-                    if may_discard(&shell, cx).await {
-                        show(&shell, None, Loaded::empty(), cx);
-                    }
-                });
+    /// `workbench.action.files.newUntitledFile`
+    pub fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(window, cx, async |shell, cx| {
+            if may_discard(&shell, cx).await {
+                show(&shell, None, Loaded::empty(), cx);
             }
-            "workbench.action.files.openFile" => {
-                let chosen = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: None,
-                });
-                self.start(window, cx, async |shell, cx| {
-                    if let Ok(Ok(Some(paths))) = chosen.await
-                        && let Some(path) = paths.into_iter().next()
-                    {
-                        open(&shell, path, false, cx).await;
-                    }
-                });
+        });
+    }
+
+    /// `workbench.action.files.openFile`
+    pub fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        self.start(window, cx, async |shell, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                open(&shell, path, false, cx).await;
             }
-            "workbench.action.files.save" => self.start(window, cx, async |shell, cx| {
-                save(&shell, false, cx).await;
-            }),
-            "workbench.action.files.saveAs" => self.start(window, cx, async |shell, cx| {
-                save(&shell, true, cx).await;
-            }),
-            _ => return false,
+        });
+    }
+
+    /// `workbench.action.files.save`
+    pub fn save_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(window, cx, async |shell, cx| {
+            save(&shell, false, cx).await;
+        });
+    }
+
+    /// `workbench.action.files.saveAs`
+    pub fn save_file_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(window, cx, async |shell, cx| {
+            save(&shell, true, cx).await;
+        });
+    }
+
+    /// `workbench.action.closeWindow`
+    pub fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_close(window, cx) {
+            self.save_placement(window, cx);
+            window.remove_window();
         }
-        true
     }
 
     /// Shows the file from the command line. It can be one that does not exist yet.
@@ -170,9 +181,7 @@ impl Shell {
                 let _ = shell.update_in(cx, |shell, window, cx| {
                     shell.closing = false;
                     if close {
-                        if let Some(store) = &shell.store {
-                            window_state::save(window, cx, store);
-                        }
+                        shell.save_placement(window, cx);
                         window.remove_window();
                     }
                 });

@@ -7,13 +7,14 @@ use std::sync::Arc;
 use backend::Backend;
 use editor::EditorOptions;
 use gpui::{
-    Context, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*, px, rgb,
+    App, Context, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*,
+    px, rgb,
 };
 use state::StateStore;
 
 use crate::colors;
-use crate::editor_keys::RunCommand;
 use crate::files::Document;
+use crate::keymap::{self, RunCommand};
 use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes};
 use crate::{WINDOW_TITLE, window_state};
 
@@ -46,16 +47,19 @@ impl Shell {
     ) -> Self {
         // The title bar dims when the window loses focus, and swaps the maximize glyph for the
         // restore glyph while maximized.
-        cx.observe_window_activation(window, |_, _, cx| cx.notify())
-            .detach();
+        cx.observe_window_activation(window, |_, _, cx| {
+            keymap::cancel_pending(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe_window_bounds(window, |_, _, cx| cx.notify())
             .detach();
         let shell = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let close = shell.update(cx, |shell, cx| {
                 let close = shell.may_close(window, cx);
-                if close && let Some(store) = &shell.store {
-                    window_state::save(window, cx, store);
+                if close {
+                    shell.save_placement(window, cx);
                 }
                 close
             });
@@ -73,6 +77,12 @@ impl Shell {
             running: 0,
             closing: false,
             focus,
+        }
+    }
+
+    pub fn save_placement(&self, window: &Window, cx: &App) {
+        if let Some(store) = &self.store {
+            window_state::save(window, cx, store);
         }
     }
 }
@@ -124,10 +134,9 @@ impl Render for Shell {
             .border_color(rgb(colors::BORDER));
 
         div()
-            .key_context("Shell")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|shell, RunCommand(id), window, cx| {
-                shell.run(id, window, cx);
+            .on_action(cx.listener(|shell, command: &RunCommand, window, cx| {
+                shell.run(&command.id, window, cx);
             }))
             .size_full()
             .flex()

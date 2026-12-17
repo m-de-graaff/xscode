@@ -1,13 +1,14 @@
 //! Window, rendering, input and layout. The only crate that depends on GPUI.
 
 mod colors;
+mod commands;
 mod editor_font;
 mod editor_input;
-mod editor_keys;
 mod editor_mouse;
 mod editor_shapes;
 mod editor_view;
 mod files;
+mod keymap;
 mod layout;
 mod scroll_test;
 mod shell;
@@ -55,7 +56,7 @@ pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
     } = options;
     let store = open_store(user_data_dir).map(Rc::new);
     application().run(move |cx: &mut App| {
-        editor_keys::bind(cx);
+        keymap::install(cx);
         let (window_bounds, display_id) = window_state::initial(store.as_deref(), cx);
         let window = cx.open_window(
             WindowOptions {

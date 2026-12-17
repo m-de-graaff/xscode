@@ -115,6 +115,11 @@ impl Editor {
         self.page_lines = lines.saturating_sub(2).max(1);
     }
 
+    /// How many lines Page Up and Page Down move.
+    pub fn page_lines(&self) -> usize {
+        self.page_lines
+    }
+
     /// What is selected, per cursor. The first is the primary cursor.
     pub fn selections(&self) -> Vec<Selection> {
         self.cursors.selections()

@@ -18,7 +18,7 @@ fn open<'a>(
     if let Some(bytes) = bytes {
         fs::write(&path, bytes).unwrap();
     }
-    cx.update(crate::editor_keys::bind);
+    cx.update(crate::keymap::install);
     let file = path.clone();
     let (shell, cx) = cx.add_window_view(|window, cx| {
         let options = Default::default();
@@ -237,8 +237,8 @@ fn the_window_closes_after_the_question(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 1);
-    assert!(!cx.simulate_close());
-    cx.run_until_parked();
+    // The same with a key.
+    cx.simulate_keystrokes("ctrl-shift-w");
     cx.simulate_prompt_answer("Save");
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 0);
@@ -250,7 +250,7 @@ fn the_window_waits_for_a_running_save(cx: &mut TestAppContext) {
     let (_dir, path, shell, cx) = open(cx, Some(b"one"));
     cx.simulate_input("x");
     shell.update_in(cx, |shell, window, cx| {
-        shell.run("workbench.action.files.save", window, cx);
+        assert!(shell.run("workbench.action.files.save", window, cx));
         assert!(!shell.may_close(window, cx));
     });
     cx.run_until_parked();
