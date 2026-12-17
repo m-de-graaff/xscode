@@ -21,3 +21,8 @@ pub const CAPTION_CLOSE_HOVER_FG: u32 = 0xffffff;
 
 pub const EDITOR_FG: u32 = 0xcccccc; // editor.foreground
 pub const LINE_NUMBER_FG: u32 = 0x6e7681; // editorLineNumber.foreground
+
+// 0xRRGGBBAA for gpui::rgba; from `src/vs/platform/theme/common/colors/miscColors.ts`.
+pub const SCROLLBAR_SLIDER: u32 = 0x79797966; // scrollbarSlider.background
+pub const SCROLLBAR_SLIDER_HOVER: u32 = 0x646464b3; // scrollbarSlider.hoverBackground
+pub const SCROLLBAR_SLIDER_ACTIVE: u32 = 0xbfbfbf66; // scrollbarSlider.activeBackground
