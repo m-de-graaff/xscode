@@ -20,7 +20,7 @@ param(
         'tracing', 'tracing-subscriber', 'tracing-appender', 'serde', 'serde_json',
         'jsonc-parser', 'rmp-serde', 'redb', 'dunce', 'directories',
         'ropey', 'unicode-segmentation', 'unicode-width', 'encoding_rs', 'chardetng',
-        'tree-sitter', 'onig', 'nucleo', 'regex', 'fancy-regex',
+        'tree-sitter', 'onig', 'nucleo', 'regex', 'fancy-regex', 'regress',
         'notify', 'ignore', 'grep-searcher', 'grep-regex', 'trash', 'gix', 'imara-diff',
         'lsp-types', 'async-lsp', 'alacritty_terminal', 'portable-pty',
         'deno_core', 'zip', 'reqwest', 'semver',

@@ -16,8 +16,10 @@ mod motion;
 mod multi_cursor;
 mod options;
 mod pointer;
+mod replace;
 mod scroll;
 mod scrollbar;
+mod search;
 mod typing;
 mod words;
 
@@ -28,8 +30,13 @@ pub use editor::Editor;
 pub use layout::{EditorLayout, LayoutInput};
 pub use motion::Motion;
 pub use options::{EditorOptions, FontOptions, LineNumbers};
+pub use replace::{ReplacePattern, ReplacePiece, with_case_preserved};
 pub use scroll::{
     Scroll, ScrollSize, drag_scroll_speed, reveal, visible_lines, wheel_pixels, wheel_scroll,
 };
 pub use scrollbar::Scrollbar;
+pub use search::{
+    FindMatch, SearchData, SearchParams, escape_regex, find_matches, find_next_match,
+    find_previous_match, is_multiline_regex_source, is_valid_match,
+};
 pub use words::WordStop;
