@@ -2,6 +2,7 @@
 
 mod colors;
 mod editor_font;
+mod editor_keys;
 mod editor_shapes;
 mod editor_view;
 mod layout;
@@ -49,6 +50,7 @@ pub fn run(options: RunOptions) {
     } = options;
     let store = open_store(user_data_dir).map(Rc::new);
     application().run(move |cx: &mut App| {
+        editor_keys::bind(cx);
         let (window_bounds, display_id) = window_state::initial(store.as_deref(), cx);
         let window = cx.open_window(
             WindowOptions {
