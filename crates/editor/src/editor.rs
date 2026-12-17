@@ -8,6 +8,7 @@ use crate::column_select::ColumnSelect;
 use crate::cursor::Cursor;
 use crate::cursors::Cursors;
 use crate::edit::EditKind;
+use crate::find::{FindModel, FindState};
 use crate::guess::guess_indentation;
 use crate::multi_cursor::Occurrences;
 
@@ -33,6 +34,11 @@ pub struct Editor {
     /// Lines that got only whitespace from Enter or Tab. The next edit elsewhere removes it.
     pub(crate) auto_whitespace: Vec<usize>,
     pub(crate) occurrences: Option<Occurrences>,
+    pub(crate) find: FindState,
+    /// The matches, while the find widget is open.
+    pub(crate) find_model: Option<FindModel>,
+    /// Find is changing the text or the cursors itself.
+    pub(crate) find_quiet: bool,
 }
 
 impl Editor {
@@ -48,6 +54,9 @@ impl Editor {
             last_edit: EditKind::Other,
             auto_whitespace: Vec::new(),
             occurrences: None,
+            find: FindState::default(),
+            find_model: None,
+            find_quiet: false,
         }
     }
 
@@ -81,6 +90,10 @@ impl Editor {
         } else {
             for_text(&options, self.buffer())
         };
+        if options.find.loop_search != self.settings.find.loop_search {
+            // As the find widget follows `editor.find.loop`.
+            self.find.loop_search = options.find.loop_search;
+        }
         self.settings = options;
     }
 
@@ -155,6 +168,7 @@ impl Editor {
                 self.cursor_history.remove(0);
             }
             self.cursor_history.push(before);
+            self.find_cursors_moved();
         }
     }
 

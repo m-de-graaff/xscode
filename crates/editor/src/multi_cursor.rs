@@ -128,6 +128,31 @@ impl Editor {
         }
     }
 
+    /// `editor.action.selectHighlights` and `editor.action.changeAll`. With the keyboard in the
+    /// find widget and a regular expression in it, its matches are selected (VS Code #5400).
+    pub fn select_highlights(&mut self, text_focused: bool) {
+        let find = self.find_state();
+        if text_focused || !find.is_revealed || find.search_string.is_empty() || !find.is_regex {
+            return self.select_all_occurrences();
+        }
+        let scopes = find.search_scope.clone().unwrap_or_default();
+        let params = self.find_search_params();
+        let mut found: Vec<Range> =
+            crate::search::find_matches(self.buffer(), &params, &scopes, false, usize::MAX)
+                .into_iter()
+                .map(|found| found.range)
+                .collect();
+        let primary = self.primary().range();
+        let touches = |range: &Range| range.start <= primary.end && primary.start <= range.end;
+        if let Some(index) = found.iter().position(touches) {
+            found.swap(0, index);
+        }
+        let select = |range: Range| Cursor::from_selection(Selection::new(range.start, range.end));
+        if !found.is_empty() {
+            self.move_cursors_to(found.into_iter().map(select).collect());
+        }
+    }
+
     fn separators(&self) -> &str {
         &self.options().word_separators
     }

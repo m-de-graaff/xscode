@@ -73,6 +73,15 @@ impl Change {
     }
 }
 
+/// Where find's edits put the primary cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FindCursor {
+    /// Behind the replacement, as `ReplaceCommand`.
+    EndOfEdit,
+    /// Along with its text, as `ReplaceAllCommand` tracks the selection.
+    Tracked,
+}
+
 /// An edit, and the cursor it belongs to.
 struct Owned {
     cursor: Option<usize>,
@@ -174,39 +183,91 @@ impl Editor {
     }
 
     fn push(&mut self, before: Vec<Selection>, edits: &[Edit], after: &[Selection]) {
+        let old = self.buffer().clone();
         let pushed = self
             .model
             .push_edits(Some(before), edits, |_| Some(after.to_vec()));
-        if pushed.is_ok() {
+        if let Ok(pushed) = pushed {
             self.auto_whitespace.clear();
             self.set_cursors_after_edit(after);
+            self.find_text_changed(&old, &pushed.edits);
         }
+    }
+
+    /// Changes the text for find and replace, as an undo step of its own. The primary cursor
+    /// goes where `primary` says, the others move with their text.
+    pub(crate) fn replace_for_find(&mut self, mut edits: Vec<Edit>, primary: FindCursor) {
+        edits.retain(|edit| !is_nothing(edit));
+        if edits.is_empty() {
+            return;
+        }
+        edits.sort_by_key(|edit| (edit.range.end, edit.range.start));
+        let mut next = self.buffer().clone();
+        let Ok(applied) = next.apply_edits(&edits) else {
+            return;
+        };
+        let moved = Moved::new(self.buffer(), &next, &edits, &applied);
+        let before = self.selections();
+        let after: Vec<Selection> = before
+            .iter()
+            .enumerate()
+            .map(|(index, selection)| match (index, primary) {
+                (0, FindCursor::EndOfEdit) => Selection::cursor(applied[0].new_range.end),
+                (0, FindCursor::Tracked) => {
+                    let range = selection.range();
+                    let (start_stays, end_stays) = if !range.is_empty() {
+                        (false, true)
+                    } else if range.start.column == self.buffer().line_max_column(range.start.line)
+                    {
+                        (true, true)
+                    } else {
+                        (false, false)
+                    };
+                    directed(moved.range(range, start_stays, end_stays), *selection)
+                }
+                _ => moved.keep(*selection, After::Keep),
+            })
+            .collect();
+        self.model.push_undo_stop();
+        self.find_quiet = true;
+        self.push(before, &edits, &after);
+        self.find_quiet = false;
+        self.model.push_undo_stop();
+        self.last_edit = EditKind::Other;
     }
 
     /// Changes the line ending of every line, as a part of the current undo step.
     pub fn set_eol(&mut self, eol: Eol) {
-        self.model.push_eol(eol);
+        let old = self.buffer().clone();
+        if self.model.push_eol(eol) {
+            self.find_text_changed(&old, &[]);
+        }
     }
 
     /// `undo`
     pub fn undo(&mut self) {
+        let old = self.buffer().clone();
         let outcome = self.model.undo();
-        self.after_undo(outcome);
+        self.after_undo(&old, outcome);
     }
 
     /// `redo`
     pub fn redo(&mut self) {
+        let old = self.buffer().clone();
         let outcome = self.model.redo();
-        self.after_undo(outcome);
+        self.after_undo(&old, outcome);
     }
 
-    fn after_undo(&mut self, outcome: Option<buffer::UndoOutcome>) {
+    fn after_undo(&mut self, old: &TextBuffer, outcome: Option<buffer::UndoOutcome>) {
         let Some(outcome) = outcome else { return };
         self.auto_whitespace.clear();
         self.last_edit = EditKind::Other;
         // Only a change of the line endings has no cursors.
         let selections = outcome.selections.unwrap_or_else(|| self.selections());
         self.set_cursors_after_edit(&selections);
+        if !outcome.eol_changed {
+            self.find_text_changed(old, &outcome.edits);
+        }
     }
 
     /// Removes indentation that Enter or Tab added, where nothing was typed after it and all

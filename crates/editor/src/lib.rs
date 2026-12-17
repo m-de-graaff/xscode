@@ -9,6 +9,7 @@ mod cursors;
 mod display;
 mod edit;
 mod editor;
+mod find;
 mod guess;
 mod indent;
 mod layout;
@@ -27,6 +28,10 @@ pub use clipboard::Clip;
 pub use cursor::Unit;
 pub use display::{MAX_LINE_CHARS, display_columns, display_offset, display_text};
 pub use editor::Editor;
+pub use find::{
+    FindArgs, FindChange, FindFocus, FindHighlights, FindStart, FindState, FindToggle,
+    MATCHES_LIMIT, Seed,
+};
 pub use layout::{EditorLayout, LayoutInput};
 pub use motion::Motion;
 pub use options::{
