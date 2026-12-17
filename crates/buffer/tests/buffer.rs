@@ -164,6 +164,16 @@ fn text_in_range_clamps() {
     }
 }
 
+/// Not upstream: the fields of a `Range` are public, so its ends can be in either order.
+#[test]
+fn text_in_a_range_with_its_ends_reversed() {
+    let reversed = Range {
+        start: Position::new(1, 4),
+        end: Position::new(1, 2),
+    };
+    assert_eq!(buffer("hello").text_in_range(reversed), "el");
+}
+
 #[test]
 fn clamp_position() {
     let buffer = buffer("line one\nline two");

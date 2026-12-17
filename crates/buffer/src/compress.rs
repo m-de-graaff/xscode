@@ -8,12 +8,13 @@ use crate::text_change::{TextChange, shift};
 /// changes do not overlap, and so is the result.
 pub(crate) fn compress(prev: Vec<TextChange>, curr: Vec<TextChange>) -> Vec<TextChange> {
     let mut out = Merged::default();
-    let (mut prev, mut curr) = (prev.into_iter(), curr.into_iter());
+    let mut prev = prev.iter().map(Piece::new);
+    let mut curr = curr.iter().map(Piece::new);
     let (mut next_prev, mut next_curr) = (prev.next(), curr.next());
 
     loop {
         // In B, a change of `prev` covers its new text and a change of `curr` its old text.
-        let (p, c) = match (next_prev.take(), next_curr.take()) {
+        let (p, c) = match (next_prev, next_curr) {
             (None, None) => break,
             (Some(p), None) => {
                 out.push_prev(p);
@@ -28,37 +29,32 @@ pub(crate) fn compress(prev: Vec<TextChange>, curr: Vec<TextChange>) -> Vec<Text
             (Some(p), Some(c)) => (p, c),
         };
 
-        if c.old_end() <= p.new_position {
+        if c.old.end() <= p.new.position {
             out.push_curr(c);
-            (next_prev, next_curr) = (Some(p), curr.next());
-        } else if p.new_end() <= c.old_position {
+            next_curr = curr.next();
+        } else if p.new.end() <= c.old.position {
             out.push_prev(p);
-            (next_prev, next_curr) = (prev.next(), Some(c));
-        } else if c.old_position < p.new_position {
-            let at = p.new_position - c.old_position;
-            let (before, rest) = c.split_old(at);
+            next_prev = prev.next();
+        } else if c.old.position < p.new.position {
+            let (before, rest) = c.split_old(p.new.position - c.old.position);
             out.push_curr(before);
-            (next_prev, next_curr) = (Some(p), Some(rest));
-        } else if p.new_position < c.old_position {
-            let at = c.old_position - p.new_position;
-            let (before, rest) = p.split_new(at);
+            next_curr = Some(rest);
+        } else if p.new.position < c.old.position {
+            let (before, rest) = p.split_new(c.old.position - p.new.position);
             out.push_prev(before);
-            (next_prev, next_curr) = (Some(rest), Some(c));
-        } else {
+            next_prev = Some(rest);
+        } else if c.old.len < p.new.len {
             // Both start at the same place: merge as much as the shorter one covers.
-            let (p_len, c_len) = (p.new_len(), c.old_len());
-            if c_len < p_len {
-                let (p, rest) = p.split_new(c_len);
-                out.push_both(p, c);
-                (next_prev, next_curr) = (Some(rest), curr.next());
-            } else if p_len < c_len {
-                let (c, rest) = c.split_old(p_len);
-                out.push_both(p, c);
-                (next_prev, next_curr) = (prev.next(), Some(rest));
-            } else {
-                out.push_both(p, c);
-                (next_prev, next_curr) = (prev.next(), curr.next());
-            }
+            let (p, rest) = p.split_new(c.old.len);
+            out.push_both(p, c);
+            (next_prev, next_curr) = (Some(rest), curr.next());
+        } else if p.new.len < c.old.len {
+            let (c, rest) = c.split_old(p.new.len);
+            out.push_both(p, c);
+            (next_prev, next_curr) = (prev.next(), Some(rest));
+        } else {
+            out.push_both(p, c);
+            (next_prev, next_curr) = (prev.next(), curr.next());
         }
     }
 
@@ -67,76 +63,152 @@ pub(crate) fn compress(prev: Vec<TextChange>, curr: Vec<TextChange>) -> Vec<Text
     out.changes
 }
 
+/// A text with its offset and length in chars. Counting chars and copying text at every split
+/// would make merging many changes with a large one quadratic.
+#[derive(Clone, Copy)]
+struct Span<'a> {
+    position: usize,
+    len: usize,
+    text: &'a str,
+}
+
+impl<'a> Span<'a> {
+    fn new(position: usize, text: &'a str) -> Self {
+        Self {
+            position,
+            len: text.chars().count(),
+            text,
+        }
+    }
+
+    fn end(&self) -> usize {
+        self.position + self.len
+    }
+
+    /// Splits after `at` chars, reading only those.
+    fn split(self, at: usize) -> (Self, Self) {
+        let byte = self.text.char_indices().nth(at);
+        let (before, rest) = self
+            .text
+            .split_at(byte.map_or(self.text.len(), |(byte, _)| byte));
+        let before = Self {
+            len: at,
+            text: before,
+            ..self
+        };
+        let rest = Self {
+            position: self.position + at,
+            len: self.len - at,
+            text: rest,
+        };
+        (before, rest)
+    }
+
+    /// Nothing, at the end of this text.
+    fn empty_after(&self) -> Self {
+        Self {
+            position: self.end(),
+            len: 0,
+            text: "",
+        }
+    }
+}
+
+/// A [`TextChange`], or a part of one.
+#[derive(Clone, Copy)]
+struct Piece<'a> {
+    old: Span<'a>,
+    new: Span<'a>,
+}
+
+impl<'a> Piece<'a> {
+    fn new(change: &'a TextChange) -> Self {
+        Self {
+            old: Span::new(change.old_position, &change.old_text),
+            new: Span::new(change.new_position, &change.new_text),
+        }
+    }
+
+    /// How many chars longer (or shorter) this makes the text.
+    fn delta(&self) -> isize {
+        self.new.len as isize - self.old.len as isize
+    }
+
+    /// Splits the new text after `at` chars. The first part keeps all the old text.
+    fn split_new(self, at: usize) -> (Self, Self) {
+        let (before, rest) = self.new.split(at);
+        let old = self.old.empty_after();
+        (
+            Self {
+                new: before,
+                ..self
+            },
+            Self { old, new: rest },
+        )
+    }
+
+    /// Splits the old text after `at` chars. The first part keeps all the new text.
+    fn split_old(self, at: usize) -> (Self, Self) {
+        let (before, rest) = self.old.split(at);
+        let new = self.new.empty_after();
+        (
+            Self {
+                old: before,
+                ..self
+            },
+            Self { old: rest, new },
+        )
+    }
+}
+
 /// The changes merged so far, and how much longer (or shorter) each edit has made the text.
 #[derive(Default)]
 struct Merged {
     changes: Vec<TextChange>,
+    /// Where the old text of the last change ends.
+    old_end: usize,
     prev_delta: isize,
     curr_delta: isize,
 }
 
 impl Merged {
-    fn push_prev(&mut self, mut change: TextChange) {
-        self.prev_delta += change.delta();
-        change.new_position = shift(change.new_position, self.curr_delta);
-        self.push(change);
+    fn push_prev(&mut self, mut piece: Piece) {
+        self.prev_delta += piece.delta();
+        piece.new.position = shift(piece.new.position, self.curr_delta);
+        self.push(piece);
     }
 
-    fn push_curr(&mut self, mut change: TextChange) {
-        self.curr_delta += change.delta();
-        change.old_position = shift(change.old_position, -self.prev_delta);
-        self.push(change);
+    fn push_curr(&mut self, mut piece: Piece) {
+        self.curr_delta += piece.delta();
+        piece.old.position = shift(piece.old.position, -self.prev_delta);
+        self.push(piece);
     }
 
-    fn push_both(&mut self, prev: TextChange, curr: TextChange) {
+    fn push_both(&mut self, prev: Piece, curr: Piece) {
         self.prev_delta += prev.delta();
         self.curr_delta += curr.delta();
-        self.push(TextChange {
-            old_position: prev.old_position,
-            old_text: prev.old_text,
-            new_position: curr.new_position,
-            new_text: curr.new_text,
+        self.push(Piece {
+            old: prev.old,
+            new: curr.new,
         });
     }
 
     /// Adds a change, joined to the one before it when they touch.
-    fn push(&mut self, change: TextChange) {
+    fn push(&mut self, piece: Piece) {
         match self.changes.last_mut() {
-            Some(last) if last.old_end() == change.old_position => {
-                last.old_text.push_str(&change.old_text);
-                last.new_text.push_str(&change.new_text);
+            Some(last) if self.old_end == piece.old.position => {
+                last.old_text.push_str(piece.old.text);
+                last.new_text.push_str(piece.new.text);
             }
-            _ => self.changes.push(change),
+            _ => self.changes.push(TextChange {
+                old_position: piece.old.position,
+                old_text: piece.old.text.into(),
+                new_position: piece.new.position,
+                new_text: piece.new.text.into(),
+            }),
         }
+        self.old_end = piece.old.end();
     }
-}
-
-impl TextChange {
-    /// Splits the new text after `at` chars. The first part keeps all the old text.
-    fn split_new(mut self, at: usize) -> (Self, Self) {
-        let rest = Self {
-            old_position: self.old_end(),
-            old_text: String::new(),
-            new_position: self.new_position + at,
-            new_text: self.new_text.split_off(byte_of_char(&self.new_text, at)),
-        };
-        (self, rest)
-    }
-
-    /// Splits the old text after `at` chars. The first part keeps all the new text.
-    fn split_old(mut self, at: usize) -> (Self, Self) {
-        let rest = Self {
-            old_position: self.old_position + at,
-            old_text: self.old_text.split_off(byte_of_char(&self.old_text, at)),
-            new_position: self.new_end(),
-            new_text: String::new(),
-        };
-        (self, rest)
-    }
-}
-
-fn byte_of_char(text: &str, at: usize) -> usize {
-    text.char_indices().nth(at).map_or(text.len(), |(i, _)| i)
 }
 
 #[cfg(test)]
@@ -256,6 +328,37 @@ mod tests {
     fn typing_and_deleting_it_again_leaves_nothing() {
         let merged = compress(changes("ab", &[(1, 0, "x")]), changes("axb", &[(1, 1, "")]));
         assert_eq!(merged, []);
+    }
+
+    /// A replace-all and then a formatter that replaces the whole text, and the other way around.
+    /// Takes minutes when every change goes over the rest of the large text again.
+    #[test]
+    fn many_changes_merge_with_a_large_one() {
+        let count = 100_000;
+        let a = "a23456789\n".repeat(count);
+        let b = "bc23456789\n".repeat(count);
+        let many = |old: &str, new: &str, old_stride, new_stride| -> Vec<TextChange> {
+            (0..count)
+                .map(|i| TextChange {
+                    old_position: i * old_stride,
+                    old_text: old.into(),
+                    new_position: i * new_stride,
+                    new_text: new.into(),
+                })
+                .collect()
+        };
+        let whole = |old: &str, new: &str| {
+            vec![TextChange {
+                old_position: 0,
+                old_text: old.into(),
+                new_position: 0,
+                new_text: new.into(),
+            }]
+        };
+        let merged = compress(many("a", "bc", 10, 11), whole(&b, "x"));
+        assert!(merged == whole(&a, "x"), "many changes first");
+        let merged = compress(whole("x", &a), many("a", "bc", 10, 11));
+        assert!(merged == whole("x", &b), "the large change first");
     }
 
     /// Turns random fractions into sorted edits of a text of `len` chars.
