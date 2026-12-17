@@ -24,7 +24,7 @@ use crate::editor_keys::RunCommand;
 use crate::editor_mouse::Selecting;
 use crate::editor_shapes::{Strip, selection_quads};
 
-const VERTICAL_SCROLLBAR_WIDTH: f64 = 14.0;
+pub const VERTICAL_SCROLLBAR_WIDTH: f64 = 14.0;
 const HORIZONTAL_SCROLLBAR_HEIGHT: f64 = 12.0;
 /// `editor.scrollBeyondLastColumn`.
 const SCROLL_BEYOND_LAST_COLUMN: f64 = 4.0;
@@ -46,6 +46,8 @@ pub enum Reveal {
     All,
     /// The same, without a line of space below.
     Minimal,
+    /// The same, and never sideways.
+    MinimalVertical,
     /// The selection nearest to the start or the end of the text.
     Top,
     Bottom,
@@ -93,6 +95,8 @@ pub struct EditorView {
     max_line_width: f64,
     drag: Option<Drag>,
     pub selecting: Option<Selecting>,
+    /// Until it is done, clicks and commands do nothing: GPUI cannot tell an input method to stop,
+    /// and it would insert its text again at the new place.
     pub composing: Option<Composing>,
     /// Scrolls when the text is drawn next: only then are its size and font known.
     reveal: Option<Reveal>,
@@ -353,11 +357,11 @@ impl EditorView {
         };
         match reveal {
             Reveal::Nothing => None,
-            Reveal::All | Reveal::Minimal if selections.len() == 1 => {
+            Reveal::All | Reveal::Minimal | Reveal::MinimalVertical if selections.len() == 1 => {
                 let head = selections[0].head;
                 Some((head, head))
             }
-            Reveal::All | Reveal::Minimal => {
+            Reveal::All | Reveal::Minimal | Reveal::MinimalVertical => {
                 let starts = selections.iter().map(|selection| ends(selection).0);
                 let last = selections.iter().map(|selection| ends(selection).1);
                 starts.min().zip(last.max())
@@ -383,7 +387,10 @@ impl EditorView {
         let Some(font) = &self.font else { return };
         let (line_height, size) = (f64::from(font.line_height), self.scroll.size());
         // One line more, so that the cursor does not stick to the bottom edge.
-        let below = if reveal == Reveal::Minimal { 0 } else { 1 };
+        let below = match reveal {
+            Reveal::Minimal | Reveal::MinimalVertical => 0,
+            _ => 1,
+        };
         let start = (first.line - 1) as f64 * line_height;
         let end = (last.line + below) as f64 * line_height;
         let (mut left, mut top) = (self.scroll.left(), self.scroll.top());
@@ -393,7 +400,7 @@ impl EditorView {
         } else if first == last || end - start <= size.view_height {
             top = editor::reveal(top, size.view_height, start..end);
         }
-        if first.line == last.line {
+        if first.line == last.line && reveal != Reveal::MinimalVertical {
             let view = size.view_width - VERTICAL_SCROLLBAR_WIDTH;
             let start = (self.x_at(first, window).0 - REVEAL_LEFT).max(0.0);
             let end = self.x_at(last, window).0 + REVEAL_RIGHT;
@@ -754,6 +761,8 @@ impl Render for EditorView {
         let focused = self.focus.is_focused(window) && window.is_window_active();
         if focused != self.focused {
             self.focused = focused;
+            // The release of the mouse button can go to another window.
+            self.selecting = None;
             self.restart_blink(cx);
         }
         let (view, painted): (Entity<Self>, Entity<Self>) = (cx.entity(), cx.entity());

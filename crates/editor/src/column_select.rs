@@ -68,7 +68,8 @@ impl Editor {
         })
     }
 
-    fn visible_column(&self, line: usize, column: usize) -> usize {
+    /// How many cells lie before a column, as [`Editor::column_select_to`] counts them.
+    pub fn visible_column(&self, line: usize, column: usize) -> usize {
         visible_column(&self.buffer().line(line), column, self.tab_size())
     }
 

@@ -11,7 +11,7 @@ use gpui::{
     px,
 };
 
-use crate::editor_view::{EditorView, Reveal};
+use crate::editor_view::{EditorView, Reveal, VERTICAL_SCROLLBAR_WIDTH};
 
 /// How often the text scrolls while the mouse selects outside the editor.
 const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(16);
@@ -19,7 +19,7 @@ const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(16);
 /// A place in the text under the mouse.
 pub struct Place {
     pub at: Position,
-    /// The line, and how many characters would fit to the left. Can lie outside the text.
+    /// The line, and how many cells lie to the left. Can lie outside the text.
     cell: (usize, usize),
 }
 
@@ -46,17 +46,24 @@ impl EditorView {
         let y = f64::from((pointer.y - area.top()).as_f32()) + self.scroll.top();
         let wanted = (y.max(0.0) / f64::from(font.line_height)) as usize + 1;
         let line = wanted.min(buffer.line_count());
-        let column = if pointer.y < area.top() {
-            1
-        } else if pointer.y >= area.bottom() || wanted > line {
-            buffer.line_max_column(line)
-        } else {
+        let end = buffer.line_max_column(line);
+        let on_line = pointer.y >= area.top() && pointer.y < area.bottom() && wanted == line;
+        let column = if on_line {
             self.column_at(line, px(x as f32), window)
+        } else if pointer.y < area.top() {
+            1
+        } else {
+            end
         };
-        let chars = (x.max(0.0) / f64::from(font.char_width)).round();
+        // Characters are not always drawn as wide as they count.
+        let cells = if on_line && column < end {
+            self.editor.visible_column(line, column)
+        } else {
+            (x.max(0.0) / f64::from(font.char_width)).round() as usize
+        };
         Some(Place {
             at: Position::new(line, column),
-            cell: (line, chars as usize),
+            cell: (line, cells),
         })
     }
 
@@ -84,6 +91,9 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.composing.is_some() {
+            return;
+        }
         let Some(Place { at, cell }) = self.place_at(event.position, window) else {
             return;
         };
@@ -118,14 +128,16 @@ impl EditorView {
             pointer: event.position,
             scroll: None,
         });
-        self.changed(
-            if columns {
-                Reveal::Last
-            } else {
-                Reveal::Minimal
-            },
-            cx,
-        );
+        let reveal = if columns {
+            Reveal::Last
+        } else if alt {
+            Reveal::Nothing
+        } else if unit == Unit::Line {
+            Reveal::MinimalVertical
+        } else {
+            Reveal::Minimal
+        };
+        self.changed(reveal, cx);
     }
 
     /// The mouse moved. Extends the selection while the button is down.
@@ -200,16 +212,17 @@ impl EditorView {
     }
 
     /// How far a point lies to the right of and below the text, in pixels. Negative to the left
-    /// and above.
+    /// and above. The scrollbar is outside: in a maximized window the mouse gets no further.
     fn outside(&self, at: Point<Pixels>) -> (f32, f32) {
         let Some(area) = self.text_area else {
             return (0.0, 0.0);
         };
+        let right = area.right() - px(VERTICAL_SCROLLBAR_WIDTH as f32);
         let beyond = |at: Pixels, start: Pixels, end: Pixels| {
             (at - end).max(px(0.0)).as_f32() - (start - at).max(px(0.0)).as_f32()
         };
         (
-            beyond(at.x, area.left(), area.right()),
+            beyond(at.x, area.left(), right),
             beyond(at.y, area.top(), area.bottom()),
         )
     }
@@ -414,5 +427,68 @@ mod tests {
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         assert_eq!(cx.update(|_, cx| view.read(cx).scroll.top()), top);
+    }
+
+    fn scrolled(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> (f64, f64) {
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let scroll = &view.read(cx).scroll;
+            (scroll.left(), scroll.top())
+        })
+    }
+
+    fn scroll(view: &Entity<EditorView>, cx: &mut VisualTestContext, dx: f64, dy: f64) {
+        cx.update(|_, cx| view.update(cx, |view, cx| view.scroll_by(dx, dy, cx)));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn alt_click_does_not_scroll_to_the_other_cursors(cx: &mut TestAppContext) {
+        let (view, cx) = open(&vec!["line"; 500].join("\n"), cx);
+        scroll(&view, cx, 0.0, 14.0 * 19.0);
+        down(cx, at(6, 1), 1, ALT);
+        assert_selected(&view, cx, &[sel(1, 1, 1, 1), sel(20, 1, 20, 1)]);
+        assert_eq!(scrolled(&view, cx), (0.0, 14.0 * 19.0));
+    }
+
+    #[gpui::test]
+    fn selecting_a_line_does_not_scroll_sideways(cx: &mut TestAppContext) {
+        let (view, cx) = open(&vec!["x".repeat(200); 5].join("\n"), cx);
+        scroll(&view, cx, 300.0, 0.0);
+        down(cx, at(2, 3), 3, NONE);
+        up(cx, at(2, 3));
+        assert_eq!(scrolled(&view, cx), (300.0, 0.0));
+        down(cx, point(px(30.0), at(3, 1).y), 1, NONE);
+        assert_selected(&view, cx, &[sel(3, 1, 4, 1)]);
+        assert_eq!(scrolled(&view, cx), (300.0, 0.0));
+    }
+
+    #[gpui::test]
+    fn dragging_over_the_scrollbar_scrolls_sideways(cx: &mut TestAppContext) {
+        let (view, cx) = open(&"x".repeat(500), cx);
+        down(cx, at(1, 1), 1, NONE);
+        // The editor is 852 px wide, and its scrollbar 14 px.
+        cx.simulate_mouse_move(point(px(848.0), px(9.0)), MouseButton::Left, NONE);
+        cx.executor().advance_clock(DRAG_SCROLL_INTERVAL);
+        assert!(scrolled(&view, cx).0 > 0.0);
+    }
+
+    #[gpui::test]
+    fn a_rectangle_ends_at_the_character_under_the_mouse(cx: &mut TestAppContext) {
+        // Drawn as wide as other characters by the test font, but counted as two columns.
+        let (view, cx) = open("漢字漢字漢字", cx);
+        down(cx, at(1, 5), 1, ALT_SHIFT);
+        assert_selected(&view, cx, &[sel(1, 1, 1, 5)]);
+    }
+
+    #[gpui::test]
+    fn losing_the_window_ends_the_drag(cx: &mut TestAppContext) {
+        let (view, cx) = open(&vec!["line"; 500].join("\n"), cx);
+        down(cx, at(1, 1), 1, NONE);
+        cx.simulate_mouse_move(point(px(100.0), px(496.0)), MouseButton::Left, NONE);
+        cx.deactivate_window();
+        let before = scrolled(&view, cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        assert_eq!(scrolled(&view, cx), before);
     }
 }

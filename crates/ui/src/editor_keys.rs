@@ -109,6 +109,9 @@ fn motion(name: &str) -> Option<Motion> {
 impl EditorView {
     /// Runs a command. Returns false when there is none with this id.
     pub fn run(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        if self.composing.is_some() {
+            return true;
+        }
         let editor = &mut self.editor;
         let mut reveal = Reveal::All;
         match id {

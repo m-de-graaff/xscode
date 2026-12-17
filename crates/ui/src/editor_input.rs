@@ -137,6 +137,10 @@ impl EntityInputHandler for EditorView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if text.is_empty() && range.is_none() && self.composing.is_none() {
+            // There is nothing to cancel. A selection stays.
+            return;
+        }
         if let Some(range) = range
             && self.composing.is_none()
         {
@@ -178,7 +182,7 @@ impl EntityInputHandler for EditorView {
 #[cfg(test)]
 mod tests {
     use buffer::Position;
-    use gpui::{Entity, EntityInputHandler, TestAppContext, VisualTestContext};
+    use gpui::{Entity, EntityInputHandler, Modifiers, TestAppContext, VisualTestContext, point};
 
     use super::*;
     use crate::editor_view::tests::open;
@@ -284,5 +288,23 @@ mod tests {
         // The text starts at 70 px, and a character is 8.4 px wide.
         assert!((bounds.origin.x.as_f32() - 78.4).abs() < 0.5, "{bounds:?}");
         assert_eq!(bounds.origin.y, px(19.0));
+    }
+
+    #[gpui::test]
+    fn cancelling_keeps_text_that_was_selected(cx: &mut TestAppContext) {
+        let (view, cx) = open("ab", cx);
+        cx.simulate_keystrokes("ctrl-a");
+        compose(&view, "", 0, cx);
+        assert_eq!(state(&view, cx).0, "ab");
+    }
+
+    #[gpui::test]
+    fn clicks_and_commands_wait_for_the_input_method(cx: &mut TestAppContext) {
+        let (view, cx) = open("\nab", cx);
+        compose(&view, "ni", 2, cx);
+        cx.simulate_click(point(px(72.0), px(28.0)), Modifiers::default());
+        cx.simulate_keystrokes("down");
+        compose(&view, "nih", 3, cx);
+        assert_eq!(state(&view, cx), ("nih\nab".into(), 3, Some(0..3)));
     }
 }
