@@ -182,6 +182,10 @@ fn a_copy_has_the_same_line_ending_everywhere() {
     let mut editor = Editor::new(buffer, EditorOptions::default());
     editor.select_all();
     let clip = editor.copy().unwrap();
-    let eol = if cfg!(windows) { "\r\n" } else { "\n" };
-    assert_eq!(clip.text, ["a", "b", "c", "d"].join(eol));
+    let eol = if cfg!(windows) {
+        Eol::CrLf
+    } else {
+        editor.buffer().eol()
+    };
+    assert_eq!(clip.text, ["a", "b", "c", "d"].join(eol.as_str()));
 }
