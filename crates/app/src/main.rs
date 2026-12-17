@@ -14,12 +14,17 @@ struct Args {
 fn main() {
     let args = parse_args(std::env::args_os().skip(1));
     let options = ui::RunOptions {
-        user_data_dir: args.user_data_dir,
-        // Only an empty path has no absolute one.
-        file: args.file.and_then(|file| std::path::absolute(file).ok()),
+        user_data_dir: args.user_data_dir.and_then(absolute),
+        file: args.file.and_then(absolute),
         ..Default::default()
     };
     ui::run(Arc::new(backend::LocalBackend), options);
+}
+
+/// A file dialog can change the current folder, and both paths are used after that too. Only an
+/// empty path has no absolute one.
+fn absolute(path: PathBuf) -> Option<PathBuf> {
+    std::path::absolute(path).ok()
 }
 
 /// `--user-data-dir <dir>` keeps state in `<dir>` instead of `%LOCALAPPDATA%\xscode`, as in

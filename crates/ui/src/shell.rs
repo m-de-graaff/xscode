@@ -5,23 +5,25 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use backend::Backend;
-use editor::EditorOptions;
 use gpui::{
     App, Context, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*,
     px, rgb,
 };
+use settings::Settings;
 use state::StateStore;
 
 use crate::colors;
 use crate::files::Document;
 use crate::keymap::{self, RunCommand};
 use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes};
+use crate::user_files::UserFiles;
 use crate::{WINDOW_TITLE, window_state};
 
 pub struct Shell {
     pub backend: Arc<dyn Backend>,
-    /// For every editor that opens.
-    pub options: EditorOptions,
+    pub settings: Settings,
+    /// Where the settings come from. `None` without a user data folder: they are the defaults then.
+    pub user_files: Option<UserFiles>,
     /// Where the placement of the window is kept.
     pub store: Option<Rc<StateStore>>,
     /// `None` when no file is open.
@@ -40,15 +42,18 @@ pub struct Shell {
 impl Shell {
     pub fn new(
         backend: Arc<dyn Backend>,
-        options: EditorOptions,
         store: Option<Rc<StateStore>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         // The title bar dims when the window loses focus, and swaps the maximize glyph for the
         // restore glyph while maximized.
-        cx.observe_window_activation(window, |_, _, cx| {
+        cx.observe_window_activation(window, |shell, window, cx| {
             keymap::cancel_pending(cx);
+            // Another program can have changed them.
+            if window.is_window_active() {
+                shell.reload_user_files(window, cx);
+            }
             cx.notify();
         })
         .detach();
@@ -69,7 +74,8 @@ impl Shell {
         window.focus(&focus, cx);
         Self {
             backend,
-            options,
+            settings: Settings::default(),
+            user_files: None,
             store,
             document: None,
             title: WINDOW_TITLE.into(),
@@ -174,7 +180,7 @@ mod tests {
 
     fn empty(window: &mut Window, cx: &mut Context<Shell>) -> Shell {
         let backend = Arc::new(backend::LocalBackend);
-        Shell::new(backend, EditorOptions::default(), None, window, cx)
+        Shell::new(backend, None, window, cx)
     }
 
     fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {

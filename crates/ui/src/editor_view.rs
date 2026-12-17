@@ -144,6 +144,14 @@ impl EditorView {
         }
     }
 
+    /// Takes new settings. The font is measured when the text is drawn next.
+    pub fn set_options(&mut self, options: EditorOptions, cx: &mut Context<Self>) {
+        self.editor.set_options(options);
+        self.font = None;
+        self.max_line_width = 0.0;
+        cx.notify();
+    }
+
     fn prepaint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> Frame {
         let options = self.editor.options();
         let font = self

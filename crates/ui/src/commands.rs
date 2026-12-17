@@ -174,6 +174,23 @@ const COMMANDS: &[(&str, Command)] = &[
         "workbench.action.closeWindow",
         Command::Window(Shell::close_window),
     ),
+    // VS Code opens its own pages with these two. Here they open the files as well.
+    (
+        "workbench.action.openSettings",
+        Command::Window(Shell::open_settings),
+    ),
+    (
+        "workbench.action.openGlobalKeybindings",
+        Command::Window(Shell::open_keybindings),
+    ),
+    (
+        "workbench.action.openSettingsJson",
+        Command::Window(Shell::open_settings),
+    ),
+    (
+        "workbench.action.openGlobalKeybindingsFile",
+        Command::Window(Shell::open_keybindings),
+    ),
 ];
 
 /// The command with this id.

@@ -21,8 +21,7 @@ fn open<'a>(
     cx.update(crate::keymap::install);
     let file = path.clone();
     let (shell, cx) = cx.add_window_view(|window, cx| {
-        let options = Default::default();
-        let mut shell = Shell::new(Arc::new(LocalBackend), options, None, window, cx);
+        let mut shell = Shell::new(Arc::new(LocalBackend), None, window, cx);
         shell.open(file, window, cx);
         shell
     });

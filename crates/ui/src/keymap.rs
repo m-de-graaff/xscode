@@ -23,6 +23,8 @@ pub struct RunCommand {
 }
 
 struct Keymap {
+    /// From `keybindings.json`.
+    user: Vec<Rule>,
     /// For the current keyboard layout.
     resolver: Resolver,
     pending: Option<Pending>,
@@ -39,12 +41,19 @@ struct Pending {
 /// Starts handling keys, with VS Code's defaults.
 pub fn install(cx: &mut App) {
     cx.set_global(Keymap {
+        user: Vec::new(),
         resolver: Resolver::default(),
         pending: None,
     });
     rebuild(cx);
     cx.on_keyboard_layout_change(rebuild).detach();
     cx.intercept_keystrokes(press).detach();
+}
+
+/// Replaces the user's rules. They win from the defaults.
+pub fn set_user_rules(rules: Vec<Rule>, cx: &mut App) {
+    cx.global_mut::<Keymap>().user = rules;
+    rebuild(cx);
 }
 
 /// Forgets the first key of a longer binding.
@@ -60,7 +69,8 @@ fn rebuild(cx: &mut App) {
         rule
     };
     let defaults = default_rules().into_iter().map(here).collect();
-    let resolver = Resolver::new(defaults, Vec::new());
+    let user = cx.global::<Keymap>().user.iter().cloned().map(here);
+    let resolver = Resolver::new(defaults, user.collect());
     cx.global_mut::<Keymap>().resolver = resolver;
 }
 
@@ -155,10 +165,17 @@ fn press(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use gpui::{Entity, TestAppContext, VisualTestContext};
+    use settings::user_rules;
 
     use super::*;
     use crate::editor_view::EditorView;
     use crate::editor_view::tests::open;
+
+    fn set_rules(text: &str, cx: &mut VisualTestContext) {
+        let (rules, problems) = user_rules(text).unwrap();
+        assert_eq!(problems, [""; 0]);
+        cx.update(|_, cx| set_user_rules(rules, cx));
+    }
 
     #[track_caller]
     fn check(view: &Entity<EditorView>, cx: &mut VisualTestContext, expected: &str) {
@@ -197,6 +214,28 @@ mod tests {
         cx.executor().advance_clock(CHORD_TIMEOUT);
         cx.run_until_parked();
         cx.simulate_keystrokes("x");
+        check(&view, cx, "x");
+    }
+
+    #[gpui::test]
+    fn the_users_keys_win(cx: &mut TestAppContext) {
+        let (view, cx) = open("ab", cx);
+        let rules = r#"[
+            { "key": "ctrl+e", "command": "type", "args": { "text": "é" } },
+            { "key": "x", "command": "deleteRight", "when": "!editorHasSelection" },
+            { "key": "ctrl+a", "command": "-editor.action.selectAll" },
+            { "key": "enter", "command": "" },
+        ]"#;
+        set_rules(rules, cx);
+        cx.simulate_keystrokes("ctrl-e x");
+        check(&view, cx, "éb");
+        // Without a command, a key is for the text, and Enter types nothing by itself.
+        cx.simulate_keystrokes("ctrl-a delete");
+        check(&view, cx, "é");
+        cx.simulate_keystrokes("shift-home x");
+        check(&view, cx, "x");
+        set_rules("[]", cx);
+        cx.simulate_keystrokes("ctrl-a x");
         check(&view, cx, "x");
     }
 }

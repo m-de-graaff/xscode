@@ -79,5 +79,7 @@
     { "key": "ctrl+n", "command": "workbench.action.files.newUntitledFile" },
     { "key": "ctrl+o", "command": "workbench.action.files.openFile", "when": "true" },
     { "key": "ctrl+s", "command": "workbench.action.files.save" },
-    { "key": "ctrl+shift+s", "command": "workbench.action.files.saveAs" }
+    { "key": "ctrl+shift+s", "command": "workbench.action.files.saveAs" },
+    { "key": "ctrl+k ctrl+s", "command": "workbench.action.openGlobalKeybindings" },
+    { "key": "ctrl+,", "command": "workbench.action.openSettings" }
 ]
