@@ -20,7 +20,8 @@ pub struct Clip {
 
 impl Clip {
     /// The part that does not fit in plain text, for the metadata of the system clipboard:
-    /// `line`, or the length in bytes of each piece.
+    /// `line`, or the length in bytes of each piece with LF, because the clipboard may change the
+    /// line endings.
     pub fn metadata(&self) -> String {
         if self.whole_line {
             return "line".into();
@@ -28,7 +29,7 @@ impl Clip {
         let lengths: Vec<String> = self
             .pieces
             .iter()
-            .map(|piece| piece.len().to_string())
+            .map(|piece| piece.replace("\r\n", "\n").len().to_string())
             .collect();
         lengths.join(" ")
     }
@@ -45,13 +46,12 @@ impl Clip {
 }
 
 fn pieces(text: &str, metadata: &str) -> Option<Vec<String>> {
+    let text = text.replace("\r\n", "\n");
     let mut pieces = Vec::new();
-    let mut rest = text;
+    let mut rest = &*text;
     for length in metadata.split_whitespace() {
         if !pieces.is_empty() {
-            rest = rest
-                .strip_prefix("\r\n")
-                .or_else(|| rest.strip_prefix('\n'))?;
+            rest = rest.strip_prefix('\n')?;
         }
         let length = length.parse().ok()?;
         pieces.push(rest.get(..length)?.to_owned());
@@ -211,5 +211,17 @@ mod tests {
             let clip = Clip::from_clipboard("a\nbc".into(), metadata);
             assert!(!clip.whole_line && clip.pieces.is_empty(), "{metadata:?}");
         }
+    }
+
+    /// GPUI gives back text from the Windows clipboard with LF.
+    #[test]
+    fn pieces_survive_other_line_endings() {
+        let clip = Clip {
+            text: "one\r\n\r\ntwo\r\n".into(),
+            whole_line: false,
+            pieces: vec!["one\r\n".into(), "two\r\n".into()],
+        };
+        let read = Clip::from_clipboard("one\n\ntwo\n".into(), Some(&clip.metadata()));
+        assert_eq!(read.pieces, ["one\n", "two\n"]);
     }
 }
