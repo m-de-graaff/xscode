@@ -1,0 +1,226 @@
+//! The settings this app knows. Follows the `validate` functions of VS Code 1.150.0's
+//! `src/vs/editor/common/config/editorOptions.ts` and `_readModelOptions` in
+//! `src/vs/editor/common/services/modelService.ts`.
+
+use buffer::Eol;
+use editor::{EditorOptions, LineNumbers};
+use serde_json::{Map, Value};
+
+use crate::json;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    pub editor: EditorOptions,
+    /// `files.eol`: for new files, and for files without a line break.
+    pub eol: Eol,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            editor: EditorOptions::default(),
+            eol: if cfg!(windows) { Eol::CrLf } else { Eol::Lf },
+        }
+    }
+}
+
+impl Settings {
+    /// Reads the text of `settings.json`. What is not in it, not known or not valid has its
+    /// default. The error is for the user.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let object = match json::parse(text)? {
+            Some(Value::Object(object)) => object,
+            Some(_) => return Err("Expected an object: { ... }".into()),
+            None => Map::new(),
+        };
+        let mut settings = Self::default();
+        for (name, value) in &object {
+            settings.set(name, value);
+        }
+        Ok(settings)
+    }
+
+    fn set(&mut self, name: &str, value: &Value) {
+        let editor = &mut self.editor;
+        match name {
+            "files.eol" => match value.as_str() {
+                Some("\n") => self.eol = Eol::Lf,
+                Some("\r\n") => self.eol = Eol::CrLf,
+                _ => {}
+            },
+            "editor.fontFamily" => set(&mut editor.font.family, text(value)),
+            "editor.fontSize" => set(&mut editor.font.size, number(value).map(|n| n as f32)),
+            "editor.fontWeight" => set(&mut editor.font.weight, weight(value)),
+            "editor.lineHeight" => {
+                set(
+                    &mut editor.font.line_height,
+                    number(value).map(|n| n as f32),
+                );
+            }
+            "editor.fontLigatures" => set(&mut editor.font.ligatures, ligatures(value)),
+            "editor.lineNumbers" => {
+                editor.line_numbers = match value.as_str() {
+                    Some("on") => LineNumbers::On,
+                    Some("relative") => LineNumbers::Relative,
+                    Some("interval") => LineNumbers::Interval,
+                    // As in VS Code, for anything else too.
+                    _ => LineNumbers::Off,
+                };
+            }
+            "editor.tabSize" => set(&mut editor.tab_size, width(value)),
+            "editor.indentSize" => editor.indent_size = width(value),
+            "editor.insertSpaces" => set(&mut editor.insert_spaces, flag(value)),
+            "editor.detectIndentation" => set(&mut editor.detect_indentation, flag(value)),
+            "editor.useTabStops" => set(&mut editor.use_tab_stops, flag(value)),
+            "editor.trimAutoWhitespace" => set(&mut editor.trim_auto_whitespace, flag(value)),
+            "editor.wordSeparators" => set(&mut editor.word_separators, text(value)),
+            "editor.emptySelectionClipboard" => {
+                set(&mut editor.empty_selection_clipboard, flag(value));
+            }
+            "editor.multiCursorPaste" => match value.as_str() {
+                Some("spread") => editor.spread_paste = true,
+                Some("full") => editor.spread_paste = false,
+                _ => {}
+            },
+            "editor.scrollBeyondLastLine" => set(&mut editor.scroll_beyond_last_line, flag(value)),
+            _ => {}
+        }
+    }
+}
+
+fn set<T>(setting: &mut T, value: Option<T>) {
+    if let Some(value) = value {
+        *setting = value;
+    }
+}
+
+fn text(value: &Value) -> Option<String> {
+    value.as_str().map(str::to_owned)
+}
+
+/// Also one in quotes, like a number.
+fn flag(value: &Value) -> Option<bool> {
+    match value {
+        Value::Bool(flag) => Some(*flag),
+        Value::String(text) => text.parse().ok(),
+        _ => None,
+    }
+}
+
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.trim().parse().ok().filter(|n: &f64| n.is_finite()),
+        _ => None,
+    }
+}
+
+/// The width of a tab or of one step of indentation.
+fn width(value: &Value) -> Option<usize> {
+    number(value).map(|width| width.clamp(1.0, 100.0) as usize)
+}
+
+fn weight(value: &Value) -> Option<f32> {
+    match value.as_str() {
+        Some("normal") => Some(400.0),
+        Some("bold") => Some(700.0),
+        _ => number(value).map(|weight| weight as f32),
+    }
+}
+
+/// VS Code also takes a list of font features. Any list turns ligatures on here.
+fn ligatures(value: &Value) -> Option<bool> {
+    match value {
+        Value::Bool(on) => Some(*on),
+        Value::String(features) => Some(!features.is_empty() && features != "false"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use editor::FontOptions;
+
+    use super::*;
+
+    #[test]
+    fn every_setting_is_read() {
+        let text = r#"{
+            // As in VS Code.
+            "editor.fontFamily": "'Cascadia Code'",
+            "editor.fontSize": 16.5,
+            "editor.fontWeight": "bold",
+            "editor.lineHeight": 1.5,
+            "editor.fontLigatures": true,
+            "editor.lineNumbers": "relative",
+            "editor.tabSize": 2,
+            "editor.indentSize": 3,
+            "editor.insertSpaces": false,
+            "editor.detectIndentation": false,
+            "editor.useTabStops": false,
+            "editor.trimAutoWhitespace": false,
+            "editor.wordSeparators": "-",
+            "editor.emptySelectionClipboard": false,
+            "editor.multiCursorPaste": "full",
+            "editor.scrollBeyondLastLine": false,
+            "files.eol": "\n",
+        }"#;
+        let expected = Settings {
+            editor: EditorOptions {
+                font: FontOptions {
+                    family: "'Cascadia Code'".into(),
+                    size: 16.5,
+                    weight: 700.0,
+                    line_height: 1.5,
+                    ligatures: true,
+                },
+                line_numbers: LineNumbers::Relative,
+                tab_size: 2,
+                indent_size: Some(3),
+                insert_spaces: false,
+                detect_indentation: false,
+                use_tab_stops: false,
+                trim_auto_whitespace: false,
+                word_separators: "-".into(),
+                empty_selection_clipboard: false,
+                spread_paste: false,
+                scroll_beyond_last_line: false,
+            },
+            eol: Eol::Lf,
+        };
+        assert_eq!(Settings::parse(text), Ok(expected));
+    }
+
+    #[test]
+    fn unknown_and_invalid_settings_change_nothing() {
+        let text = r#"{
+            "workbench.colorTheme": "Default Dark+",
+            "[rust]": { "editor.tabSize": 8 },
+            "editor.fontSize": "large",
+            "editor.fontFamily": 3,
+            "editor.tabSize": [2],
+            "editor.indentSize": "tabSize",
+            "editor.insertSpaces": null,
+            "editor.multiCursorPaste": "some",
+            "files.eol": "auto"
+        }"#;
+        assert_eq!(Settings::parse(text), Ok(Settings::default()));
+        assert_eq!(Settings::parse(""), Ok(Settings::default()));
+        assert!(Settings::parse("[]").is_err());
+    }
+
+    #[test]
+    fn numbers_and_flags_can_be_in_quotes() {
+        let text = r#"{
+            "editor.tabSize": "300",
+            "editor.insertSpaces": "false",
+            "editor.fontWeight": "600",
+            "editor.lineNumbers": "none"
+        }"#;
+        let editor = Settings::parse(text).unwrap().editor;
+        assert_eq!(editor.tab_size, 100, "the largest that VS Code allows");
+        assert!(!editor.insert_spaces);
+        assert_eq!(editor.font.weight, 600.0);
+        assert_eq!(editor.line_numbers, LineNumbers::Off);
+    }
+}
