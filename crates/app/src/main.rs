@@ -27,7 +27,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Args {
     while let Some(arg) = args.next() {
         if arg == "--user-data-dir" {
             parsed.user_data_dir = args.next().map(PathBuf::from);
-        } else if parsed.file.is_none() && !arg.to_string_lossy().starts_with("--") {
+        } else if parsed.file.is_none() && !arg.to_string_lossy().starts_with('-') {
             parsed.file = Some(PathBuf::from(arg));
         }
     }
@@ -77,6 +77,10 @@ mod tests {
     #[test]
     fn unknown_flags_are_not_files() {
         assert_eq!(parse(&["--wait"]).file, None);
+        assert_eq!(
+            parse(&["-n", "main.rs"]).file,
+            Some(PathBuf::from("main.rs"))
+        );
     }
 
     #[test]
