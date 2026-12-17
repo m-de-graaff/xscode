@@ -1,11 +1,16 @@
-//! The user's `settings.json`, keys and when-clauses, with VS Code 1.150.0's names and defaults.
+//! The user's `settings.json` and `keybindings.json`, with VS Code 1.150.0's names and defaults.
 //! Reads text, not files: the caller finds and reads those.
 
 mod chord;
 mod json;
+mod keybindings;
+mod resolver;
 mod values;
 mod when;
 
 pub use chord::{Chord, parse_chords};
+pub use keybindings::{Rule, default_rules, user_rules};
+pub use resolver::{Resolution, Resolver};
+pub use serde_json::Value;
 pub use values::Settings;
 pub use when::{Context, When};
