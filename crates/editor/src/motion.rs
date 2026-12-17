@@ -6,6 +6,7 @@ use buffer::{Position, TextBuffer};
 use crate::Editor;
 use crate::columns::{column_at_visible, next_grapheme, previous_grapheme, visible_column};
 use crate::cursor::Cursor;
+use crate::words::{word_end_left, word_end_right, word_start_left, word_start_right};
 
 /// Where the cursors go. The VS Code command is in the comment; with `select` it is that name plus
 /// `Select`.
@@ -31,6 +32,16 @@ pub enum Motion {
     Top,
     /// `cursorBottom`
     Bottom,
+    /// `cursorWordLeft`: the start of a word, past a single separator in front of it.
+    WordLeft,
+    /// `cursorWordStartLeft`
+    WordStartLeft,
+    /// `cursorWordEndLeft`
+    WordEndLeft,
+    /// `cursorWordRight` and `cursorWordEndRight`
+    WordRight,
+    /// `cursorWordStartRight`
+    WordStartRight,
 }
 
 impl Editor {
@@ -67,6 +78,7 @@ impl Editor {
             );
             cursor.moved(select, to, leftover)
         };
+        let separators = &self.options().word_separators;
         let to = match motion {
             Motion::Left if collapse => range.start,
             Motion::Left => left(buffer, head),
@@ -91,6 +103,15 @@ impl Editor {
                 let last = buffer.line_count();
                 Position::new(last, buffer.line_max_column(last))
             }
+            Motion::WordLeft => {
+                // Several cursors would stop at different places.
+                let skip_single = self.cursors.all().len() == 1;
+                word_start_left(buffer, separators, head, skip_single)
+            }
+            Motion::WordStartLeft => word_start_left(buffer, separators, head, false),
+            Motion::WordEndLeft => word_end_left(buffer, separators, head),
+            Motion::WordRight => word_end_right(buffer, separators, head),
+            Motion::WordStartRight => word_start_right(buffer, separators, head),
         };
         cursor.moved(select, to, 0)
     }

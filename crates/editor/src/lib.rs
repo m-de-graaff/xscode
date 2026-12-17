@@ -12,10 +12,13 @@ mod indent;
 mod layout;
 mod motion;
 mod options;
+mod pointer;
 mod scroll;
 mod scrollbar;
 mod typing;
+mod words;
 
+pub use cursor::Unit;
 pub use display::{MAX_LINE_CHARS, display_text};
 pub use editor::Editor;
 pub use layout::{EditorLayout, LayoutInput};
@@ -23,3 +26,4 @@ pub use motion::Motion;
 pub use options::{EditorOptions, FontOptions};
 pub use scroll::{Scroll, ScrollSize, visible_lines, wheel_pixels, wheel_scroll};
 pub use scrollbar::Scrollbar;
+pub use words::WordStop;

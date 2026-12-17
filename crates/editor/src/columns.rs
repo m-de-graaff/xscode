@@ -36,6 +36,16 @@ pub(crate) fn previous_grapheme(line: &str, column: usize) -> usize {
     column_at(line, byte.unwrap_or(0))
 }
 
+/// `column`, or the start of the grapheme it lies in.
+pub(crate) fn grapheme_start(line: &str, column: usize) -> usize {
+    let byte = byte_at(line, column);
+    let mut cursor = GraphemeCursor::new(byte, line.len(), true);
+    if cursor.is_boundary(line, 0).unwrap_or(true) {
+        return column_at(line, byte);
+    }
+    previous_grapheme(line, column)
+}
+
 /// Where Backspace stops: one code point back, except in an emoji, which goes whole with its
 /// skin tone, or one person at a time from a family.
 pub(crate) fn after_delete_left(line: &str, column: usize) -> usize {

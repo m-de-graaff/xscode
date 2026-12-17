@@ -4,11 +4,20 @@
 
 use buffer::{Position, Range, Selection};
 
+/// How selecting began. Extending the selection later goes by the same unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Char,
+    Word,
+    Line,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Cursor {
     /// What was selected first: empty, or the word or line that was clicked. It stays selected
     /// while the selection grows to either side.
     pub(crate) start: Range,
+    pub(crate) unit: Unit,
     /// Where the cursor is.
     pub(crate) head: Position,
     /// How far, in visible columns, the cursor would be to the right (or, when negative, the left)
@@ -26,6 +35,7 @@ impl Cursor {
     pub(crate) fn from_selection(selection: Selection) -> Self {
         Self {
             start: Range::between(selection.anchor, selection.anchor),
+            unit: Unit::Char,
             head: selection.head,
             leftover: 0,
             start_leftover: 0,

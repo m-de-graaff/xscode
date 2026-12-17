@@ -32,6 +32,10 @@ impl Cursors {
         &self.list
     }
 
+    pub(crate) fn last_added(&self) -> usize {
+        self.last_added
+    }
+
     pub(crate) fn selections(&self) -> Vec<Selection> {
         self.list.iter().map(Cursor::selection).collect()
     }
