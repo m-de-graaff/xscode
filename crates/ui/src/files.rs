@@ -1,13 +1,15 @@
-//! Opening files. Follows VS Code 1.150.0's
-//! `src/vs/workbench/services/textfile/common/textFileEditorModel.ts`.
+//! Opening and saving files. Follows VS Code 1.150.0's
+//! `src/vs/workbench/services/textfile/common/textFileEditorModel.ts`, and the messages of
+//! `src/vs/workbench/contrib/files/browser/editors/textFileSaveErrorHandler.ts`.
 
 #[cfg(test)]
 mod tests;
 
 use std::path::{Path, PathBuf};
 
-use backend::FileError;
+use backend::{FileError, FileStat, WriteOptions};
 use buffer::{Eol, TextBuffer};
+use encoding::{Encoding, Unmappable};
 use gpui::{
     App, AsyncWindowContext, Context, Entity, Focusable, PromptLevel, Subscription, WeakEntity,
     Window, prelude::*,
@@ -25,14 +27,44 @@ pub struct Document {
     pub view: Entity<EditorView>,
     /// `None` for a new file without a name.
     pub path: Option<PathBuf>,
+    encoding: Encoding,
+    /// Saving keeps every byte that was not edited. False when some were not valid text.
+    exact: bool,
+    /// The file as last read or written. `None` when it does not exist yet.
+    stat: Option<FileStat>,
     /// `Editor::alternative_version` when the text was the same as the file.
     saved_version: u64,
     _changes: Subscription,
 }
 
+/// The text of a file, ready to show.
+struct Loaded {
+    buffer: TextBuffer,
+    encoding: Encoding,
+    exact: bool,
+    stat: Option<FileStat>,
+}
+
+impl Loaded {
+    fn empty() -> Self {
+        Self {
+            buffer: new_buffer(""),
+            encoding: Encoding::UTF8,
+            exact: true,
+            stat: None,
+        }
+    }
+}
+
 /// As in VS Code on Windows, text without line breaks gets CRLF.
 fn new_buffer(text: &str) -> TextBuffer {
     TextBuffer::exact(text, Eol::CrLf)
+}
+
+/// Why a file was not saved.
+enum SaveError {
+    File(FileError),
+    Encoding(Unmappable),
 }
 
 impl Document {
@@ -63,6 +95,20 @@ async fn ask(
 }
 
 impl Shell {
+    /// Runs a command about files. Returns false when there is none with this id.
+    pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match id {
+            "workbench.action.files.save" => self.start(window, cx, async |shell, cx| {
+                save(&shell, false, cx).await;
+            }),
+            "workbench.action.files.saveAs" => self.start(window, cx, async |shell, cx| {
+                save(&shell, true, cx).await;
+            }),
+            _ => return false,
+        }
+        true
+    }
+
     /// Shows the file from the command line. It can be one that does not exist yet.
     pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.start(window, cx, async |shell, cx| {
@@ -77,10 +123,15 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<EditorView> {
-        self.show(None, new_buffer(text), window, cx)
+        let loaded = Loaded {
+            buffer: new_buffer(text),
+            ..Loaded::empty()
+        };
+        self.show(None, loaded, window, cx)
     }
 
-    /// Starts something that takes a while, after everything that was started before it.
+    /// Starts something that takes a while, after everything that was started before it. So two
+    /// saves never write at the same time.
     fn start(
         &mut self,
         window: &Window,
@@ -99,15 +150,18 @@ impl Shell {
     fn show(
         &mut self,
         path: Option<PathBuf>,
-        buffer: TextBuffer,
+        loaded: Loaded,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<EditorView> {
         let options = self.options.clone();
-        let view = cx.new(|cx| EditorView::new(buffer, options, cx));
+        let view = cx.new(|cx| EditorView::new(loaded.buffer, options, cx));
         window.focus(&view.focus_handle(cx), cx);
         self.document = Some(Document {
             path,
+            encoding: loaded.encoding,
+            exact: loaded.exact,
+            stat: loaded.stat,
             saved_version: view.read(cx).editor.alternative_version(),
             _changes: cx.observe_in(&view, window, |shell, _, window, cx| {
                 shell.update_title(window, cx);
@@ -140,10 +194,10 @@ impl Shell {
 /// one with this name.
 async fn open(shell: &WeakEntity<Shell>, path: PathBuf, create: bool, cx: &mut AsyncWindowContext) {
     match load(shell, &path, create, cx).await {
-        Ok(buffer) => {
+        Ok(loaded) => {
             // Fails only when the window is gone.
             let _ = shell.update_in(cx, |shell, window, cx| {
-                shell.show(Some(path), buffer, window, cx);
+                shell.show(Some(path), loaded, window, cx);
             });
         }
         Err(err) => {
@@ -159,17 +213,169 @@ async fn load(
     path: &Path,
     create: bool,
     cx: &AsyncWindowContext,
-) -> Result<TextBuffer, String> {
+) -> Result<Loaded, String> {
     let read = shell.read_with(cx, |shell, _| shell.backend.read(path));
     let read = read.map_err(|err| err.to_string())?;
     cx.background_spawn(async move {
         let content = match read.await {
-            Err(FileError::NotFound) if create => return Ok(new_buffer("")),
+            Err(FileError::NotFound) if create => return Ok(Loaded::empty()),
             content => content.map_err(|err| err.to_string())?,
         };
         let decoded = encoding::decode(content.bytes)
             .ok_or("It is a binary file, or its encoding is not supported.")?;
-        Ok(new_buffer(&decoded.text))
+        Ok(Loaded {
+            buffer: new_buffer(&decoded.text),
+            encoding: decoded.encoding,
+            exact: decoded.exact,
+            stat: Some(content.stat),
+        })
     })
     .await
+}
+
+/// Saves the file, under another name with `save_as`. Returns whether everything is saved: false
+/// after a cancelled question, and when the text changed during the save.
+async fn save(shell: &WeakEntity<Shell>, save_as: bool, cx: &mut AsyncWindowContext) -> bool {
+    let start = shell.read_with(cx, |shell, cx| {
+        let doc = shell.document.as_ref()?;
+        let needed = save_as || doc.stat.is_none() || doc.is_dirty(cx);
+        needed.then(|| {
+            (
+                doc.path.clone(),
+                doc.stat,
+                doc.encoding,
+                doc.exact,
+                doc.name(),
+            )
+        })
+    });
+    let Ok(Some((own_path, stat, mut encoding, exact, own_name))) = start else {
+        return true;
+    };
+    if !exact {
+        let message = format!("Some bytes in '{own_name}' are not valid text.");
+        let detail = "They are shown as \u{FFFD}. Saving replaces them with that character.";
+        let buttons = ["Save Anyway", "Cancel"];
+        if ask(cx, &message, Some(detail), &buttons).await != 0 {
+            return false;
+        }
+    }
+
+    let mut target = own_path.clone().filter(|_| !save_as);
+    let mut options = WriteOptions {
+        expected: stat,
+        unlock: false,
+    };
+    loop {
+        let path = match target.take() {
+            Some(path) => path,
+            None => {
+                // The dialog asks before it replaces a file.
+                options.expected = None;
+                match choose_path(own_path.as_deref(), &own_name, cx).await {
+                    Some(path) => path,
+                    None => return false,
+                }
+            }
+        };
+        let error = match write(shell, &path, encoding, options, cx).await {
+            Some(Ok(saved)) => return saved,
+            Some(Err(error)) => error,
+            None => return false,
+        };
+
+        let message = format!("Failed to save '{}'.", name(&path));
+        match error {
+            SaveError::Encoding(error) => {
+                let detail = format!("{error}.");
+                let buttons = ["Save as UTF-8", "Cancel"];
+                if ask(cx, &message, Some(&detail), &buttons).await != 0 {
+                    return false;
+                }
+                encoding = Encoding::UTF8;
+                target = Some(path);
+            }
+            SaveError::File(error) => {
+                let mut next = options;
+                let first = match error {
+                    FileError::Changed => {
+                        next.expected = None;
+                        "Overwrite"
+                    }
+                    FileError::ReadOnly => {
+                        next.unlock = true;
+                        "Overwrite"
+                    }
+                    _ => "Retry",
+                };
+                let buttons = [first, "Save As...", "Cancel"];
+                match ask(cx, &message, Some(&error.to_string()), &buttons).await {
+                    0 => {
+                        options = next;
+                        target = Some(path);
+                    }
+                    1 => {}
+                    _ => return false,
+                }
+            }
+        }
+    }
+}
+
+async fn choose_path(
+    current: Option<&Path>,
+    name: &str,
+    cx: &mut AsyncWindowContext,
+) -> Option<PathBuf> {
+    // Without a folder, Windows takes the one that was used last.
+    let folder = current.and_then(Path::parent).unwrap_or(Path::new(""));
+    let chosen = cx.update(|_, cx| cx.prompt_for_new_path(folder, Some(name)));
+    chosen.ok()?.await.ok()?.ok()?
+}
+
+/// Writes the text as it is now. `Ok` says whether it is still the text in the editor afterwards.
+/// `None` when the window is gone.
+async fn write(
+    shell: &WeakEntity<Shell>,
+    path: &Path,
+    encoding: Encoding,
+    options: WriteOptions,
+    cx: &mut AsyncWindowContext,
+) -> Option<Result<bool, SaveError>> {
+    let snapshot = shell.update(cx, |shell, cx| {
+        let doc = shell.document.as_ref()?;
+        let (buffer, version) = doc.view.update(cx, |view, _| {
+            // Undo can go back to the saved text.
+            view.editor.push_undo_stop();
+            let editor = &view.editor;
+            (editor.buffer().clone(), editor.alternative_version())
+        });
+        Some((shell.backend.clone(), buffer, version))
+    });
+    let (backend, buffer, version) = snapshot.ok()??;
+    let target = path.to_owned();
+    let written = cx
+        .background_spawn(async move {
+            let bytes = encoding.encode(buffer.chunks());
+            let bytes = bytes.map_err(SaveError::Encoding)?;
+            let written = backend.write(&target, bytes, options).await;
+            written.map_err(SaveError::File)
+        })
+        .await;
+    let stat = match written {
+        Ok(stat) => stat,
+        Err(error) => return Some(Err(error)),
+    };
+    let saved = shell.update_in(cx, |shell, window, cx| {
+        let doc = shell.document.as_mut()?;
+        doc.path = Some(path.to_owned());
+        doc.encoding = encoding;
+        doc.stat = Some(stat);
+        doc.exact = true;
+        doc.saved_version = version;
+        let saved = !doc.is_dirty(cx);
+        shell.update_title(window, cx);
+        Some(saved)
+    });
+    saved.ok()?.map(Ok)
 }

@@ -1,14 +1,17 @@
 //! The main window's root view: the workbench regions. Only the editor area has content so far.
-//! `files.rs` opens what is in it.
+//! `files.rs` opens and saves what is in it.
 
 use std::sync::Arc;
 
 use backend::Backend;
 use editor::EditorOptions;
-use gpui::{Context, IntoElement, Render, SharedString, Task, Window, div, prelude::*, px, rgb};
+use gpui::{
+    Context, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*, px, rgb,
+};
 
 use crate::WINDOW_TITLE;
 use crate::colors;
+use crate::editor_keys::RunCommand;
 use crate::files::Document;
 use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes};
 
@@ -21,6 +24,8 @@ pub struct Shell {
     pub title: SharedString,
     /// The work that was started last. It waits for what was started before it.
     pub last_work: Option<Task<()>>,
+    /// Has the focus when no editor is open, so that keys work.
+    focus: FocusHandle,
 }
 
 impl Shell {
@@ -36,18 +41,21 @@ impl Shell {
             .detach();
         cx.observe_window_bounds(window, |_, _, cx| cx.notify())
             .detach();
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         Self {
             backend,
             options,
             document: None,
             title: WINDOW_TITLE.into(),
             last_work: None,
+            focus,
         }
     }
 }
 
 impl Render for Shell {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
         let sizes = Sizes::for_window(viewport.width.as_f32(), viewport.height.as_f32());
 
@@ -93,6 +101,11 @@ impl Render for Shell {
             .border_color(rgb(colors::BORDER));
 
         div()
+            .key_context("Shell")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|shell, RunCommand(id), window, cx| {
+                shell.run(id, window, cx);
+            }))
             .size_full()
             .flex()
             .flex_col()

@@ -1,5 +1,6 @@
 use std::fs;
 use std::sync::Arc;
+use std::time::Duration;
 
 use backend::LocalBackend;
 use gpui::{TestAppContext, VisualTestContext};
@@ -38,6 +39,15 @@ fn shows(shell: &Entity<Shell>, cx: &VisualTestContext, title: &str, text: &str)
     });
 }
 
+/// Another program writes the file, later than the app did.
+fn change(path: &Path, bytes: &[u8]) {
+    let modified = fs::metadata(path).unwrap().modified().unwrap();
+    fs::write(path, bytes).unwrap();
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(modified + Duration::from_secs(2))
+        .unwrap();
+}
+
 #[gpui::test]
 fn the_title_shows_the_file_and_unsaved_changes(cx: &mut TestAppContext) {
     let (_dir, _, shell, cx) = open(cx, Some(b"caf\xE9 cr\xE8me\r\ntwo\n"));
@@ -49,10 +59,114 @@ fn the_title_shows_the_file_and_unsaved_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_missing_file_is_a_new_one(cx: &mut TestAppContext) {
+fn an_edit_is_saved_and_undone(cx: &mut TestAppContext) {
+    let (_dir, path, shell, cx) = open(cx, Some(b"\xEF\xBB\xBFone\r\ntwo\n"));
+    shows(&shell, cx, "a.txt", "one\r\ntwo\n");
+    cx.simulate_input("x");
+    shows(&shell, cx, "\u{25cf} a.txt", "xone\r\ntwo\n");
+    cx.simulate_keystrokes("ctrl-s");
+    shows(&shell, cx, "a.txt", "xone\r\ntwo\n");
+    assert_eq!(fs::read(&path).unwrap(), b"\xEF\xBB\xBFxone\r\ntwo\n");
+    // Typing after a save is undone on its own, back to the saved text.
+    cx.simulate_input("y");
+    cx.simulate_keystrokes("ctrl-z");
+    shows(&shell, cx, "a.txt", "xone\r\ntwo\n");
+    cx.simulate_keystrokes("ctrl-z");
+    shows(&shell, cx, "\u{25cf} a.txt", "one\r\ntwo\n");
+}
+
+#[gpui::test]
+fn saving_without_a_change_does_not_write(cx: &mut TestAppContext) {
+    let (_dir, path, _, cx) = open(cx, Some(b"one"));
+    change(&path, b"theirs");
+    cx.simulate_keystrokes("ctrl-s");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(fs::read(&path).unwrap(), b"theirs");
+}
+
+#[gpui::test]
+fn a_missing_file_is_created_by_saving(cx: &mut TestAppContext) {
     let (_dir, path, shell, cx) = open(cx, None);
     shows(&shell, cx, "a.txt", "");
     assert!(!path.exists());
+    cx.simulate_keystrokes("ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), b"");
+}
+
+#[gpui::test]
+fn saving_under_another_name_leaves_the_first_file(cx: &mut TestAppContext) {
+    let (dir, path, shell, cx) = open(cx, Some(b"one"));
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-shift-s");
+    let other = dir.path().join("b.txt");
+    cx.simulate_new_path_selection(|folder| {
+        assert_eq!(folder, dir.path());
+        Some(other.clone())
+    });
+    cx.run_until_parked();
+    shows(&shell, cx, "b.txt", "xone");
+    assert_eq!(fs::read(&path).unwrap(), b"one");
+    assert_eq!(fs::read(&other).unwrap(), b"xone");
+}
+
+#[gpui::test]
+fn a_changed_file_is_overwritten_only_after_a_question(cx: &mut TestAppContext) {
+    let (_dir, path, shell, cx) = open(cx, Some(b"one"));
+    cx.simulate_input("x");
+    change(&path, b"theirs");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(fs::read(&path).unwrap(), b"theirs");
+    shows(&shell, cx, "\u{25cf} a.txt", "xone");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.simulate_prompt_answer("Overwrite");
+    cx.run_until_parked();
+    assert_eq!(fs::read(&path).unwrap(), b"xone");
+    shows(&shell, cx, "a.txt", "xone");
+}
+
+#[gpui::test]
+fn a_read_only_file_is_overwritten_after_a_question(cx: &mut TestAppContext) {
+    let (_dir, path, _, cx) = open(cx, Some(b"one"));
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).unwrap();
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), b"one");
+    cx.simulate_prompt_answer("Overwrite");
+    cx.run_until_parked();
+    assert_eq!(fs::read(&path).unwrap(), b"xone");
+}
+
+#[gpui::test]
+fn a_character_the_encoding_lacks_is_never_replaced(cx: &mut TestAppContext) {
+    let (_dir, path, _, cx) = open(cx, Some(b"caf\xE9 cr\xE8me"));
+    cx.simulate_input("\u{20AC}");
+    cx.simulate_keystrokes("ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), b"\x80caf\xE9 cr\xE8me");
+    cx.simulate_input("🐶");
+    cx.simulate_keystrokes("ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), b"\x80caf\xE9 cr\xE8me");
+    cx.simulate_prompt_answer("Save as UTF-8");
+    cx.run_until_parked();
+    assert_eq!(fs::read(&path).unwrap(), "€🐶café crème".as_bytes());
+}
+
+#[gpui::test]
+fn bytes_that_are_not_text_are_lost_only_after_a_question(cx: &mut TestAppContext) {
+    let bytes = b"\xEF\xBB\xBFa\xFF";
+    let (_dir, path, _, cx) = open(cx, Some(bytes));
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    cx.simulate_keystrokes("ctrl-s");
+    cx.simulate_prompt_answer("Save Anyway");
+    cx.run_until_parked();
+    assert_eq!(fs::read(&path).unwrap(), "\u{FEFF}xa\u{FFFD}".as_bytes());
 }
 
 #[gpui::test]
