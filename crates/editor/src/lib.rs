@@ -29,7 +29,9 @@ pub use display::{MAX_LINE_CHARS, display_columns, display_offset, display_text}
 pub use editor::Editor;
 pub use layout::{EditorLayout, LayoutInput};
 pub use motion::Motion;
-pub use options::{EditorOptions, FontOptions, LineNumbers};
+pub use options::{
+    AutoFindInSelection, EditorOptions, FindOptions, FontOptions, LineNumbers, SeedSearchString,
+};
 pub use replace::{ReplacePattern, ReplacePiece, with_case_preserved};
 pub use scroll::{
     Scroll, ScrollSize, drag_scroll_speed, reveal, visible_lines, wheel_pixels, wheel_scroll,

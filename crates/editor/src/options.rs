@@ -58,6 +58,8 @@ pub struct EditorOptions {
     /// `editor.multiCursorPaste` is `spread`: one line per cursor when the numbers match.
     pub spread_paste: bool,
     pub scroll_beyond_last_line: bool,
+    /// `editor.find.*`.
+    pub find: FindOptions,
 }
 
 impl Default for EditorOptions {
@@ -75,6 +77,54 @@ impl Default for EditorOptions {
             empty_selection_clipboard: true,
             spread_paste: true,
             scroll_beyond_last_line: true,
+            find: FindOptions::default(),
+        }
+    }
+}
+
+/// `editor.find.seedSearchStringFromSelection`: what Ctrl+F puts in the find input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeedSearchString {
+    Never,
+    /// The selection, or the word at the cursor.
+    Always,
+    /// Only a selection.
+    Selection,
+}
+
+/// `editor.find.autoFindInSelection`: when Ctrl+F turns on Find in Selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoFindInSelection {
+    Never,
+    Always,
+    /// When the selection spans lines.
+    Multiline,
+}
+
+/// The `editor.find.*` settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FindOptions {
+    /// `cursorMoveOnType`: typing in the find input selects the next match.
+    pub cursor_move_on_type: bool,
+    /// `findOnType`: typing in the find input searches.
+    pub find_on_type: bool,
+    pub seed_search_string_from_selection: SeedSearchString,
+    pub auto_find_in_selection: AutoFindInSelection,
+    /// `loop`: Find Next goes from the last match to the first.
+    pub loop_search: bool,
+    /// `closeOnResult`: Enter in the find input closes it once it lands on a match.
+    pub close_on_result: bool,
+}
+
+impl Default for FindOptions {
+    fn default() -> Self {
+        Self {
+            cursor_move_on_type: true,
+            find_on_type: true,
+            seed_search_string_from_selection: SeedSearchString::Always,
+            auto_find_in_selection: AutoFindInSelection::Never,
+            loop_search: true,
+            close_on_result: false,
         }
     }
 }
