@@ -4616,6 +4616,23 @@ Open the PR with `gh pr create`, using the `writing-commits-and-prs` skill. Name
 - Names of commands, and finding the keys of a command, for the palette (P23)
 - The Settings UI and the keybindings editor: out of scope in the design document
 
+## Changes made while building
+
+The code blocks of the tasks are left as they were; this is what differs now.
+
+| Problem | Change |
+| --- | --- |
+| `--user-data-dir` with a relative path pointed somewhere else after a file dialog, because the dialog changes the current folder. The settings were then read from a folder without them, and went back to the defaults. | `app` makes the folder absolute, as it already did for the file. |
+| A user's rule on Ctrl+Alt and a key took the character that AltGr types with it, because Windows reports AltGr as Ctrl and Alt. GPUI's keymap, used before, did not. | A key that GPUI says types a character goes to the text, unless a chord waits. |
+| A user's rule on Ctrl+Shift and a punctuation key lost its Shift on a layout without that key, such as `-` on a French keyboard, and then ran without Shift. | The rule keeps the Shift it was written with. |
+| Alt+F4 did nothing while an input method composed text: it is now a key binding, and an editor that composes takes every command. | Closing the window works while composing. |
+
+Known, and not changed: with `editor.indentSize` less than half of `editor.tabSize`, Backspace after a tab in the indentation does nothing. VS Code 1.150.0's `cursorDeleteOperations.ts` does the same.
+
+Step 5 of Task 6 ran with real key presses, except the AltGr step: this machine only has US layouts. The automated test covers it.
+
+Measured in Task 7: startup 522 ms (496–777), idle memory 68 MiB (peak 70), idle CPU 0.39 %. Scrolling was smooth in all three runs.
+
 ## Self-review (2026-12-17)
 
 1. **Spec coverage.** "`settings.json` (JSON with comments)": Tasks 2 and 6. "Defaults": Task 2 for settings, Task 4 for keys. "Command registry": Task 5. "Keybinding resolver": Task 4, used in Task 5. "VS Code default keybindings work for everything built so far": the test `every_default_key_has_a_command` and the window tests in Task 5. The benchmark re-run: Task 7.
