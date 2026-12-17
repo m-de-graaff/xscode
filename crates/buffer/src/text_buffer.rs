@@ -204,6 +204,7 @@ impl TextBuffer {
 
     /// The text in a range, with the buffer's line ending. The range is clamped first.
     pub fn text_in_range(&self, range: Range) -> String {
+        let range = self.clamp_range(range);
         let (start, end) = (self.offset_at(range.start), self.offset_at(range.end));
         self.rope.slice(start..end).to_string()
     }
