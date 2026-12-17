@@ -7,6 +7,7 @@ use crate::EditorOptions;
 use crate::column_select::ColumnSelect;
 use crate::cursor::Cursor;
 use crate::cursors::Cursors;
+use crate::edit::EditKind;
 
 /// How many cursor positions [`Editor::cursor_undo`] remembers.
 const CURSOR_UNDO_LIMIT: usize = 50;
@@ -23,6 +24,9 @@ pub struct Editor {
     pub(crate) column_select: Option<ColumnSelect>,
     /// Earlier cursors, the latest last. Empty after an edit.
     cursor_history: Vec<Vec<Cursor>>,
+    pub(crate) last_edit: EditKind,
+    /// Lines that got only whitespace from Enter or Tab. The next edit elsewhere removes it.
+    pub(crate) auto_whitespace: Vec<usize>,
 }
 
 impl Editor {
@@ -34,6 +38,8 @@ impl Editor {
             page_lines: 1,
             column_select: None,
             cursor_history: Vec::new(),
+            last_edit: EditKind::Other,
+            auto_whitespace: Vec::new(),
         }
     }
 
@@ -89,12 +95,26 @@ impl Editor {
         let before = self.cursors.all().to_vec();
         self.cursors.set(cursors);
         self.column_select = None;
+        self.last_edit = EditKind::Other;
         if self.cursors.all() != before {
             if self.cursor_history.len() == CURSOR_UNDO_LIMIT {
                 self.cursor_history.remove(0);
             }
             self.cursor_history.push(before);
         }
+    }
+
+    /// Replaces the cursors after an edit. The earlier ones belong to the old text.
+    pub(crate) fn set_cursors_after_edit(&mut self, selections: &[Selection]) {
+        self.cursors.set(
+            selections
+                .iter()
+                .copied()
+                .map(Cursor::from_selection)
+                .collect(),
+        );
+        self.column_select = None;
+        self.cursor_history.clear();
     }
 
     /// Replaces the cursors for a command: edits before and after it are undone separately.

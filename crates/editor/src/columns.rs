@@ -36,6 +36,29 @@ pub(crate) fn previous_grapheme(line: &str, column: usize) -> usize {
     column_at(line, byte.unwrap_or(0))
 }
 
+/// Where Backspace stops: one code point back, except in an emoji, which goes whole with its
+/// skin tone, or one person at a time from a family.
+pub(crate) fn after_delete_left(line: &str, column: usize) -> usize {
+    let before: Vec<char> = line[..byte_at(line, column)].chars().collect();
+    let mut at = before.len();
+    while at > 0 && is_emoji_suffix(before[at - 1]) {
+        at -= 1;
+    }
+    if at == 0 || !is_emoji(before[at - 1]) {
+        return before.len().max(1);
+    }
+    at -= 1;
+    if at > 0 && before[at - 1] == '\u{200d}' {
+        at -= 1;
+    }
+    at + 1
+}
+
+/// Skin tones, and the two characters that turn the one before them into an emoji.
+fn is_emoji_suffix(c: char) -> bool {
+    matches!(c, '\u{1f3fb}'..='\u{1f3ff}' | '\u{fe0f}' | '\u{20e3}')
+}
+
 /// VS Code's `isEmojiImprecise`.
 fn is_emoji(c: char) -> bool {
     matches!(c,
@@ -64,6 +87,12 @@ pub(crate) fn is_full_width(c: char) -> bool {
 /// The next tab stop after a visible column.
 pub(crate) fn next_stop(visible: usize, size: usize) -> usize {
     visible + size - visible % size
+}
+
+/// The last tab stop before a visible column.
+pub(crate) fn previous_stop(visible: usize, size: usize) -> usize {
+    let before = visible.saturating_sub(1);
+    before - before % size
 }
 
 fn after_grapheme(grapheme: &str, visible: usize, tab_size: usize) -> usize {
@@ -146,5 +175,18 @@ mod tests {
             [next_stop(0, 4), next_stop(3, 4), next_stop(4, 4)],
             [4, 4, 8]
         );
+    }
+    #[test]
+    fn the_tab_stop_before() {
+        let previous = [0, 1, 4, 5].map(|visible| previous_stop(visible, 4));
+        assert_eq!(previous, [0, 0, 0, 4]);
+    }
+
+    #[test]
+    fn backspace_takes_a_code_point_or_an_emoji() {
+        assert_eq!(after_delete_left("a\u{303}", 3), 2, "only the tilde");
+        assert_eq!(after_delete_left("a👶🏾", 4), 2, "with its skin tone");
+        assert_eq!(after_delete_left("👨\u{200d}👩", 4), 2, "one person");
+        assert_eq!(after_delete_left("x", 1), 1);
     }
 }

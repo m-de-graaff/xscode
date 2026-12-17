@@ -6,12 +6,15 @@ mod columns;
 mod cursor;
 mod cursors;
 mod display;
+mod edit;
 mod editor;
+mod indent;
 mod layout;
 mod motion;
 mod options;
 mod scroll;
 mod scrollbar;
+mod typing;
 
 pub use display::{MAX_LINE_CHARS, display_text};
 pub use editor::Editor;
