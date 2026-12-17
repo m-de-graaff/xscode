@@ -115,7 +115,7 @@ Everything above the Backend trait is identical for local and remote work. `Loca
 | --- | --- | --- | --- |
 | `ui` | Window, rendering, input, layout | GPUI | App |
 | `workbench` | Explorer, tabs, splits, palette, panels, status bar | `ui` | App |
-| `buffer` / `editor` | Text storage, edits, undo, cursors, find, wrap | `ropey` or own sum-tree | App |
+| `buffer` / `editor` | Text storage, edits, undo, cursors, find, wrap | `ropey` | App |
 | `syntax` / `theme` | Highlighting, folding, brackets, sticky scroll, themes | tree-sitter | App |
 | `lsp` | LSP client and built-in server configs | `lsp-types` | App (servers spawn via Backend) |
 | `search` | Text and file search | ripgrep crates (`grep-searcher`, `ignore`) | App and agent |
@@ -195,8 +195,8 @@ Each subsystem is its own crate with no UI dependency, so it is testable without
 
 ### Editor core (`buffer`, `editor`)
 
-- **Text storage:** a rope (`ropey` to start, or a custom sum-tree later), with edits as transactions for undo/redo and multi-cursor.
-- **Positions:** chars internally. Converted to UTF-16 only at the LSP and extension boundaries, the way rscode does it.
+- **Text storage:** a rope (`ropey`), with edits as transactions for undo/redo and multi-cursor. Mixed line endings are made the same on loading, as in VS Code.
+- **Positions:** chars internally; lines and columns start at 1, as in VS Code. Converted to UTF-16 only at the LSP and extension boundaries, the way rscode does it.
 - **Large files:** open a 100 MB file without stalling. Highlighting and folding are done lazily for visible ranges.
 - **Features:** find/replace (regex, case, whole word, in selection), word wrap, auto-save (delay, focus change), format on save (via LSP or an extension formatter), inline diff gutter (from `git`).
 - **Reference:** port VS Code's text-buffer, cursor and word-wrap tests.
@@ -486,7 +486,8 @@ The biggest risk is scope. This is a solo side project, while Zed has had a fund
 - [ ] AI layer requirements
 - [x] Memory and CPU targets: set in P04, see Baselines and targets
 - [ ] Licence for the project (MIT/Apache-2.0 keeps borrowing from rscode simple)
-- [ ] `ropey` or a custom sum-tree for the buffer
+- [x] `ropey` or a custom sum-tree for the buffer: `ropey`, decided in P06. With 99 MB of text it opens in 200 ms, an edit takes 6 µs and an undo 3 µs
+- [ ] How a file with mixed line endings is saved: the buffer makes them the same, P09 wants a byte-for-byte round trip
 - [ ] `alacritty_terminal` or libghostty-vt for the terminal
 
 ## Tech stack
