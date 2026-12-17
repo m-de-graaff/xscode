@@ -59,6 +59,17 @@ impl Editor {
         self.model.version()
     }
 
+    /// Like `version`, but undo and redo bring back the number the text had. The file has unsaved
+    /// changes when this differs from its value at the last save.
+    pub fn alternative_version(&self) -> u64 {
+        self.model.alternative_version()
+    }
+
+    /// Undo stops here: edits before and after it are undone separately.
+    pub fn push_undo_stop(&mut self) {
+        self.model.push_undo_stop();
+    }
+
     /// At least 1. A visible column can not be divided into stops of 0.
     pub(crate) fn tab_size(&self) -> usize {
         self.options.tab_size.max(1)

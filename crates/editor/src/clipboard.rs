@@ -3,7 +3,7 @@
 //! `src/vs/editor/common/cursor/cursorDeleteOperations.ts` and `PasteOperation` in
 //! `src/vs/editor/common/cursor/cursorTypeEditOperations.ts`.
 
-use buffer::{Edit, Position, Range, Selection};
+use buffer::{Edit, Eol, Position, Range, Selection, normalize};
 
 use crate::Editor;
 use crate::edit::{After, Change, EditKind};
@@ -65,9 +65,9 @@ impl Editor {
     pub fn copy(&self) -> Option<Clip> {
         // Other Windows programs expect Windows line endings, whatever the file has.
         let eol = if cfg!(windows) {
-            "\r\n"
+            Eol::CrLf
         } else {
-            self.buffer().eol().as_str()
+            self.buffer().eol()
         };
         let whole_lines = self.options().empty_selection_clipboard;
         let mut ranges: Vec<Range> = self.selections().iter().map(Selection::range).collect();
@@ -79,9 +79,9 @@ impl Editor {
             let line = range.start.line;
             if !range.is_empty() {
                 let text = self.buffer().text_in_range(*range);
-                pieces.push(text.replace("\r\n", "\n").replace('\n', eol));
+                pieces.push(normalize(&text, eol).into_owned());
             } else if whole_lines && line != last_line {
-                pieces.push(self.buffer().line(line).into_owned() + eol);
+                pieces.push(self.buffer().line(line).into_owned() + eol.as_str());
             }
             last_line = line;
         }
@@ -89,7 +89,7 @@ impl Editor {
             return None;
         }
         Some(Clip {
-            text: pieces.join(eol),
+            text: pieces.join(eol.as_str()),
             whole_line: ranges.len() == 1 && ranges[0].is_empty(),
             pieces: if pieces.len() > 1 { pieces } else { Vec::new() },
         })

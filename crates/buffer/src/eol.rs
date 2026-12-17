@@ -58,7 +58,7 @@ impl EolCounts {
         }
     }
 
-    fn are_all(&self, eol: Eol) -> bool {
+    pub(crate) fn are_all(&self, eol: Eol) -> bool {
         self.cr == 0
             && match eol {
                 Eol::Lf => self.crlf == 0,
@@ -68,7 +68,7 @@ impl EolCounts {
 }
 
 /// `text` with every \r\n, \r and \n replaced by `eol`.
-pub(crate) fn normalize(text: &str, eol: Eol) -> Cow<'_, str> {
+pub fn normalize(text: &str, eol: Eol) -> Cow<'_, str> {
     if EolCounts::of(text).are_all(eol) {
         return Cow::Borrowed(text);
     }

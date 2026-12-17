@@ -228,6 +228,18 @@ fn edits_below_the_first_line_survive_a_line_ending_change() {
     assert_eq!(model.buffer().text(), "a\r\nb\r\nc\r\nd\r\ne");
 }
 
+#[test]
+fn mixed_line_endings_come_back() {
+    let mut model = TextModel::new(TextBuffer::exact("a\r\nb\nc\rd", Eol::Lf));
+    push(&mut model, &[insert(1, 2, "x")]);
+    assert!(model.push_eol(Eol::Lf));
+    assert_eq!(model.buffer().text(), "ax\nb\nc\nd");
+    model.undo();
+    assert_eq!(model.buffer().text(), "a\r\nb\nc\rd");
+    model.redo();
+    assert_eq!(model.buffer().text(), "ax\nb\nc\nd");
+}
+
 #[derive(Debug, Clone)]
 enum Action {
     /// Two lines and columns, and the new text.
@@ -252,9 +264,14 @@ proptest! {
     #[test]
     fn undo_all_and_redo_all(
         text in "[ab\r\n]{0,20}",
+        exact in any::<bool>(),
         actions in prop::collection::vec(action(), 0..25),
     ) {
-        let mut model = model(&text);
+        let mut model = if exact {
+            TextModel::new(TextBuffer::exact(&text, Eol::Lf))
+        } else {
+            model(&text)
+        };
         let mut seen = std::collections::HashMap::new();
         seen.insert(model.alternative_version(), model.buffer().clone());
         for action in actions {

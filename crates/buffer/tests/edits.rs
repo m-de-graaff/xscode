@@ -4,6 +4,7 @@
 //! other columns than upstream.
 
 use buffer::{Edit, EditError, Eol, Range, TextBuffer};
+use proptest::prelude::*;
 
 const LINES: [&str; 5] = [
     "My First Line",
@@ -397,4 +398,63 @@ fn a_buffer_made_by_edits_equals_one_made_at_once() {
     let mut edited = buffer("ade");
     edited.apply_edits(&[insert(1, 2, "bc")]).unwrap();
     assert_eq!(edited, buffer("abcde"));
+}
+
+#[test]
+fn an_edit_leaves_other_line_endings_alone() {
+    let mut buffer = TextBuffer::exact("a\r\nb\nc\rd\r\n", Eol::Lf);
+    assert_eq!(buffer.eol(), Eol::CrLf);
+    let edit = Edit::new(Range::new(2, 2, 2, 2), "\nx");
+    buffer.apply_edits(&[edit]).unwrap();
+    assert_eq!(buffer.text(), "a\r\nb\r\nx\nc\rd\r\n");
+}
+
+#[test]
+fn two_line_breaks_never_become_one() {
+    // Enter behind a lone \r, and deleting the text between a lone \r and a \n.
+    for (text, range, new) in [
+        ("a\rb\nc\n", Range::new(2, 1, 2, 1), "\n"),
+        ("a\rb\nc\n", Range::new(2, 1, 2, 2), ""),
+    ] {
+        let mut exact = TextBuffer::exact(text, Eol::Lf);
+        let mut same = TextBuffer::new(text, Eol::Lf);
+        exact.apply_edits(&[Edit::new(range, new)]).unwrap();
+        same.apply_edits(&[Edit::new(range, new)]).unwrap();
+        assert_eq!(lines(&exact), lines(&same));
+    }
+}
+
+#[test]
+fn two_line_breaks_never_become_one_in_a_batch() {
+    // The first edit takes the \n of line 2, so the \r of line 1 comes before the \n of line 3.
+    let mut buffer = TextBuffer::exact("a\rb\n\nc", Eol::Lf);
+    let edits = [
+        Edit::new(Range::new(2, 1, 2, 2), ""),
+        Edit::new(Range::new(2, 2, 3, 1), ""),
+    ];
+    buffer.apply_edits(&edits).unwrap();
+    assert_eq!(lines(&buffer), ["a", "", "c"]);
+}
+
+proptest! {
+    /// Whatever the line endings are, an edit gives the same lines and the same places.
+    #[test]
+    fn edits_do_not_depend_on_the_line_endings(
+        text in "[ab\r\n]{0,20}",
+        edits in prop::collection::vec(
+            (0..8usize, 0..6usize, 0..8usize, 0..6usize, "[xy\n]{0,4}"),
+            0..10,
+        ),
+    ) {
+        let mut exact = TextBuffer::exact(&text, Eol::Lf);
+        let mut same = TextBuffer::new(&text, Eol::Lf);
+        for (a, b, c, d, text) in edits {
+            let edit = Edit::new(Range::new(a, b, c, d), text);
+            let one = exact.apply_edits(std::slice::from_ref(&edit)).unwrap();
+            let other = same.apply_edits(&[edit]).unwrap();
+            prop_assert_eq!(lines(&exact), lines(&same));
+            prop_assert_eq!(one[0].old_range, other[0].old_range);
+            prop_assert_eq!(one[0].new_range, other[0].new_range);
+        }
+    }
 }

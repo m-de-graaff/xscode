@@ -1,6 +1,7 @@
 //! The text of one file: a rope, its line ending and its byte order mark. Follows VS Code's
 //! `src/vs/editor/common/model/pieceTreeTextBuffer/pieceTreeTextBuffer.ts`, on a rope instead of
-//! a piece tree, and the range checks in `src/vs/editor/common/model/textModel.ts`.
+//! a piece tree, and the range checks in `src/vs/editor/common/model/textModel.ts`. Unlike there,
+//! a text can keep mixed line endings, so that saving a file changes only the edited lines.
 
 use std::borrow::Cow;
 
@@ -16,8 +17,8 @@ pub use edits::{AppliedEdit, Edit, EditError};
 
 const BOM: char = '\u{FEFF}';
 
-/// Text in memory. Every line ends in the same [`Eol`]. Cloning is cheap and shares the text, so
-/// a clone is a snapshot that another thread can read while this one is edited.
+/// Text in memory. New lines end in its [`Eol`]. Cloning is cheap and shares the text, so a clone
+/// is a snapshot that another thread can read while this one is edited.
 #[derive(Debug, Clone)]
 pub struct TextBuffer {
     rope: Rope,
@@ -49,7 +50,12 @@ impl TextBuffer {
         }
     }
 
-    /// A buffer with exactly `text`, whatever its line endings are.
+    /// A buffer with exactly `text`: mixed line endings and a byte order mark stay in it. New
+    /// lines get the ending that most lines have, or `default_eol` when there are no line breaks.
+    pub fn exact(text: &str, default_eol: Eol) -> Self {
+        Self::from_raw(text, EolCounts::of(text).dominant(default_eol))
+    }
+
     fn from_raw(text: &str, eol: Eol) -> Self {
         let non_basic_ascii = flags::has_non_basic_ascii(text);
         Self {
@@ -61,19 +67,27 @@ impl TextBuffer {
         }
     }
 
+    /// The line ending of new lines, and of all lines unless the text has mixed ones.
     pub fn eol(&self) -> Eol {
         self.eol
     }
 
     /// Changes the line ending of every line. Lines and columns stay the same, char offsets do
-    /// not. Returns false when the buffer already used `eol`.
+    /// not. Returns false when every line already used `eol`.
     pub fn set_eol(&mut self, eol: Eol) -> bool {
-        if self.eol == eol {
-            return false;
-        }
-        self.rope = Rope::from_str(&eol::normalize(&self.text(), eol));
+        let text = self.text();
+        let Cow::Owned(changed) = eol::normalize(&text, eol) else {
+            // Without line breaks only the ending of new lines changes.
+            return std::mem::replace(&mut self.eol, eol) != eol;
+        };
+        self.rope = Rope::from_str(&changed);
         self.eol = eol;
         true
+    }
+
+    /// Not every line ends in `eol()`.
+    pub(crate) fn has_mixed_eol(&self) -> bool {
+        !EolCounts::of(&self.text()).are_all(self.eol)
     }
 
     /// The file started with a byte order mark.
@@ -213,7 +227,7 @@ impl TextBuffer {
         Position::new(line, column.min(self.line_max_column(line)))
     }
 
-    /// The text in a range, with the buffer's line ending. The range is clamped first.
+    /// The text in a range, with its line endings. The range is clamped first.
     pub fn text_in_range(&self, range: Range) -> String {
         let range = self.clamp_range(range);
         let (start, end) = (self.offset_at(range.start), self.offset_at(range.end));

@@ -79,6 +79,7 @@ impl TextBuffer {
         if ops.windows(2).any(|pair| pair[1].start < pair[0].end) {
             return Err(EditError::Overlapping);
         }
+        self.keep_line_breaks_apart(&mut ops);
         Ok(self.apply_ops(ops))
     }
 
@@ -98,6 +99,30 @@ impl TextBuffer {
             start: self.offset_at(range.start),
             end: self.offset_at(range.end),
             text: eol::normalize(text, self.eol).into_owned(),
+        }
+    }
+
+    /// Text with mixed line endings can have a lone \r. A \n that comes to stand behind it would
+    /// make one line break of two, so a \r goes in between.
+    fn keep_line_breaks_apart(&self, ops: &mut [Op]) {
+        // The char in front of the op, in the new text.
+        let mut before = None;
+        let mut end = 0;
+        for index in 0..ops.len() {
+            let next_start = ops.get(index + 1).map(|next| next.start);
+            let op = &mut ops[index];
+            if op.start > end {
+                before = Some(self.rope.char(op.start - 1));
+            }
+            end = op.end;
+            let mut after = op.text.chars().next();
+            if after.is_none() && next_start != Some(end) {
+                after = self.rope.get_char(end);
+            }
+            if before == Some('\r') && after == Some('\n') {
+                op.text.insert(0, '\r');
+            }
+            before = op.text.chars().next_back().or(before);
         }
     }
 

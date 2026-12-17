@@ -6,7 +6,7 @@ use crate::position::Selection;
 use crate::text_buffer::edits::Op;
 use crate::text_buffer::{AppliedEdit, Edit, EditError, TextBuffer};
 use crate::text_change::TextChange;
-use crate::undo::{UndoStack, UndoStep};
+use crate::undo::{EolChange, UndoStack, UndoStep};
 
 /// What [`TextModel::push_edits`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,8 +81,7 @@ impl TextModel {
         changes.sort_by_key(|change| change.old_position);
         self.undo.push(UndoStep {
             changes,
-            before_eol: self.buffer.eol(),
-            after_eol: self.buffer.eol(),
+            eol: None,
             before_version,
             after_version: self.alternative_version,
             before_selections: before,
@@ -93,17 +92,20 @@ impl TextModel {
     }
 
     /// Changes the line ending of every line, undoable as one step with the edits since the last
-    /// undo stop. Returns false when the buffer already used `eol`.
+    /// undo stop. Returns false when every line already used `eol`.
     pub fn push_eol(&mut self, eol: Eol) -> bool {
-        let before_eol = self.buffer.eol();
+        let before = self.buffer.clone();
         let before_version = self.alternative_version;
         if !self.change_eol(eol) {
             return false;
         }
         self.undo.push(UndoStep {
             changes: Vec::new(),
-            before_eol,
-            after_eol: eol,
+            eol: Some(EolChange {
+                before: before.eol(),
+                after: eol,
+                mixed: before.has_mixed_eol().then_some(before),
+            }),
             before_version,
             after_version: self.alternative_version,
             before_selections: None,
@@ -139,11 +141,20 @@ impl TextModel {
             text: change.old_text.clone(),
         };
         let ops = step.changes.iter().enumerate().map(op).collect();
-        let (eol, version) = (step.before_eol, step.before_version);
+        let version = step.before_version;
+        let eol = step.eol.as_ref().map(|eol| (eol.before, eol.mixed.clone()));
         let selections = step.before_selections.clone();
 
         // The step's offsets count the line ending from before it, so that comes back first.
-        let eol_changed = self.change_eol(eol);
+        let eol_changed = match eol {
+            Some((_, Some(mixed))) => {
+                self.buffer = mixed;
+                self.note_change();
+                true
+            }
+            Some((eol, None)) => self.change_eol(eol),
+            None => false,
+        };
         let edits = self.buffer.apply_ops(ops);
         self.note_edits(&edits);
         self.alternative_version = version;
@@ -164,12 +175,12 @@ impl TextModel {
             text: change.new_text.clone(),
         };
         let ops = step.changes.iter().enumerate().map(op).collect();
-        let (eol, version) = (step.after_eol, step.after_version);
+        let (eol, version) = (step.eol.as_ref().map(|eol| eol.after), step.after_version);
         let selections = step.after_selections.clone();
 
         let edits = self.buffer.apply_ops(ops);
         self.note_edits(&edits);
-        let eol_changed = self.change_eol(eol);
+        let eol_changed = eol.is_some_and(|eol| self.change_eol(eol));
         self.alternative_version = version;
         Some(UndoOutcome {
             edits,

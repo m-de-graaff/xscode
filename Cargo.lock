@@ -1259,6 +1259,7 @@ name = "editor"
 version = "0.0.0"
 dependencies = [
  "buffer",
+ "proptest",
  "unicode-segmentation",
 ]
 
