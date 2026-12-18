@@ -21,16 +21,22 @@ use syntax::Language;
 
 use crate::WINDOW_TITLE;
 use crate::editor_view::EditorView;
+use crate::file_icons;
 use crate::shell::Shell;
 
 /// VS Code's name for a file that was never saved.
 const UNTITLED: &str = "Untitled-1";
+
+/// The longest first line that tells the language of a file.
+const FIRST_LINE_CHARS: usize = 1000;
 
 /// The file in the editor area.
 pub struct Document {
     pub view: Entity<EditorView>,
     /// `None` for a new file without a name.
     pub path: Option<PathBuf>,
+    /// The language VS Code gives it for icons, from its name and first line when it was shown.
+    pub language_id: &'static str,
     encoding: Encoding,
     /// Saving keeps every byte that was not edited. False when some were not valid text.
     exact: bool,
@@ -84,8 +90,13 @@ impl Document {
             || self.view.read(cx).editor.alternative_version() != self.saved_version
     }
 
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         self.path.as_deref().map_or(UNTITLED.into(), name)
+    }
+
+    /// The path, or for a file that was never saved its name.
+    pub fn path_or_name(&self) -> PathBuf {
+        self.path.clone().unwrap_or_else(|| PathBuf::from(UNTITLED))
     }
 }
 
@@ -156,6 +167,16 @@ impl Shell {
             self.save_placement(window, cx);
             window.remove_window();
         }
+    }
+
+    /// Shows a file that was picked, such as in the explorer.
+    pub fn open_existing(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.document.as_ref().and_then(|doc| doc.path.as_ref()) == Some(&path) {
+            return;
+        }
+        self.start(window, cx, async |shell, cx| {
+            open(&shell, path, false, cx).await;
+        });
     }
 
     /// Shows the file from the command line. It can be one that does not exist yet.
@@ -236,6 +257,7 @@ impl Shell {
     ) -> Entity<EditorView> {
         let options = self.settings.editor.clone();
         let language = path.as_deref().and_then(Language::for_path);
+        let language_id = language_id(path.as_deref(), &loaded.buffer);
         let view = cx.new(|cx| {
             let mut view = EditorView::new(loaded.buffer, options, cx);
             view.set_language(language, cx);
@@ -248,6 +270,7 @@ impl Shell {
         // editors it did not restore.
         self.document = Some(Document {
             path,
+            language_id,
             encoding: loaded.encoding,
             exact: loaded.exact,
             on_disk: loaded.on_disk,
@@ -267,6 +290,9 @@ impl Shell {
             view: view.clone(),
         });
         self.update_title(window, cx);
+        let shown = self.document.as_ref().and_then(|doc| doc.path.clone());
+        self.explorer
+            .update(cx, |explorer, cx| explorer.show_file(shown.as_deref(), cx));
         cx.notify();
         view
     }
@@ -481,6 +507,16 @@ async fn choose_path(
     chosen.ok()?.await.ok()?.ok()?
 }
 
+/// VS Code's language of a file, from its name and first line, of which VS Code reads at most the
+/// first 1000 chars. A new file is plain text, as `files.defaultLanguage` is not set.
+fn language_id(path: Option<&Path>, buffer: &TextBuffer) -> &'static str {
+    let Some(path) = path else {
+        return syntax::PLAINTEXT_LANGUAGE_ID;
+    };
+    let first_line = (buffer.line_len(1) <= FIRST_LINE_CHARS).then(|| buffer.line(1));
+    file_icons::language_id(path, first_line.as_deref())
+}
+
 /// Writes the text as it is now. `Ok` says whether it is still the text in the editor afterwards.
 /// `None` when the window is gone.
 async fn write(
@@ -530,6 +566,14 @@ async fn write(
     };
     let saved = shell.update_in(cx, |shell, window, cx| {
         let doc = shell.document.as_mut()?;
+        let renamed = doc.path.as_deref() != Some(path);
+        if renamed {
+            // As when the file is opened under its new name.
+            doc.language_id = language_id(Some(path), doc.view.read(cx).editor.buffer());
+            doc.view.update(cx, |view, cx| {
+                view.set_language(Language::for_path(path), cx)
+            });
+        }
         doc.path = Some(path.to_owned());
         doc.encoding = encoding;
         doc.on_disk = Expected::Same(stat);
@@ -537,6 +581,11 @@ async fn write(
         doc.saved_version = version;
         doc.save_failed = false;
         let saved = !doc.is_dirty(cx);
+        if renamed {
+            shell
+                .explorer
+                .update(cx, |explorer, cx| explorer.show_file(Some(path), cx));
+        }
         shell.update_title(window, cx);
         shell.text_changed(window, cx);
         shell.saved(path, window, cx);

@@ -389,6 +389,27 @@ pub struct Colors {
     /// The status bar without a folder open, which is always so for now.
     pub status_bar_bg: u32,
     pub status_bar_border: u32,
+    /// The text of the side bar, its title, and the header of its sections.
+    pub side_bar_fg: u32,
+    pub side_bar_title_fg: u32,
+    pub side_bar_section_bg: u32,
+    pub side_bar_section_fg: u32,
+    pub side_bar_section_border: u32,
+    /// The rows of lists and trees: under the mouse, selected while the list has the keyboard,
+    /// and selected while it has not. A foreground of 0 keeps the list's own.
+    pub list_hover_bg: u32,
+    pub list_active_selection_bg: u32,
+    pub list_active_selection_fg: u32,
+    pub list_inactive_selection_bg: u32,
+    pub list_inactive_selection_fg: u32,
+    /// The tab bar of the editor and the active tab. A border of 0 is none.
+    pub tabs_bg: u32,
+    pub tabs_border: u32,
+    pub tab_active_bg: u32,
+    pub tab_active_fg: u32,
+    pub tab_border: u32,
+    pub tab_active_border: u32,
+    pub tab_active_border_top: u32,
 
     pub editor_bg: u32,
     pub editor_fg: u32,
@@ -479,6 +500,23 @@ impl Colors {
             panel_border: opaque(BORDER),
             status_bar_bg: opaque(STATUS_BAR_BG),
             status_bar_border: opaque(BORDER),
+            side_bar_fg: opaque(TEXT_SECONDARY),
+            side_bar_title_fg: opaque(TEXT_MUTED),
+            side_bar_section_bg: 0,
+            side_bar_section_fg: opaque(TEXT_SECONDARY),
+            side_bar_section_border: 0,
+            list_hover_bg: opaque(SURFACE_HOVER),
+            list_active_selection_bg: opaque(SURFACE_SELECTED),
+            list_active_selection_fg: opaque(TEXT_PRIMARY),
+            list_inactive_selection_bg: opaque(SURFACE_ELEVATED),
+            list_inactive_selection_fg: 0,
+            tabs_bg: opaque(TAB_INACTIVE_BG),
+            tabs_border: opaque(BORDER),
+            tab_active_bg: opaque(TAB_ACTIVE_BG),
+            tab_active_fg: opaque(TAB_ACTIVE_FG),
+            tab_border: opaque(BORDER),
+            tab_active_border: 0,
+            tab_active_border_top: opaque(TAB_ACTIVE_BORDER),
             editor_bg: opaque(EDITOR_BG),
             editor_fg: opaque(EDITOR_FG),
             cursor: opaque(EDITOR_CURSOR),
@@ -572,6 +610,33 @@ impl Colors {
             panel_border: color("panel.border"),
             status_bar_bg: color("statusBar.noFolderBackground"),
             status_bar_border: color("statusBar.noFolderBorder"),
+            // Unset, the side bar has the workbench's text color.
+            side_bar_fg: theme
+                .color("sideBar.foreground")
+                .or_else(|| theme.color("foreground"))
+                .map_or(0, |color| color.0),
+            side_bar_title_fg: theme
+                .color("sideBarTitle.foreground")
+                .or_else(|| theme.color("foreground"))
+                .map_or(0, |color| color.0),
+            side_bar_section_bg: color("sideBarSectionHeader.background"),
+            side_bar_section_fg: theme
+                .color("sideBarSectionHeader.foreground")
+                .or_else(|| theme.color("foreground"))
+                .map_or(0, |color| color.0),
+            side_bar_section_border: color("sideBarSectionHeader.border"),
+            list_hover_bg: color("list.hoverBackground"),
+            list_active_selection_bg: color("list.activeSelectionBackground"),
+            list_active_selection_fg: color("list.activeSelectionForeground"),
+            list_inactive_selection_bg: color("list.inactiveSelectionBackground"),
+            list_inactive_selection_fg: color("list.inactiveSelectionForeground"),
+            tabs_bg: color("editorGroupHeader.tabsBackground"),
+            tabs_border: color("editorGroupHeader.tabsBorder"),
+            tab_active_bg: color("tab.activeBackground"),
+            tab_active_fg: color("tab.activeForeground"),
+            tab_border: color("tab.border"),
+            tab_active_border: color("tab.activeBorder"),
+            tab_active_border_top: color("tab.activeBorderTop"),
             editor_bg: color("editor.background"),
             editor_fg: color("editor.foreground"),
             cursor: color("editorCursor.foreground"),

@@ -13,6 +13,7 @@ use gpui::{Context, Window, prelude::*};
 use settings::{AutoSave, Settings, set_setting, user_rules};
 
 use crate::active_theme;
+use crate::file_icons;
 use crate::files::{ask, open};
 use crate::keymap;
 use crate::shell::Shell;
@@ -137,9 +138,12 @@ impl Shell {
             .as_ref()
             .and_then(|files| files.folder.parent())
             .map(|folder| folder.join("extensions"));
-        if let Err(error) =
-            active_theme::use_theme(&settings.color_theme, extensions.as_deref(), cx)
-        {
+        let icon_theme = settings.icon_theme.as_deref();
+        let errors = [
+            active_theme::use_theme(&settings.color_theme, extensions.as_deref(), cx),
+            file_icons::use_icon_theme(icon_theme, extensions.as_deref(), cx),
+        ];
+        for error in errors.into_iter().filter_map(Result::err) {
             self.start(window, cx, async move |_, cx| {
                 ask(cx, &error, None, &["OK"]).await;
             });

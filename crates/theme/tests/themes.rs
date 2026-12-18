@@ -75,6 +75,26 @@ fn colors_a_theme_does_not_set_have_vs_codes_defaults() {
 }
 
 #[test]
+fn tabs_and_lists_have_vs_codes_defaults() {
+    let theme = built_in("Visual Studio Dark");
+    assert!(!theme.defines("tab.activeBackground"));
+    assert_eq!(
+        theme.color("tab.activeBackground"),
+        theme.color("editor.background")
+    );
+    assert_eq!(theme.color("list.hoverBackground"), Color::parse("#2A2D2E"));
+    assert_eq!(theme.color("sideBar.foreground"), None);
+    let high_contrast = built_in("Default High Contrast");
+    assert_eq!(high_contrast.color("sideBarSectionHeader.background"), None);
+    assert_eq!(
+        high_contrast.color("tab.border"),
+        high_contrast.color("contrastBorder")
+    );
+    let light = built_in("Visual Studio Light");
+    assert_eq!(light.color("tab.activeForeground"), Color::parse("#333333"));
+}
+
+#[test]
 fn guides_and_folding_have_vs_codes_defaults() {
     // Each id falls back on the one it replaced, and that on the color of whitespace.
     let chain = [

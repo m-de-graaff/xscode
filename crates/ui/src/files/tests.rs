@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
-use backend::{Backend, FileContent, FileStat, LocalBackend, Reply};
+use backend::{Backend, DirEntry, FileContent, FileStat, LocalBackend, Reply};
 use gpui::{EntityInputHandler, TestAppContext, VisualTestContext};
 use tempfile::{TempDir, tempdir};
 
@@ -104,6 +104,34 @@ fn a_new_file_asks_for_a_name(cx: &mut TestAppContext) {
     cx.run_until_parked();
     shows(&shell, cx, "b.txt", "x");
     assert_eq!(fs::read(&path).unwrap(), b"x");
+}
+
+#[gpui::test]
+fn a_file_saved_under_a_name_takes_its_language_and_shows_in_the_explorer(cx: &mut TestAppContext) {
+    let (dir, _, shell, cx) = open(cx, Some(b"one"));
+    cx.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    cx.simulate_keystrokes("ctrl-n");
+    cx.simulate_input("x");
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.document.as_ref().unwrap().language_id, "plaintext");
+    });
+    cx.simulate_keystrokes("ctrl-s");
+    // In the folder the explorer already shows.
+    let path = dir.path().join("main.rs");
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    cx.run_until_parked();
+    shows(&shell, cx, "main.rs", "x");
+    let explorer = shell.read_with(cx, |shell, cx| {
+        let doc = shell.document.as_ref().unwrap();
+        assert_eq!(doc.language_id, "rust");
+        let language = doc.view.read(cx).editor.language();
+        assert_eq!(language, Some(syntax::Language::Rust));
+        shell.explorer.clone()
+    });
+    explorer.read_with(cx, |explorer, _| {
+        assert_eq!(explorer.selected(), Some(path.as_path()));
+    });
+    assert!(cx.debug_bounds("explorer-row-main.rs").is_some());
 }
 
 #[gpui::test]
@@ -299,6 +327,10 @@ impl Backend for FullDisk {
         fs::write(path, "").unwrap();
         Box::pin(async { Err(FileError::Incomplete("The disk is full.".into())) })
     }
+
+    fn list(&self, path: &Path) -> Reply<Vec<DirEntry>> {
+        LocalBackend.list(path)
+    }
 }
 
 #[gpui::test]
@@ -317,4 +349,34 @@ fn after_a_failed_write_the_text_counts_as_unsaved(cx: &mut TestAppContext) {
     assert!(!cx.has_pending_prompt());
     shows(&shell, cx, "a.txt", "one");
     assert_eq!(fs::read(&path).unwrap(), b"one");
+}
+
+#[gpui::test]
+fn a_file_clicked_in_the_explorer_opens_in_the_editor(cx: &mut TestAppContext) {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("a.txt"), "one").unwrap();
+    fs::write(dir.path().join("b.txt"), "two").unwrap();
+    let file = dir.path().join("a.txt");
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let mut shell = Shell::new(Arc::new(LocalBackend), None, window, cx);
+        shell.open(file, window, cx);
+        shell
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    cx.run_until_parked();
+    shows(&shell, cx, "a.txt", "one");
+
+    let row = cx.debug_bounds("explorer-row-b.txt").unwrap();
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    shows(&shell, cx, "b.txt", "two");
+    // Still the same folder, with the new file selected.
+    let explorer = shell.read_with(cx, |shell, _| shell.explorer.clone());
+    explorer.read_with(cx, |explorer, _| {
+        assert_eq!(explorer.root(), Some(dir.path()));
+        assert_eq!(
+            explorer.selected(),
+            Some(dir.path().join("b.txt").as_path())
+        );
+    });
 }

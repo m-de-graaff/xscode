@@ -534,6 +534,69 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         [Unset, Unset, Ref("contrastBorder"), Ref("contrastBorder")],
     ),
     ("editorStickyScroll.shadow", [Ref("scrollbar.shadow"); 4]),
+    // Tabs and the side bar: `theme.ts`; lists: `listColors.ts`.
+    (
+        "editorGroupHeader.tabsBackground",
+        [Hex(0x252526ff), Hex(0xf3f3f3ff), Unset, Unset],
+    ),
+    ("editorGroupHeader.tabsBorder", [Unset; 4]),
+    ("tab.activeBackground", [Ref("editor.background"); 4]),
+    (
+        "tab.activeForeground",
+        [
+            Hex(0xffffffff),
+            Hex(0x333333ff),
+            Hex(0xffffffff),
+            Hex(0x292929ff),
+        ],
+    ),
+    (
+        "tab.border",
+        [
+            Hex(0x252526ff),
+            Hex(0xf3f3f3ff),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    ("tab.activeBorder", [Unset; 4]),
+    (
+        "tab.activeBorderTop",
+        [Unset, Unset, Unset, Hex(0xb5200dff)],
+    ),
+    ("sideBar.foreground", [Unset; 4]),
+    ("sideBarTitle.foreground", [Ref("sideBar.foreground"); 4]),
+    (
+        "sideBarSectionHeader.background",
+        [Hex(0x80808033), Hex(0x80808033), Unset, Unset],
+    ),
+    (
+        "sideBarSectionHeader.foreground",
+        [Ref("sideBar.foreground"); 4],
+    ),
+    ("sideBarSectionHeader.border", [Ref("contrastBorder"); 4]),
+    (
+        "list.hoverBackground",
+        [
+            Hex(0x2a2d2eff),
+            Hex(0xf0f0f0ff),
+            Hex(0xffffff1a),
+            Hex(0x0f4a851a),
+        ],
+    ),
+    (
+        "list.activeSelectionBackground",
+        [Hex(0x04395eff), Hex(0x0060c0ff), Unset, Hex(0x0f4a851a)],
+    ),
+    (
+        "list.activeSelectionForeground",
+        [Hex(0xffffffff), Hex(0xffffffff), Unset, Unset],
+    ),
+    (
+        "list.inactiveSelectionBackground",
+        [Hex(0x37373dff), Hex(0xe4e6f1ff), Unset, Hex(0x0f4a851a)],
+    ),
+    ("list.inactiveSelectionForeground", [Unset; 4]),
 ];
 
 /// The default of a color, `None` when it has none or is not known.

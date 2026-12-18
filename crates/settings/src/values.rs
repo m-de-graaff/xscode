@@ -21,6 +21,8 @@ pub struct Settings {
     /// `workbench.colorTheme`: the label or id of a VS Code color theme, or `XSCode` for the app's
     /// own colors.
     pub color_theme: String,
+    /// `workbench.iconTheme`: the id of a file icon theme; `None` (`null`) for no file icons.
+    pub icon_theme: Option<String>,
 }
 
 impl Default for Settings {
@@ -30,6 +32,7 @@ impl Default for Settings {
             eol: if cfg!(windows) { Eol::CrLf } else { Eol::Lf },
             files: FileOptions::default(),
             color_theme: "XSCode".to_owned(),
+            icon_theme: Some("xscode-lucide".to_owned()),
         }
     }
 }
@@ -116,6 +119,11 @@ impl Settings {
                     self.color_theme = theme.to_owned();
                 }
             }
+            "workbench.iconTheme" => match value {
+                Value::String(theme) => self.icon_theme = Some(theme.clone()),
+                Value::Null => self.icon_theme = None,
+                _ => {}
+            },
             "files.eol" => match value.as_str() {
                 Some("\n") => self.eol = Eol::Lf,
                 Some("\r\n") => self.eol = Eol::CrLf,
@@ -478,6 +486,7 @@ mod tests {
             "files.autoSaveDelay": 500,
             "files.hotExit": "off",
             "workbench.colorTheme": "Light+",
+            "workbench.iconTheme": "vscode-icons",
         }"#;
         let expected = Settings {
             editor: EditorOptions {
@@ -544,6 +553,7 @@ mod tests {
                 hot_exit: HotExit::Off,
             },
             color_theme: "Light+".into(),
+            icon_theme: Some("vscode-icons".into()),
         };
         assert_eq!(Settings::parse(text), Ok(expected));
     }
@@ -551,8 +561,9 @@ mod tests {
     #[test]
     fn unknown_and_invalid_settings_change_nothing() {
         let text = r#"{
-            "workbench.iconTheme": "vs-seti",
+            "workbench.productIconTheme": "fluent-icons",
             "workbench.colorTheme": 7,
+            "workbench.iconTheme": false,
             "[rust]": { "editor.tabSize": 8 },
             "editor.fontSize": "large",
             "editor.fontFamily": 3,
@@ -567,6 +578,12 @@ mod tests {
         assert_eq!(Settings::parse(text), Ok(Settings::default()));
         assert_eq!(Settings::parse(""), Ok(Settings::default()));
         assert!(Settings::parse("[]").is_err());
+    }
+
+    #[test]
+    fn null_turns_file_icons_off() {
+        let settings = Settings::parse(r#"{ "workbench.iconTheme": null }"#).unwrap();
+        assert_eq!(settings.icon_theme, None);
     }
 
     #[test]

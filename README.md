@@ -40,8 +40,9 @@ only draws.
 - Folding by syntax (Rust, TypeScript, JavaScript, JSON) or by indentation, with VS Code's commands, keys and gutter, and indent guides
 - Bracket pair colors, matching brackets and bracket pair guides as in VS Code, with Go to Bracket, Select to Bracket and Remove Brackets
 - Sticky scroll as in VS Code: the lines of the scopes you are in stay at the top, from the outline in Rust, TypeScript, JavaScript and JSON, and from folding or indentation elsewhere
+- File icon themes (`workbench.iconTheme`): XSCode's Lucide icons, vscode-icons, or a theme from a `.vsix`, in a tab for the open file and an explorer of its folder
 
-**Next:** icon themes. See the [roadmap](#roadmap).
+**Next:** the workbench layout. See the [roadmap](#roadmap).
 
 ## Build and run
 
@@ -147,7 +148,7 @@ has the details.
 | --- | --- | --- |
 | M0 | Setup, CI and VS Code baselines | Done |
 | M1 | Foundation: editing, files, settings, find and replace, auto-save | Done: 9 of 9 phases |
-| M2 | Syntax highlighting, folding, VS Code color and icon themes | In progress: 5 of 6 phases done |
+| M2 | Syntax highlighting, folding, VS Code color and icon themes | Done |
 | M3 | Workbench: explorer, tabs, splits, command palette, search | |
 | M4 | WSL agent | |
 | M5 | Language servers, after which it should be usable every day | |
@@ -191,7 +192,7 @@ cargo deny check bans licenses sources
 XSCode has no licence yet, so you may read the code here but have no permission to reuse it.
 Third-party parts keep their own licences: code and tests ported from
 [VS Code](https://github.com/microsoft/vscode) (MIT), the patched GPUI backend
-([Apache-2.0](vendor/gpui_platform_windows/LICENSE-APACHE)) and the
-[Lucide](https://lucide.dev) icons ([licence](crates/ui/icons/LICENSE-LUCIDE)).
+([Apache-2.0](vendor/gpui_platform_windows/LICENSE-APACHE)), the
+[Lucide](https://lucide.dev) icons ([licence](crates/ui/icons/LICENSE-LUCIDE), and [in the icon theme](crates/theme/icon-themes/lucide/LICENSE)) and the [vscode-icons](https://github.com/vscode-icons/vscode-icons) theme (MIT, in `crates/theme/icon-themes/vscode-icons.vsix`).
 
 XSCode is not affiliated with Microsoft. Visual Studio Code is a Microsoft product.

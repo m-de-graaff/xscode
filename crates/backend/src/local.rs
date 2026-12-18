@@ -6,7 +6,7 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::{Backend, Expected, FileContent, FileError, FileStat, Reply, WriteOptions};
+use crate::{Backend, DirEntry, Expected, FileContent, FileError, FileStat, Reply, WriteOptions};
 
 /// Does the work on the thread that polls the [`Reply`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -21,6 +21,11 @@ impl Backend for LocalBackend {
     fn write(&self, path: &Path, bytes: Vec<u8>, options: WriteOptions) -> Reply<FileStat> {
         let path: PathBuf = path.to_owned();
         Box::pin(async move { write(&path, &bytes, options) })
+    }
+
+    fn list(&self, path: &Path) -> Reply<Vec<DirEntry>> {
+        let path = path.to_owned();
+        Box::pin(async move { list(&path) })
     }
 }
 
@@ -52,6 +57,30 @@ fn read(path: &Path) -> Result<FileContent, FileError> {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     Ok(FileContent { bytes, stat })
+}
+
+/// As `diskFileSystemProvider.ts`'s `readdir`: a link is what it points to, and a link that
+/// points nowhere is a file. An entry that cannot be read is left out, as one without permission.
+fn list(path: &Path) -> Result<Vec<DirEntry>, FileError> {
+    if !fs::metadata(path)?.is_dir() {
+        return Err(FileError::NotFolder);
+    }
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(path)? {
+        let Ok(entry) = entry else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let is_folder = match kind {
+            kind if kind.is_symlink() => fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()),
+            kind => kind.is_dir(),
+        };
+        entries.push(DirEntry {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            is_folder,
+        });
+    }
+    Ok(entries)
 }
 
 fn write(path: &Path, bytes: &[u8], options: WriteOptions) -> Result<FileStat, FileError> {

@@ -6,16 +6,18 @@ use std::sync::Arc;
 
 use backend::Backend;
 use gpui::{
-    App, Context, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*,
-    px, rgba,
+    App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Task, Window, div,
+    prelude::*, px, rgba,
 };
 use settings::Settings;
 use state::{Backups, StateStore};
 
 use crate::active_theme;
+use crate::explorer::{Explorer, OpenFile};
 use crate::files::Document;
 use crate::keymap::{self, RunCommand};
 use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes};
+use crate::tab_bar::{self, TabInfo};
 use crate::user_files::UserFiles;
 use crate::{WINDOW_TITLE, window_state};
 
@@ -49,6 +51,8 @@ pub struct Shell {
     pub backups: Option<Backups>,
     /// Has the focus when no editor is open, so that keys work.
     focus: FocusHandle,
+    /// The folder of the open file, in the side bar.
+    pub explorer: Entity<Explorer>,
 }
 
 impl Shell {
@@ -92,7 +96,13 @@ impl Shell {
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let explorer = cx.new(|cx| Explorer::new(backend.clone(), cx));
+        cx.subscribe_in(&explorer, window, |shell, _, OpenFile(path), window, cx| {
+            shell.open_existing(path.clone(), window, cx);
+        })
+        .detach();
         Self {
+            explorer,
             backend,
             settings: Settings::default(),
             user_files: None,
@@ -137,14 +147,34 @@ impl Render for Shell {
             .h_full()
             .bg(rgba(colors.side_bar_bg))
             .border_r_1()
-            .border_color(rgba(colors.side_bar_border));
+            .border_color(rgba(colors.side_bar_border))
+            .child(self.explorer.clone());
+        let tab_bar = self.document.as_ref().map(|doc| {
+            let path = doc.path_or_name();
+            let tab = TabInfo {
+                path: &path,
+                dirty: doc.is_dirty(cx),
+                language_id: doc.language_id,
+            };
+            tab_bar::tab_bar(tab, &colors, window, cx)
+        });
+        let editor = self.document.as_ref().map(|doc| {
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .child(doc.view.clone())
+        });
         let editor_area = div()
             .debug_selector(|| "editor-area".into())
             .flex_1()
             .min_h(px(0.0))
             .w_full()
+            .flex()
+            .flex_col()
             .bg(rgba(colors.editor_bg))
-            .children(self.document.as_ref().map(|doc| doc.view.clone()));
+            .children(tab_bar)
+            .children(editor);
         let panel = div()
             .debug_selector(|| "panel".into())
             .flex_none()
@@ -276,7 +306,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_editor_fills_the_editor_area(cx: &mut TestAppContext) {
+    fn the_editor_fills_the_editor_area_below_its_tab(cx: &mut TestAppContext) {
         let (_shell, cx) = cx.add_window_view(|window, cx| {
             let mut shell = empty(window, cx);
             shell.show_text("hello", window, cx);
@@ -285,7 +315,44 @@ mod tests {
         cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.run_until_parked();
 
-        assert_eq!(bounds(cx, "editor"), bounds(cx, "editor-area"));
+        let area = bounds(cx, "editor-area");
+        assert_eq!(bounds(cx, "tab-bar"), rect(348.0, 35.0, 852.0, 35.0));
+        assert_eq!(bounds(cx, "tab").origin, area.origin);
+        assert_eq!(bounds(cx, "tab").size.height, px(35.0));
+        assert_eq!(bounds(cx, "editor"), rect(348.0, 70.0, 852.0, 442.0));
+    }
+
+    #[gpui::test]
+    fn the_tab_shows_the_icon_of_the_file_and_whether_it_is_saved(cx: &mut TestAppContext) {
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let mut shell = empty(window, cx);
+            shell.show_text("", window, cx);
+            shell
+        });
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        cx.run_until_parked();
+        // Untitled text is plain text, which has an icon of its own.
+        let icon = bounds(cx, "tab-icon");
+        assert_eq!(icon.origin.x - bounds(cx, "tab").origin.x, px(10.0));
+        assert_eq!(icon.size, size(px(16.0), px(16.0)));
+        assert!(cx.debug_bounds("tab-dirty").is_none());
+
+        cx.simulate_input("x");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-dirty").is_some());
+
+        // Without file icons, the name starts where the icon was.
+        cx.update(|_, cx| crate::file_icons::use_icon_theme(None, None, cx).unwrap());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-icon").is_none());
+        drop(shell);
+    }
+
+    #[gpui::test]
+    fn no_file_no_tab(cx: &mut TestAppContext) {
+        let (_shell, cx) = cx.add_window_view(empty);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-bar").is_none());
     }
 
     #[gpui::test]

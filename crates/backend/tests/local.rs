@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use backend::{Backend, Expected, FileError, FileStat, LocalBackend, Reply, WriteOptions};
+use backend::{
+    Backend, DirEntry, Expected, FileError, FileStat, LocalBackend, Reply, WriteOptions,
+};
 use tempfile::{TempDir, tempdir};
 
 fn file(content: &[u8]) -> (TempDir, PathBuf) {
@@ -131,4 +133,30 @@ fn a_locked_file_keeps_its_content() {
     assert!(matches!(locked, Err(FileError::Incomplete(_))));
     drop(other);
     assert_eq!(fs::read(&path).unwrap(), b"theirs");
+}
+
+#[test]
+fn a_folder_lists_its_files_and_folders() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("b.txt"), b"").unwrap();
+    fs::create_dir(dir.path().join("a")).unwrap();
+    let mut entries = now(LocalBackend.list(dir.path())).unwrap();
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    let folder = |name: &str| DirEntry {
+        name: name.into(),
+        is_folder: true,
+    };
+    let file = DirEntry {
+        name: "b.txt".into(),
+        is_folder: false,
+    };
+    assert_eq!(entries, [folder("a"), file]);
+}
+
+#[test]
+fn only_a_folder_can_be_listed() {
+    let (dir, path) = file(b"text");
+    assert_eq!(now(LocalBackend.list(&path)), Err(FileError::NotFolder));
+    let missing = dir.path().join("missing");
+    assert_eq!(now(LocalBackend.list(&missing)), Err(FileError::NotFound));
 }
