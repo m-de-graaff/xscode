@@ -22,6 +22,7 @@ mod icons;
 mod keymap;
 mod layout;
 mod panel;
+mod sashes;
 mod scroll_test;
 mod shell;
 mod tab_bar;

@@ -19,8 +19,11 @@ use crate::explorer::{Explorer, OpenFile};
 use crate::files::Document;
 use crate::icons;
 use crate::keymap::{self, RunCommand};
-use crate::layout::{LayoutInput, PanelInput, Side, default_panel_size, default_side_bar_width};
+use crate::layout::{
+    LayoutInput, PanelInput, SashTarget, Side, default_panel_size, default_side_bar_width,
+};
 use crate::panel::{self, PanelAction};
+use crate::sashes::SashDrag;
 use crate::tab_bar::{self, TabInfo};
 use crate::title_bar;
 use crate::user_files::UserFiles;
@@ -62,6 +65,11 @@ pub struct Shell {
     pub layout: LayoutState,
     /// The panel is in the editor's place.
     pub panel_maximized: bool,
+    /// The sash that is dragged.
+    pub sash_drag: Option<SashDrag>,
+    /// The sash the mouse has stayed on, and the wait before it shows.
+    pub sash_hover: Option<SashTarget>,
+    pub sash_hover_task: Option<Task<()>>,
 }
 
 impl Shell {
@@ -125,6 +133,9 @@ impl Shell {
             // A panel that was maximized when it was last shown opens so again.
             panel_maximized: !layout.panel_hidden && layout.panel_was_last_maximized,
             layout,
+            sash_drag: None,
+            sash_hover: None,
+            sash_hover_task: None,
             backend,
             settings: Settings::default(),
             user_files: None,
@@ -332,6 +343,8 @@ impl Render for Shell {
                 })
         });
 
+        let sashes = self.render_sashes(&parts.sashes, &colors, cx);
+
         let mut context = gpui::KeyContext::default();
         if self.document.is_some() {
             context.add("editorIsOpen");
@@ -363,6 +376,7 @@ impl Render for Shell {
             .children(editor)
             .children(panel)
             .children(status_bar)
+            .children(sashes)
     }
 }
 

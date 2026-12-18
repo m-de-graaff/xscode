@@ -216,6 +216,16 @@ pub fn default_panel_size(position: PanelLocation, window_width: f32, window_hei
     }
 }
 
+/// What a double click on the panel's sash makes it: 40 % of the window's height below or above
+/// the editor (`panelPart.ts`' `preferredHeight`), 300 beside it.
+pub fn panel_reset_size(position: PanelLocation, window_height: f32) -> f32 {
+    if position.is_horizontal() {
+        (window_height * 0.4).floor()
+    } else {
+        PANEL_MIN_WIDTH
+    }
+}
+
 /// The smallest cell of a card: its content, its border and its gaps.
 fn min_cell(content: f32, before: f32, after: f32) -> f32 {
     content + 2.0 * BORDER + before + after
