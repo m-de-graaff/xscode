@@ -3,11 +3,11 @@ use std::sync::Arc;
 
 use backend::LocalBackend;
 use editor::ViewRow;
-use gpui::TestAppContext;
+use gpui::{TestAppContext, TextRun, font, rgba};
 use syntax::{Language, Scope, Span};
 use tempfile::tempdir;
 
-use super::scoped;
+use super::{recolor, scoped};
 use crate::active_theme;
 use crate::shell::Shell;
 
@@ -137,4 +137,47 @@ fn text_without_a_scope_has_the_style_of_the_files_root_scope() {
     assert_eq!(theme.plain(Some(Language::Rust)).color, 0xabcdefff);
     // A text without a language is not Rust.
     assert_ne!(theme.plain(None).color, 0xabcdefff);
+}
+
+fn plain(len: usize) -> TextRun {
+    TextRun {
+        len,
+        font: font("Mono"),
+        color: rgba(0xffffffff).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    }
+}
+
+#[test]
+fn brackets_take_their_colors_inside_the_runs() {
+    // "f(a) {" with "f(a)" in one run and " {" in another; "(" and "{" colored, ")" too.
+    let runs = vec![plain(4), plain(2)];
+    let brackets = [(1..2, 0xff0000ff), (3..4, 0xff0000ff), (5..6, 0x0000ffff)];
+    let recolored = recolor(runs, &row(1, 7, 0), "f(a) {", 6, 4, &brackets);
+    let parts: Vec<(usize, u32)> = recolored
+        .iter()
+        .map(|run| (run.len, u32::from(gpui::Rgba::from(run.color))))
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            (1, 0xffffffff),
+            (1, 0xff0000ff),
+            (1, 0xffffffff),
+            (1, 0xff0000ff),
+            (1, 0xffffffff),
+            (1, 0x0000ffff),
+        ]
+    );
+}
+
+#[test]
+fn brackets_outside_a_wrapped_row_are_not_colored() {
+    // "ab(cd)" wrapped after "ab(": the second row is "cd)".
+    let brackets = [(2..3, 0xff0000ff), (5..6, 0x0000ffff)];
+    let recolored = recolor(vec![plain(3)], &row(4, 7, 0), "cd)", 3, 4, &brackets);
+    let lens: Vec<usize> = recolored.iter().map(|run| run.len).collect();
+    assert_eq!(lens, [2, 1]);
 }

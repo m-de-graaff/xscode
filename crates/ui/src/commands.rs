@@ -152,6 +152,16 @@ const COMMANDS: &[(&str, Command)] = &[
         Edit(Editor::toggle_word_wrap, Reveal::Nothing),
     ),
     ("editor.action.changeAll", View(select_highlights)),
+    // Brackets, as `bracketMatching.ts` registers them: VS Code reveals the first selection.
+    (
+        "editor.action.jumpToBracket",
+        Edit(Editor::jump_to_bracket, Reveal::Primary),
+    ),
+    ("editor.action.selectToBracket", View(select_to_bracket)),
+    (
+        "editor.action.removeBrackets",
+        Edit(Editor::remove_brackets, Reveal::Nothing),
+    ),
     // Folding, as `folding.ts` registers it. VS Code scrolls the primary selection into the
     // middle of the view after each, if it is outside.
     ("editor.unfold", View(unfold)),
@@ -366,6 +376,13 @@ fn select_highlights(view: &mut EditorView, _: &Value, cx: &mut Context<EditorVi
     let text_focused = view.focused();
     view.editor.select_highlights(text_focused);
     view.changed(Reveal::Nothing, cx);
+}
+
+/// `selectBrackets`, `true` unless it is `false`: whether the brackets are selected too.
+fn select_to_bracket(view: &mut EditorView, args: &Value, cx: &mut Context<EditorView>) {
+    let select_brackets = args.get("selectBrackets").and_then(Value::as_bool) != Some(false);
+    view.editor.select_to_bracket(select_brackets);
+    view.changed(Reveal::Primary, cx);
 }
 
 /// The arguments of `editor.fold` and `editor.unfold`: how many `levels`, the `direction` `up` or

@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use buffer::{Position, Range, Selection, TextBuffer};
 use editor::{
-    Affinity, Editor, EditorLayout, EditorOptions, LayoutInput, LineNumbers, MAX_LINE_CHARS,
-    Scroll, ScrollSize, Scrollbar, ShowFoldingControls, ViewPosition, ViewRow, WrappingStrategy,
-    display_offset_from, display_text_from, visible_lines, wheel_pixels, wheel_scroll,
+    Affinity, BracketGuides, Editor, EditorLayout, EditorOptions, GuideLine,
+    HighlightActiveIndentation, LayoutInput, LineNumbers, MAX_LINE_CHARS, Scroll, ScrollSize,
+    Scrollbar, ShowFoldingControls, ViewPosition, ViewRow, WrappingStrategy, display_offset_from,
+    display_text_from, visible_lines, wheel_pixels, wheel_scroll,
 };
 use gpui::{
     App, Axis, BorderStyle, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase,
@@ -21,6 +22,7 @@ use gpui::{
 use syntax::{Scope, Span};
 
 use crate::active_theme::{self, Theme, TokenStyle};
+use crate::editor_brackets;
 use crate::editor_folding::{Chevron, FoldTarget, paint_chevron, shows_expanded};
 use crate::editor_font::EditorFont;
 use crate::editor_input::Composing;
@@ -57,6 +59,8 @@ pub enum Reveal {
     /// The selection nearest to the start or the end of the text.
     Top,
     Bottom,
+    /// The first selection, the primary one.
+    Primary,
     /// The selection that was added last.
     Last,
     /// The same, in the middle of the view if it was outside.
@@ -113,6 +117,8 @@ pub struct EditorView {
     focus: FocusHandle,
     /// Whether keys go to this editor: it has the focus, and its window is the active one.
     focused: bool,
+    /// The same, or its find widget has it: VS Code's `hasWidgetFocus`.
+    widget_focused: bool,
     cursor_visible: bool,
     blink: Option<Task<()>>,
     /// The find and replace inputs.
@@ -121,6 +127,8 @@ pub struct EditorView {
     pub find_selections: Option<Vec<Selection>>,
     /// The parse of the text that runs in the background.
     pub(crate) parsing: Option<Task<()>>,
+    /// Finding the bracket pairs again, in the background.
+    pub(crate) bracketing: Option<Task<()>>,
     /// Finding the foldable ranges again, after a moment, in the background.
     pub(crate) folding: Option<Task<()>>,
     /// The folding control or "⋯" the mouse went down on.
@@ -145,6 +153,10 @@ struct Frame {
     composing: Option<Bounds<Pixels>>,
     /// Indent guides, and whether each is the active one.
     guides: Vec<(Bounds<Pixels>, bool)>,
+    /// Bracket pair guides, and their colors.
+    bracket_guides: Vec<(Bounds<Pixels>, u32)>,
+    /// The brackets at the cursors and their matches.
+    bracket_boxes: Vec<Bounds<Pixels>>,
     /// Behind the first line of each folded range.
     fold_backgrounds: Vec<Bounds<Pixels>>,
     /// The "⋯" after it.
@@ -178,11 +190,13 @@ impl EditorView {
             keep_top: None,
             focus: cx.focus_handle(),
             focused: false,
+            widget_focused: false,
             cursor_visible: true,
             blink: None,
             find_fields: FindFields::new(cx),
             find_selections: None,
             parsing: None,
+            bracketing: None,
             folding: None,
             fold_press: None,
         }
@@ -273,6 +287,8 @@ impl EditorView {
             find_matches: Vec::new(),
             composing: None,
             guides: Vec::new(),
+            bracket_guides: Vec::new(),
+            bracket_boxes: Vec::new(),
             fold_backgrounds: Vec::new(),
             fold_placeholders: Vec::new(),
             chevrons: Vec::new(),
@@ -343,6 +359,21 @@ impl EditorView {
                 .range_highlight
                 .map(|range| (range, colors.range_highlight)),
         );
+        let bracket_colors = self.bracket_colors(lines_in_view.clone(), &colors);
+        let bracket_boxes: Vec<_> = self
+            .matching_brackets()
+            .iter()
+            .flat_map(|(open, close)| [to_rows(open), to_rows(close)])
+            .collect();
+        let options = self.editor.options();
+        let bracket_guides = if options.bracket_pair_guides == BracketGuides::Off {
+            Vec::new()
+        } else {
+            self.editor.row_bracket_guides(visible.clone())
+        };
+        let always_active =
+            options.highlight_active_indentation == HighlightActiveIndentation::Always;
+        let indent_size = self.editor.indent_size();
         let guides = self.editor.row_indent_guides(visible.clone());
         let active_guide = self.editor.active_indent_guide(lines_in_view.clone());
         let guide_width = px(font.char_width * self.editor.indent_size() as f32);
@@ -370,8 +401,11 @@ impl EditorView {
             let spans = colored
                 .get(line.wrapping_sub(lines_in_view.start))
                 .map_or(&[][..], Vec::as_slice);
+            let brackets = bracket_colors
+                .get(line.wrapping_sub(lines_in_view.start))
+                .map_or(&[][..], Vec::as_slice);
             let Some((text, shaped)) =
-                self.shape_row(&view_row, spans, Some(theme.as_ref()), window)
+                self.shape_row(&view_row, spans, brackets, Some(theme.as_ref()), window)
             else {
                 continue;
             };
@@ -458,13 +492,58 @@ impl EditorView {
                 let underline = Bounds::new(point(left, top), size(right - left, px(1.0)));
                 frame.composing = Some(underline);
             }
+            let row_brackets = bracket_guides
+                .get(row - visible.start)
+                .map_or(&[][..], Vec::as_slice);
             for level in 1..=guides {
+                if editor_brackets::under_bracket_guide(row_brackets, (level - 1) * indent_size + 1)
+                {
+                    continue;
+                }
                 let left = origin.x + guide_width * (level - 1) as f32;
                 let guide = Bounds::new(point(left, origin.y), size(px(1.0), frame.line_height));
-                let active = active_guide.is_some_and(|active| {
-                    active.indent == level && (active.start..=active.end).contains(&line)
-                });
+                let active = (always_active || row_brackets.is_empty())
+                    && active_guide.is_some_and(|active| {
+                        active.indent == level && (active.start..=active.end).contains(&line)
+                    });
                 frame.guides.push((guide, active));
+            }
+            // `leftOffset`: where the row's first column is.
+            let first = x(view_row.view_column(view_row.start_column));
+            for guide in row_brackets {
+                let Some(color) = colors.bracket_guide(guide.level, guide.active) else {
+                    continue;
+                };
+                let left = match guide.start {
+                    GuideLine::Visible(column) => first + px(font.char_width) * (column - 1) as f32,
+                    GuideLine::Column(column) => x(view_row.view_column(column)),
+                };
+                let end = guide.horizontal.map_or(left, |horizontal| {
+                    x(view_row.view_column(horizontal.end_column))
+                });
+                let bounds =
+                    editor_brackets::guide_bounds(guide, left, end, origin.y, frame.line_height);
+                frame
+                    .bracket_guides
+                    .extend(bounds.map(|bounds| (bounds, color)));
+            }
+            for (start, end) in &bracket_boxes {
+                if !(start.row..=end.row).contains(&row) {
+                    continue;
+                }
+                let left = if row == start.row {
+                    x(start.column)
+                } else {
+                    origin.x
+                };
+                let right = if row == end.row {
+                    x(end.column)
+                } else {
+                    row_end
+                };
+                let bounds =
+                    Bounds::new(point(left, origin.y), size(right - left, frame.line_height));
+                frame.bracket_boxes.push(bounds);
             }
             // Without folding there are no ranges.
             let fold = self.editor.fold_range_at(line);
@@ -577,6 +656,7 @@ impl EditorView {
         &self,
         row: &ViewRow,
         spans: &[Span],
+        brackets: &[(std::ops::Range<usize>, u32)],
         theme: Option<&Theme>,
         window: &Window,
     ) -> Option<(String, ShapedLine)> {
@@ -593,6 +673,7 @@ impl EditorView {
             (None, ..) => TokenStyle::default(),
         };
         let runs = editor_syntax::runs(row, &text, display.len(), spans, tab_size, font, &style);
+        let runs = editor_syntax::recolor(runs, row, &text, display.len(), tab_size, brackets);
         let shaped = shape_runs(display, font, &runs, window);
         Some((text, shaped))
     }
@@ -600,7 +681,17 @@ impl EditorView {
     /// A row as it was drawn: a bold or italic face can be wider than the regular one.
     pub fn shape_drawn_row(&self, row: &ViewRow, window: &Window) -> Option<(String, ShapedLine)> {
         let spans = self.editor.syntax_highlights(row.line..row.line + 1);
-        self.shape_row(row, &spans[0], self.theme.as_deref(), window)
+        self.shape_row(row, &spans[0], &[], self.theme.as_deref(), window)
+    }
+
+    /// The brackets to box: those at the cursors and their matches, while the editor or its find
+    /// widget has the focus.
+    pub(crate) fn matching_brackets(&self) -> Vec<(Range, Range)> {
+        if self.widget_focused {
+            self.editor.matching_brackets()
+        } else {
+            Vec::new()
+        }
     }
 
     /// How far a place in the rows is from the start of its row, and the width of that row.
@@ -711,6 +802,7 @@ impl EditorView {
             }
             Reveal::Top => selections.iter().map(ends).min(),
             Reveal::Bottom => selections.iter().map(ends).max(),
+            Reveal::Primary => selections.first().map(ends),
             Reveal::Last | Reveal::LastInCenter => selections.last().map(ends),
         }
     }
@@ -1014,6 +1106,13 @@ fn paint(
                 };
                 window.paint_quad(fill(window.pixel_snap_bounds(*bounds), rgba(color)));
             }
+            for (bounds, color) in &frame.bracket_guides {
+                window.paint_quad(fill(window.pixel_snap_bounds(*bounds), rgba(*color)));
+            }
+            for bounds in &frame.bracket_boxes {
+                let (background, border) = (colors.bracket_match, colors.bracket_match_border);
+                window.paint_quad(bordered(*bounds, background, border, 1.0));
+            }
             for (origin, line) in &frame.lines {
                 let _ = line.paint(
                     *origin,
@@ -1209,7 +1308,9 @@ impl Render for EditorView {
             self.selecting = None;
             self.restart_blink(cx);
         }
+        self.widget_focused = self.focus.contains_focused(window, cx) && window.is_window_active();
         self.parse(cx);
+        self.find_brackets(cx);
         self.find_folds(cx);
         let (view, painted): (Entity<Self>, Entity<Self>) = (cx.entity(), cx.entity());
         div()

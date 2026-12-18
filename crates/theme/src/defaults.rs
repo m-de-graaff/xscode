@@ -424,6 +424,94 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         "editorGutter.foldingControlForeground",
         [Ref("icon.foreground"); 4],
     ),
+    // Brackets: `editorColorRegistry.ts`.
+    (
+        "editorBracketMatch.background",
+        [
+            Hex(0x0064001a),
+            Hex(0x0064001a),
+            Hex(0x0064001a),
+            Hex(0x00000000),
+        ],
+    ),
+    (
+        "editorBracketMatch.border",
+        [
+            Hex(0x888888ff),
+            Hex(0xb9b9b9ff),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
+        "editorBracketHighlight.foreground1",
+        [
+            Hex(0xffd700ff),
+            Hex(0x0431faff),
+            Hex(0xffd700ff),
+            Hex(0x0431faff),
+        ],
+    ),
+    (
+        "editorBracketHighlight.foreground2",
+        [
+            Hex(0xda70d6ff),
+            Hex(0x319331ff),
+            Hex(0xda70d6ff),
+            Hex(0x319331ff),
+        ],
+    ),
+    (
+        "editorBracketHighlight.foreground3",
+        [
+            Hex(0x179fffff),
+            Hex(0x7b3814ff),
+            Hex(0x87cefaff),
+            Hex(0x7b3814ff),
+        ],
+    ),
+    ("editorBracketHighlight.foreground4", [Hex(0x00000000); 4]),
+    ("editorBracketHighlight.foreground5", [Hex(0x00000000); 4]),
+    ("editorBracketHighlight.foreground6", [Hex(0x00000000); 4]),
+    (
+        "editorBracketHighlight.unexpectedBracket.foreground",
+        [
+            Hex(0xff1212cc),
+            Hex(0xff1212cc),
+            Hex(0xff3232ff),
+            Hex(0xb5200dff),
+        ],
+    ),
+    ("editorBracketPairGuide.background1", [Hex(0x00000000); 4]),
+    ("editorBracketPairGuide.background2", [Hex(0x00000000); 4]),
+    ("editorBracketPairGuide.background3", [Hex(0x00000000); 4]),
+    ("editorBracketPairGuide.background4", [Hex(0x00000000); 4]),
+    ("editorBracketPairGuide.background5", [Hex(0x00000000); 4]),
+    ("editorBracketPairGuide.background6", [Hex(0x00000000); 4]),
+    (
+        "editorBracketPairGuide.activeBackground1",
+        [Hex(0x00000000); 4],
+    ),
+    (
+        "editorBracketPairGuide.activeBackground2",
+        [Hex(0x00000000); 4],
+    ),
+    (
+        "editorBracketPairGuide.activeBackground3",
+        [Hex(0x00000000); 4],
+    ),
+    (
+        "editorBracketPairGuide.activeBackground4",
+        [Hex(0x00000000); 4],
+    ),
+    (
+        "editorBracketPairGuide.activeBackground5",
+        [Hex(0x00000000); 4],
+    ),
+    (
+        "editorBracketPairGuide.activeBackground6",
+        [Hex(0x00000000); 4],
+    ),
 ];
 
 /// The default of a color, `None` when it has none or is not known.
