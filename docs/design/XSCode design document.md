@@ -210,6 +210,7 @@ Each subsystem is its own crate with no UI dependency, so it is testable without
 ### Syntax and looks (`syntax`, `theme`)
 
 - **Highlighting:** tree-sitter, incremental, on a background thread. Semantic tokens from LSP are layered on top.
+- **Highlighting, as built in P14:** the grammar crates' own highlight queries, the last matching pattern winning as in `tree-sitter-highlight`; only the lines in view are highlighted, when drawn, and each line only up to 20,000 chars (`editor.maxTokenizationLineLength`). Typing into 5,000 lines costs the UI thread under 4 ms a keystroke; a parse takes under 50 ms, so the colors are at most one keystroke behind.
 - **Themes:** load VS Code color themes and icon themes directly from `.vsix` files or Open VSX. Themes are TextMate-scope based, so tree-sitter captures are mapped to TextMate scopes.
 - **Folding, brackets, indent guides, sticky scroll:** all derived from the tree-sitter tree, with indentation-based fallbacks for languages without a grammar.
 
@@ -307,6 +308,7 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | Our app, P12 (word wrap) | 652 (601–727) | – | 68 | 68 | – | 0.36 | – |
 | Our app, P12, 100 MB file | 794 (762–894) | – | 177 | 178 | – | 0.36 | – |
 | Our app, P13 (auto-save and backups) | 567 (534–634) | – | 68 | 68 | – | 0.50 | – |
+| Our app, P14 (tree-sitter, a colored Rust file) | 670 (629–778) | – | 69 | 72 | – | 0.43 | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 

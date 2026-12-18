@@ -1619,12 +1619,14 @@ fn a_text_file_is_not_colored(cx: &mut TestAppContext) {
 }
 ```
 
-The tests are a module of `editor_syntax.rs`. Create that file with only these lines, and add `mod editor_syntax;` after `mod editor_shapes;` in `crates/ui/src/lib.rs`:
+The tests are a module of `editor_syntax.rs`, which does not exist yet. Create it with only these two lines:
 
 ```rust
 #[cfg(test)]
 mod tests;
 ```
+
+Then add the line `mod editor_syntax;` after `mod editor_shapes;` in the crate root, `lib.rs`.
 
 - [ ] **Step 2: Run them, confirm they fail**
 
@@ -2054,6 +2056,11 @@ Open the PR with `gh pr create`, using the `writing-commits-and-prs` skill: what
 ## Changes made while building
 
 - Builds ran in the Visual Studio dev shell (`msvcrt.lib` and the C compiler for the grammars).
+- Task 4 Step 1 said the module lines went into `lib.rs`; it now says they make `editor_syntax.rs`, and `lib.rs` gets only `mod editor_syntax;`.
+- The review found that a minified file, one very long line, stalled every frame. Both causes are fixed with a test that failed first:
+  - `Syntax::highlights` queried whole lines and walked every capture for every line: 2 s for one line of 600,000 numbers in a debug build. It now queries each line only up to its 20,000th char and paints a capture only on its own lines: 0.13 s in debug, 15 ms in release. It also keeps the highlights of the last lines asked for until the tree changes, as a view draws the same lines many times.
+  - The color runs of a row worked out the display text of each span's prefix again, which is quadratic in the length of the row. `display_offsets_from` (in `editor`) now works out all offsets of a row in one pass.
+- The design document's highlighting bullet gives the worst numbers of all runs: under 4 ms and under 50 ms, not the 2 ms and 40 ms written while planning. It also names the 20,000-char cut.
 
 ## Self-review (2026-12-18)
 
