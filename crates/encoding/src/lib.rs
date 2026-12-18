@@ -72,6 +72,34 @@ impl Encoding {
         self.bom
     }
 
+    /// A name to keep the encoding by, such as `utf8`, `utf8bom` or `windows-1252`.
+    pub fn id(self) -> String {
+        let name = match self.charset {
+            Charset::Utf8 => "utf8",
+            Charset::Utf16Le => "utf16le",
+            Charset::Utf16Be => "utf16be",
+            Charset::Legacy(encoding) => encoding.name(),
+        };
+        let bom = if self.bom { "bom" } else { "" };
+        format!("{}{bom}", name.to_ascii_lowercase())
+    }
+
+    /// The encoding of an [`Encoding::id`]. `None` for a name this app does not know.
+    pub fn from_id(id: &str) -> Option<Self> {
+        let (name, bom) = match id.strip_suffix("bom") {
+            Some(name) => (name, true),
+            None => (id, false),
+        };
+        let charset = match name {
+            "utf8" => Charset::Utf8,
+            "utf16le" => Charset::Utf16Le,
+            "utf16be" => Charset::Utf16Be,
+            _ if bom => return None,
+            _ => Charset::Legacy(encoding_rs::Encoding::for_label(name.as_bytes())?),
+        };
+        Some(Self { charset, bom })
+    }
+
     /// The bytes of a file with this text, which comes in pieces.
     pub fn encode<'a>(
         self,

@@ -156,3 +156,33 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn an_encoding_is_found_again_by_its_id() {
+    let mut ids = Vec::new();
+    for name in [
+        "some_utf8.css",
+        "some.css.qwoff",
+        "some_utf16le.css",
+        "utf16_be_nobom.txt",
+        "some.cp1252.txt",
+        "some.shiftjis.txt",
+    ] {
+        let encoding = decode(fixture(name)).unwrap().encoding;
+        assert_eq!(Encoding::from_id(&encoding.id()), Some(encoding), "{name}");
+        ids.push(encoding.id());
+    }
+    assert_eq!(
+        ids,
+        [
+            "utf8",
+            "utf8bom",
+            "utf16lebom",
+            "utf16be",
+            "windows-1252",
+            "shift_jis"
+        ]
+    );
+    assert_eq!(Encoding::from_id("klingon"), None);
+    assert_eq!(Encoding::from_id("windows-1252bom"), None);
+}
