@@ -1,0 +1,15 @@
+{
+  "name": "xscode-lucide-icons",
+  "displayName": "XSCode Icons",
+  "version": "1.94.0",
+  "license": "ISC",
+  "contributes": {
+    "iconThemes": [
+      {
+        "id": "xscode-lucide",
+        "label": "XSCode Icons (Lucide)",
+        "path": "./lucide-icon-theme.json"
+      }
+    ]
+  }
+}

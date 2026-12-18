@@ -1,0 +1,310 @@
+{
+  "iconDefinitions": {
+    "_file_plain": {
+      "iconPath": "./icons/file-plain.svg"
+    },
+    "_folder_folder": {
+      "iconPath": "./icons/folder-folder.svg"
+    },
+    "_folder-open_folder": {
+      "iconPath": "./icons/folder-open-folder.svg"
+    },
+    "_folder-root_folder": {
+      "iconPath": "./icons/folder-root-folder.svg"
+    },
+    "_folder-git-2_folder": {
+      "iconPath": "./icons/folder-git-2-folder.svg"
+    },
+    "_folder-code_folder": {
+      "iconPath": "./icons/folder-code-folder.svg"
+    },
+    "_folder-cog_folder": {
+      "iconPath": "./icons/folder-cog-folder.svg"
+    },
+    "_folder-archive_folder": {
+      "iconPath": "./icons/folder-archive-folder.svg"
+    },
+    "_folder-output_folder": {
+      "iconPath": "./icons/folder-output-folder.svg"
+    },
+    "_folder-check_folder": {
+      "iconPath": "./icons/folder-check-folder.svg"
+    },
+    "_folder-pen_folder": {
+      "iconPath": "./icons/folder-pen-folder.svg"
+    },
+    "_file-code_blue": {
+      "iconPath": "./icons/file-code-blue.svg"
+    },
+    "_file-code_yellow": {
+      "iconPath": "./icons/file-code-yellow.svg"
+    },
+    "_file-code_orange": {
+      "iconPath": "./icons/file-code-orange.svg"
+    },
+    "_file-code_purple": {
+      "iconPath": "./icons/file-code-purple.svg"
+    },
+    "_file-code_green": {
+      "iconPath": "./icons/file-code-green.svg"
+    },
+    "_file-code_red": {
+      "iconPath": "./icons/file-code-red.svg"
+    },
+    "_file-code_pink": {
+      "iconPath": "./icons/file-code-pink.svg"
+    },
+    "_file-braces_yellow": {
+      "iconPath": "./icons/file-braces-yellow.svg"
+    },
+    "_file-text_blue": {
+      "iconPath": "./icons/file-text-blue.svg"
+    },
+    "_file-text_green": {
+      "iconPath": "./icons/file-text-green.svg"
+    },
+    "_file-text_plain": {
+      "iconPath": "./icons/file-text-plain.svg"
+    },
+    "_file-text_grey": {
+      "iconPath": "./icons/file-text-grey.svg"
+    },
+    "_file-cog_purple": {
+      "iconPath": "./icons/file-cog-purple.svg"
+    },
+    "_file-box_blue": {
+      "iconPath": "./icons/file-box-blue.svg"
+    },
+    "_file-cog_grey": {
+      "iconPath": "./icons/file-cog-grey.svg"
+    },
+    "_file-cog_orange": {
+      "iconPath": "./icons/file-cog-orange.svg"
+    },
+    "_file-key_yellow": {
+      "iconPath": "./icons/file-key-yellow.svg"
+    },
+    "_file-terminal_green": {
+      "iconPath": "./icons/file-terminal-green.svg"
+    },
+    "_file-terminal_blue": {
+      "iconPath": "./icons/file-terminal-blue.svg"
+    },
+    "_file-database_pink": {
+      "iconPath": "./icons/file-database-pink.svg"
+    },
+    "_file-diff_green": {
+      "iconPath": "./icons/file-diff-green.svg"
+    },
+    "_file-diff_orange": {
+      "iconPath": "./icons/file-diff-orange.svg"
+    },
+    "_file-image_purple": {
+      "iconPath": "./icons/file-image-purple.svg"
+    },
+    "_file-archive_grey": {
+      "iconPath": "./icons/file-archive-grey.svg"
+    },
+    "_file-music_pink": {
+      "iconPath": "./icons/file-music-pink.svg"
+    },
+    "_file-video-camera_pink": {
+      "iconPath": "./icons/file-video-camera-pink.svg"
+    },
+    "_file-text_red": {
+      "iconPath": "./icons/file-text-red.svg"
+    },
+    "_file-type_red": {
+      "iconPath": "./icons/file-type-red.svg"
+    },
+    "_file-spreadsheet_green": {
+      "iconPath": "./icons/file-spreadsheet-green.svg"
+    },
+    "_file-lock_grey": {
+      "iconPath": "./icons/file-lock-grey.svg"
+    },
+    "_file-badge_yellow": {
+      "iconPath": "./icons/file-badge-yellow.svg"
+    },
+    "_file_plainlight": {
+      "iconPath": "./icons/file-plainlight.svg"
+    },
+    "_file-text_plainlight": {
+      "iconPath": "./icons/file-text-plainlight.svg"
+    }
+  },
+  "file": "_file_plain",
+  "folder": "_folder_folder",
+  "folderExpanded": "_folder-open_folder",
+  "rootFolder": "_folder-root_folder",
+  "rootFolderExpanded": "_folder-open_folder",
+  "folderNames": {
+    ".git": "_folder-git-2_folder",
+    "src": "_folder-code_folder",
+    "source": "_folder-code_folder",
+    "lib": "_folder-code_folder",
+    ".github": "_folder-cog_folder",
+    ".vscode": "_folder-cog_folder",
+    ".config": "_folder-cog_folder",
+    "config": "_folder-cog_folder",
+    "scripts": "_folder-cog_folder",
+    "node_modules": "_folder-archive_folder",
+    "dist": "_folder-output_folder",
+    "out": "_folder-output_folder",
+    "build": "_folder-output_folder",
+    "target": "_folder-output_folder",
+    "test": "_folder-check_folder",
+    "tests": "_folder-check_folder",
+    "__tests__": "_folder-check_folder",
+    "spec": "_folder-check_folder",
+    "docs": "_folder-pen_folder",
+    "doc": "_folder-pen_folder"
+  },
+  "folderNamesExpanded": {
+    ".git": "_folder-git-2_folder",
+    "src": "_folder-code_folder",
+    "source": "_folder-code_folder",
+    "lib": "_folder-code_folder",
+    ".github": "_folder-cog_folder",
+    ".vscode": "_folder-cog_folder",
+    ".config": "_folder-cog_folder",
+    "config": "_folder-cog_folder",
+    "scripts": "_folder-cog_folder",
+    "node_modules": "_folder-archive_folder",
+    "dist": "_folder-output_folder",
+    "out": "_folder-output_folder",
+    "build": "_folder-output_folder",
+    "target": "_folder-output_folder",
+    "test": "_folder-check_folder",
+    "tests": "_folder-check_folder",
+    "__tests__": "_folder-check_folder",
+    "spec": "_folder-check_folder",
+    "docs": "_folder-pen_folder",
+    "doc": "_folder-pen_folder"
+  },
+  "languageIds": {
+    "typescript": "_file-code_blue",
+    "typescriptreact": "_file-code_blue",
+    "javascript": "_file-code_yellow",
+    "javascriptreact": "_file-code_yellow",
+    "rust": "_file-code_orange",
+    "python": "_file-code_blue",
+    "go": "_file-code_blue",
+    "dart": "_file-code_blue",
+    "lua": "_file-code_blue",
+    "perl": "_file-code_blue",
+    "raku": "_file-code_blue",
+    "r": "_file-code_blue",
+    "julia": "_file-code_purple",
+    "coffeescript": "_file-code_yellow",
+    "clojure": "_file-code_green",
+    "java": "_file-code_red",
+    "groovy": "_file-code_blue",
+    "csharp": "_file-code_purple",
+    "fsharp": "_file-code_blue",
+    "vb": "_file-code_blue",
+    "c": "_file-code_blue",
+    "cpp": "_file-code_purple",
+    "cuda-cpp": "_file-code_green",
+    "objective-c": "_file-code_blue",
+    "objective-cpp": "_file-code_purple",
+    "php": "_file-code_purple",
+    "ruby": "_file-code_red",
+    "swift": "_file-code_orange",
+    "hlsl": "_file-code_purple",
+    "shaderlab": "_file-code_purple",
+    "html": "_file-code_orange",
+    "handlebars": "_file-code_orange",
+    "razor": "_file-code_orange",
+    "pug": "_file-code_red",
+    "xml": "_file-code_orange",
+    "xsl": "_file-code_orange",
+    "css": "_file-code_blue",
+    "scss": "_file-code_pink",
+    "less": "_file-code_blue",
+    "json": "_file-braces_yellow",
+    "jsonc": "_file-braces_yellow",
+    "jsonl": "_file-braces_yellow",
+    "snippets": "_file-braces_yellow",
+    "markdown": "_file-text_blue",
+    "restructuredtext": "_file-text_blue",
+    "latex": "_file-text_green",
+    "tex": "_file-text_green",
+    "bibtex": "_file-text_green",
+    "plaintext": "_file-text_plain",
+    "log": "_file-text_grey",
+    "yaml": "_file-cog_purple",
+    "dockercompose": "_file-box_blue",
+    "dockerfile": "_file-box_blue",
+    "properties": "_file-cog_grey",
+    "ini": "_file-cog_grey",
+    "ignore": "_file-cog_grey",
+    "makefile": "_file-cog_orange",
+    "dotenv": "_file-key_yellow",
+    "shellscript": "_file-terminal_green",
+    "bat": "_file-terminal_green",
+    "powershell": "_file-terminal_blue",
+    "sql": "_file-database_pink",
+    "diff": "_file-diff_green",
+    "git-commit": "_file-diff_orange",
+    "git-rebase": "_file-diff_orange"
+  },
+  "fileExtensions": {
+    "png": "_file-image_purple",
+    "jpg": "_file-image_purple",
+    "jpeg": "_file-image_purple",
+    "gif": "_file-image_purple",
+    "bmp": "_file-image_purple",
+    "ico": "_file-image_purple",
+    "webp": "_file-image_purple",
+    "avif": "_file-image_purple",
+    "svg": "_file-image_purple",
+    "zip": "_file-archive_grey",
+    "tar": "_file-archive_grey",
+    "gz": "_file-archive_grey",
+    "tgz": "_file-archive_grey",
+    "7z": "_file-archive_grey",
+    "rar": "_file-archive_grey",
+    "xz": "_file-archive_grey",
+    "bz2": "_file-archive_grey",
+    "vsix": "_file-archive_grey",
+    "mp3": "_file-music_pink",
+    "wav": "_file-music_pink",
+    "ogg": "_file-music_pink",
+    "flac": "_file-music_pink",
+    "mp4": "_file-video-camera_pink",
+    "mov": "_file-video-camera_pink",
+    "webm": "_file-video-camera_pink",
+    "mkv": "_file-video-camera_pink",
+    "pdf": "_file-text_red",
+    "ttf": "_file-type_red",
+    "otf": "_file-type_red",
+    "woff": "_file-type_red",
+    "woff2": "_file-type_red",
+    "csv": "_file-spreadsheet_green",
+    "tsv": "_file-spreadsheet_green",
+    "xlsx": "_file-spreadsheet_green",
+    "toml": "_file-cog_grey",
+    "lock": "_file-lock_grey",
+    "pem": "_file-key_yellow",
+    "key": "_file-key_yellow",
+    "crt": "_file-key_yellow"
+  },
+  "fileNames": {
+    "license": "_file-badge_yellow",
+    "license.md": "_file-badge_yellow",
+    "license.txt": "_file-badge_yellow",
+    "licence": "_file-badge_yellow",
+    "package-lock.json": "_file-lock_grey",
+    "yarn.lock": "_file-lock_grey",
+    "pnpm-lock.yaml": "_file-lock_grey",
+    "bun.lock": "_file-lock_grey"
+  },
+  "light": {
+    "file": "_file_plainlight",
+    "languageIds": {
+      "plaintext": "_file-text_plainlight"
+    }
+  },
+  "hidesExplorerArrows": false
+}
