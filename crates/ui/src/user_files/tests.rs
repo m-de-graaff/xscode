@@ -164,3 +164,75 @@ fn one_bad_keybinding_does_not_stop_the_others(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-e");
     assert_eq!(text(&shell, cx), "x");
 }
+
+fn theme_id(cx: &mut VisualTestContext) -> String {
+    cx.update(|_, cx| crate::active_theme::active(cx).settings_id.clone())
+}
+
+#[gpui::test]
+fn the_color_theme_follows_the_setting(cx: &mut TestAppContext) {
+    let (dir, _shell, cx) = start(cx, Some(r#"{ "workbench.colorTheme": "Light+" }"#), None);
+    assert_eq!(theme_id(cx), "Light+");
+    let editor_bg = cx.update(|_, cx| crate::active_theme::colors(cx).editor_bg);
+    assert_eq!(editor_bg, 0xffffffff);
+    // An old name of a built-in theme.
+    write(
+        &dir,
+        SETTINGS,
+        r#"{ "workbench.colorTheme": "Default Dark+" }"#,
+    );
+    come_back(cx);
+    assert_eq!(theme_id(cx), "Dark+");
+    // A theme that is not there is the default one, as in VS Code.
+    write(&dir, SETTINGS, r#"{ "workbench.colorTheme": "Monokai" }"#);
+    come_back(cx);
+    assert_eq!(theme_id(cx), "Dark 2026");
+    assert!(!cx.has_pending_prompt());
+}
+
+/// An extension with one theme, `Night`, in the `extensions` folder next to `User`.
+fn write_night(dir: &TempDir, theme: &str) {
+    let folder = dir.path().join("extensions").join("someone.night-1.0.0");
+    fs::create_dir_all(&folder).unwrap();
+    let manifest = r#"{ "contributes": { "themes": [
+        { "label": "Night", "uiTheme": "vs-dark", "path": "./night.json" }
+    ] } }"#;
+    fs::write(folder.join("package.json"), manifest).unwrap();
+    fs::write(folder.join("night.json"), theme).unwrap();
+}
+
+#[gpui::test]
+fn a_theme_of_an_extension_is_used(cx: &mut TestAppContext) {
+    let dir = tempdir().unwrap();
+    write_night(
+        &dir,
+        r##"{ "colors": { "editor.background": "#000010" } }"##,
+    );
+    write(&dir, SETTINGS, r#"{ "workbench.colorTheme": "Night" }"#);
+    cx.update(keymap::install);
+    let folder = dir.path().to_owned();
+    let (_shell, cx) = cx.add_window_view(|window, cx| {
+        let mut shell = Shell::new(Arc::new(LocalBackend), None, window, cx);
+        shell.use_files_in(&folder, window, cx);
+        shell
+    });
+    cx.run_until_parked();
+    assert_eq!(theme_id(cx), "Night");
+    let editor_bg = cx.update(|_, cx| crate::active_theme::colors(cx).editor_bg);
+    assert_eq!(editor_bg, 0x000010ff);
+}
+
+#[gpui::test]
+fn a_theme_that_cannot_be_read_is_reported_and_the_old_one_stays(cx: &mut TestAppContext) {
+    let (dir, _shell, cx) = start(cx, Some(r#"{ "workbench.colorTheme": "Dark+" }"#), None);
+    write_night(&dir, "{ \"include\": \"./missing.json\" }");
+    write(&dir, SETTINGS, r#"{ "workbench.colorTheme": "Night" }"#);
+    come_back(cx);
+    let (message, _) = cx.pending_prompt().unwrap();
+    assert!(
+        message.starts_with("Could not load the color theme 'Night'"),
+        "{message}"
+    );
+    cx.simulate_prompt_answer("OK");
+    assert_eq!(theme_id(cx), "Dark+");
+}

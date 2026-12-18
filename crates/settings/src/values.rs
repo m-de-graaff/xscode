@@ -16,6 +16,8 @@ pub struct Settings {
     /// `files.eol`: for new files, and for files without a line break.
     pub eol: Eol,
     pub files: FileOptions,
+    /// `workbench.colorTheme`: the label or id of a color theme.
+    pub color_theme: String,
 }
 
 impl Default for Settings {
@@ -24,6 +26,7 @@ impl Default for Settings {
             editor: EditorOptions::default(),
             eol: if cfg!(windows) { Eol::CrLf } else { Eol::Lf },
             files: FileOptions::default(),
+            color_theme: "Dark 2026".to_owned(),
         }
     }
 }
@@ -105,6 +108,11 @@ impl Settings {
         }
         let editor = &mut self.editor;
         match name {
+            "workbench.colorTheme" => {
+                if let Some(theme) = value.as_str() {
+                    self.color_theme = theme.to_owned();
+                }
+            }
             "files.eol" => match value.as_str() {
                 Some("\n") => self.eol = Eol::Lf,
                 Some("\r\n") => self.eol = Eol::CrLf,
@@ -328,6 +336,7 @@ mod tests {
             "files.autoSave": "afterDelay",
             "files.autoSaveDelay": 500,
             "files.hotExit": "off",
+            "workbench.colorTheme": "Light+",
         }"#;
         let expected = Settings {
             editor: EditorOptions {
@@ -367,6 +376,7 @@ mod tests {
                 auto_save_delay: 500,
                 hot_exit: HotExit::Off,
             },
+            color_theme: "Light+".into(),
         };
         assert_eq!(Settings::parse(text), Ok(expected));
     }
@@ -374,7 +384,8 @@ mod tests {
     #[test]
     fn unknown_and_invalid_settings_change_nothing() {
         let text = r#"{
-            "workbench.colorTheme": "Default Dark+",
+            "workbench.iconTheme": "vs-seti",
+            "workbench.colorTheme": 7,
             "[rust]": { "editor.tabSize": 8 },
             "editor.fontSize": "large",
             "editor.fontFamily": 3,

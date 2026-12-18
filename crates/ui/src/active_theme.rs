@@ -1,12 +1,16 @@
-//! The color theme of the app.
+//! The color theme of the app: `workbench.colorTheme`, from VS Code's own themes or from the
+//! `.vsix` files and extension folders in the `extensions` folder next to `User`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{App, Global};
 use syntax::{Language, Scope};
-use theme::{ColorTheme, DEFAULT_THEME, TokenTheme, built_in_themes, find};
+use theme::{
+    ColorTheme, DEFAULT_THEME, ThemeEntry, TokenTheme, built_in_themes, extension_themes, find,
+};
 
 use crate::colors::Colors;
 
@@ -22,6 +26,8 @@ pub struct TokenStyle {
 }
 
 pub struct Theme {
+    /// What `workbench.colorTheme` names it by.
+    pub settings_id: String,
     pub colors: Colors,
     tokens: TokenTheme,
     /// The style of each scope seen, worked out once.
@@ -31,6 +37,7 @@ pub struct Theme {
 impl Theme {
     pub fn new(theme: &ColorTheme) -> Theme {
         Theme {
+            settings_id: theme.settings_id.clone(),
             colors: Colors::new(theme),
             tokens: theme.tokens.clone(),
             styles: RefCell::new(HashMap::new()),
@@ -96,4 +103,30 @@ pub fn colors(cx: &App) -> Colors {
 /// Starts with the default theme, before anything is drawn.
 pub fn install(cx: &mut App) {
     cx.set_global(ActiveTheme(DEFAULT.with(Rc::clone)));
+}
+
+/// Uses the theme `workbench.colorTheme` names, from the built-in themes and those in
+/// `extensions`. A theme that is not there is the default one, as in VS Code. The error is for
+/// the user: the theme in use stays then.
+pub fn use_theme(setting: &str, extensions: Option<&Path>, cx: &mut App) -> Result<(), String> {
+    if active(cx).settings_id == setting {
+        return Ok(());
+    }
+    let mut themes = built_in_themes();
+    if let Some(folder) = extensions {
+        themes.extend(extension_themes(folder));
+    }
+    let entry: &ThemeEntry = match find(&themes, setting) {
+        Some(entry) => entry,
+        None => find(&themes, DEFAULT_THEME).expect("the default theme is built in"),
+    };
+    if active(cx).settings_id == entry.settings_id {
+        return Ok(());
+    }
+    let theme = entry
+        .load()
+        .map_err(|error| format!("Could not load the color theme '{}': {error}", entry.label))?;
+    cx.set_global(ActiveTheme(Rc::new(Theme::new(&theme))));
+    cx.refresh_windows();
+    Ok(())
 }
