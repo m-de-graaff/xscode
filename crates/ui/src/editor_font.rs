@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use editor::FontOptions;
 use gpui::{
-    Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Pixels, TextRun, Window, px, rgb,
+    Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Pixels, SharedString, TextRun,
+    Window, px, rgb,
 };
 
 #[derive(Clone)]
@@ -17,6 +18,8 @@ pub struct EditorFont {
     pub digit_width: f32,
     /// The width of a typical character.
     pub char_width: f32,
+    /// The width of a typical full-width character, from whichever font has it.
+    pub full_width_char_width: f32,
 }
 
 impl EditorFont {
@@ -37,9 +40,29 @@ impl EditorFont {
         let size = px(options.size_px());
         let id = text_system.resolve_font(&font);
         let width = |c| text_system.layout_width(id, size, c).as_f32();
+        let (digit_width, char_width) = (('0'..='9').map(width).fold(0.0, f32::max), width('n'));
+        // VS Code measures a full-width `m` with the fallbacks too.
+        let full_width = SharedString::new_static("\u{ff4d}");
+        let run = TextRun {
+            len: full_width.len(),
+            font: font.clone(),
+            color: rgb(0).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let full_width_char_width = text_system
+            .shape_line(full_width, size, &[run], None)
+            .width()
+            .as_f32();
         Self {
-            digit_width: ('0'..='9').map(width).fold(0.0, f32::max),
-            char_width: width('n'),
+            digit_width,
+            char_width,
+            full_width_char_width: if full_width_char_width > 2.0 {
+                full_width_char_width
+            } else {
+                char_width * 2.0
+            },
             line_height: options.line_height_px(),
             font,
             size,
