@@ -36,6 +36,8 @@ use crate::keymap::RunCommand;
 
 pub const VERTICAL_SCROLLBAR_WIDTH: f64 = 14.0;
 const HORIZONTAL_SCROLLBAR_HEIGHT: f64 = 12.0;
+/// `--vscode-cornerRadius-small`.
+const SLIDER_RADIUS: f32 = 4.0;
 /// `editor.scrollBeyondLastColumn`.
 const SCROLL_BEYOND_LAST_COLUMN: f64 = 4.0;
 /// Dragging this far from the scrollbar puts the content back, as Windows scrollbars do.
@@ -1213,7 +1215,8 @@ fn paint_scrollbars(view: &Entity<EditorView>, frame: &Frame, window: &mut Windo
         } else {
             colors.scrollbar_slider
         };
-        window.paint_quad(fill(bar.slider.bounds, rgba(color)));
+        // Modern UI rounds sliders (`roundedCorners.css`).
+        window.paint_quad(fill(bar.slider.bounds, rgba(color)).corner_radii(px(SLIDER_RADIUS)));
     }
 }
 

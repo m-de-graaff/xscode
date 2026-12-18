@@ -549,6 +549,10 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         [Hex(0x252526ff), Hex(0xf3f3f3ff), Unset, Unset],
     ),
     ("editorGroupHeader.tabsBorder", [Unset; 4]),
+    (
+        "editorGroupHeader.connectedTabsBackground",
+        [Ref("editorGroupHeader.tabsBackground"); 4],
+    ),
     ("tab.activeBackground", [Ref("editor.background"); 4]),
     (
         "tab.activeForeground",

@@ -487,10 +487,16 @@ mod tests {
         cx.run_until_parked();
 
         // Inside the card's 1 px border.
-        assert_eq!(bounds(cx, "tab-bar"), rect(353.0, 36.0, 842.0, 35.0));
-        assert_eq!(bounds(cx, "tab").origin, point(px(353.0), px(36.0)));
-        assert_eq!(bounds(cx, "tab").size.height, px(35.0));
-        assert_eq!(bounds(cx, "editor"), rect(353.0, 71.0, 842.0, 696.0));
+        assert_eq!(bounds(cx, "tab-bar"), rect(353.0, 36.0, 842.0, 32.0));
+        let tab = bounds(cx, "tab");
+        assert_eq!(tab.origin, point(px(353.0), px(36.0)));
+        assert_eq!(tab.size.height, px(32.0));
+        // The shoulder right of the cap, down at the line under the row.
+        let shoulder = bounds(cx, "tab-shoulder-right");
+        assert_eq!(shoulder.origin.x, tab.origin.x + tab.size.width);
+        assert_eq!(shoulder.origin.y, px(36.0 + 32.0 - 7.0));
+        assert_eq!(shoulder.size, size(px(7.0), px(7.0)));
+        assert_eq!(bounds(cx, "editor"), rect(353.0, 68.0, 842.0, 699.0));
     }
 
     #[gpui::test]
@@ -504,7 +510,7 @@ mod tests {
         cx.run_until_parked();
         // Untitled text is plain text, which has an icon of its own.
         let icon = bounds(cx, "tab-icon");
-        assert_eq!(icon.origin.x - bounds(cx, "tab").origin.x, px(10.0));
+        assert_eq!(icon.origin.x - bounds(cx, "tab").origin.x, px(6.0));
         assert_eq!(icon.size, size(px(16.0), px(16.0)));
         assert!(cx.debug_bounds("tab-dirty").is_none());
 

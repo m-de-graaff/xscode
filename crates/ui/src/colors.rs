@@ -424,6 +424,10 @@ pub struct Colors {
     /// The tab bar of the editor and the active tab. A border of 0 is none.
     pub tabs_bg: u32,
     pub tabs_border: u32,
+    /// Modern UI's connected tabs: the strip, opaque over the editor, and the line around the
+    /// active tab and under the others.
+    pub tabs_connected_bg: u32,
+    pub tab_connected_border: u32,
     pub tab_active_bg: u32,
     pub tab_active_fg: u32,
     pub tab_border: u32,
@@ -544,6 +548,8 @@ impl Colors {
             list_inactive_selection_fg: 0,
             tabs_bg: opaque(TAB_INACTIVE_BG),
             tabs_border: opaque(BORDER),
+            tabs_connected_bg: opaque(TAB_INACTIVE_BG),
+            tab_connected_border: opaque(BORDER),
             tab_active_bg: opaque(TAB_ACTIVE_BG),
             tab_active_fg: opaque(TAB_ACTIVE_FG),
             tab_border: opaque(BORDER),
@@ -615,6 +621,10 @@ impl Colors {
                 .zip(theme.color(theme::WORKBENCH_BACKGROUND))
                 .map_or(0, |(color, under)| color.make_opaque(under).0)
         };
+        let connected_tabs = theme
+            .color("editorGroupHeader.connectedTabsBackground")
+            .zip(theme.color("editor.background"))
+            .map_or(0, |(color, under)| color.make_opaque(under).0);
         let current_line = color("editor.lineHighlightBackground");
         // `currentLineHighlight.ts`: the border shows without a background, or when the theme
         // sets it.
@@ -697,6 +707,16 @@ impl Colors {
             list_inactive_selection_fg: color("list.inactiveSelectionForeground"),
             tabs_bg: color("editorGroupHeader.tabsBackground"),
             tabs_border: color("editorGroupHeader.tabsBorder"),
+            tabs_connected_bg: connected_tabs,
+            // `connectedEditorTabs.css`: the panels' border, the tabs', a tab's, else none.
+            tab_connected_border: [
+                "modernPanel.border",
+                "editorGroupHeader.tabsBorder",
+                "tab.border",
+            ]
+            .into_iter()
+            .find_map(|id| theme.color(id))
+            .map_or(connected_tabs, |color| color.0),
             tab_active_bg: color("tab.activeBackground"),
             tab_active_fg: color("tab.activeForeground"),
             tab_border: color("tab.border"),
