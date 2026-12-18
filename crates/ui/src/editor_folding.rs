@@ -237,4 +237,215 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(left(cx), px(54.0));
     }
+
+    /// A file of more than 100 lines: its text, its ranges as VS Code shows them for it, and the
+    /// first line of a range in view to fold.
+    struct Sample {
+        text: String,
+        ranges: Vec<(usize, usize)>,
+        block: usize,
+    }
+
+    /// Imports, then 20 functions of a block with a block inside, as Rust, TypeScript, TSX
+    /// and JavaScript write them. The imports fold as one range.
+    fn functions(import: &str, function: &str) -> Sample {
+        let mut lines = vec![
+            import.replace('N', "a"),
+            import.replace('N', "b"),
+            String::new(),
+        ];
+        let mut ranges = vec![(1, 2)];
+        for n in 0..20 {
+            let start = lines.len() + 1;
+            lines.push(function.replace('N', &n.to_string()));
+            lines.push("    if (n > 1) {".into());
+            lines.push("        g(n);".into());
+            lines.push("    }".into());
+            lines.push("}".into());
+            lines.push(String::new());
+            ranges.push((start, start + 3));
+            ranges.push((start + 1, start + 2));
+        }
+        Sample {
+            text: lines.join("\n"),
+            ranges,
+            block: 4,
+        }
+    }
+
+    fn rust() -> Sample {
+        functions("use std::N;", "fn fN(n: u32) {")
+    }
+
+    fn typescript() -> Sample {
+        functions("import { N } from 'N';", "function fN(n: number): void {")
+    }
+
+    fn javascript() -> Sample {
+        functions("import { N } from 'N';", "function fN(n) {")
+    }
+
+    /// TypeScript's functions, then JSX in parentheses: the parentheses fold, and the element.
+    fn tsx() -> Sample {
+        let mut sample = functions("import { N } from 'N';", "function fN(n: number): void {");
+        let start = sample.text.split('\n').count() + 1;
+        sample
+            .text
+            .push_str("\nconst e = (\n  <div>\n    <span />\n  </div>\n);");
+        sample.ranges.push((start, start + 3));
+        sample.ranges.push((start + 1, start + 2));
+        sample
+    }
+
+    /// An object of 21 objects that each hold an array.
+    fn json() -> Sample {
+        let mut lines = vec!["{".to_owned()];
+        let mut ranges = vec![];
+        for n in 0..21 {
+            let start = lines.len() + 1;
+            lines.push(format!("  \"k{n}\": {{"));
+            lines.push("    \"a\": [".into());
+            lines.push("      1".into());
+            lines.push("    ]".into());
+            lines.push("  },".into());
+            ranges.push((start, start + 3));
+            ranges.push((start + 1, start + 2));
+        }
+        lines.push("  \"last\": 0".into());
+        lines.push("}".into());
+        ranges.insert(0, (1, lines.len() - 1));
+        Sample {
+            text: lines.join("\n"),
+            ranges,
+            block: 2,
+        }
+    }
+
+    /// Plain text folds by its indentation.
+    fn text() -> Sample {
+        let mut lines = vec![];
+        let mut ranges = vec![];
+        for n in 0..35 {
+            let start = lines.len() + 1;
+            lines.push(format!("section {n}"));
+            lines.push("    one".to_owned());
+            lines.push("    two".to_owned());
+            ranges.push((start, start + 2));
+        }
+        Sample {
+            text: lines.join("\n"),
+            ranges,
+            block: 4,
+        }
+    }
+
+    fn ranges(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<(usize, usize)> {
+        cx.update(|_, cx| {
+            view.read(cx)
+                .editor
+                .fold_ranges()
+                .iter()
+                .map(|range| (range.start, range.end))
+                .collect()
+        })
+    }
+
+    /// Waits for the parse and the fold job, as often as they take.
+    fn settle_all(view: &Entity<EditorView>, cx: &mut VisualTestContext) {
+        for _ in 0..10 {
+            settle(cx);
+            if !cx.update(|_, cx| view.read(cx).editor.folds_stale()) {
+                return;
+            }
+        }
+        panic!("the ranges were not found");
+    }
+
+    fn put_cursor(view: &Entity<EditorView>, line: usize, cx: &mut VisualTestContext) {
+        view.update(cx, |view, _| {
+            let at = buffer::Position::new(line, 1);
+            view.editor
+                .set_selections(&[buffer::Selection::new(at, at)]);
+        });
+    }
+
+    /// The "done when" of P16: the ranges are those VS Code shows, a chevron, the keys and the
+    /// commands fold and unfold, and the folds stay in place while typing.
+    #[track_caller]
+    fn check(sample: Sample, language: Option<syntax::Language>, cx: &mut TestAppContext) {
+        assert!(sample.text.lines().count() > 100);
+        let (view, cx) = open(&sample.text, cx);
+        view.update(cx, |view, cx| view.set_language(language, cx));
+        settle_all(&view, cx);
+        assert_eq!(ranges(&view, cx), sample.ranges, "{language:?}");
+        let (start, end) = *sample
+            .ranges
+            .iter()
+            .find(|range| range.0 == sample.block)
+            .expect("the block is a range");
+        let folded = [(start + 1, end)];
+
+        click(cx, chevron(start), MouseButton::Left);
+        assert_eq!(hidden(&view, cx), folded, "chevron, {language:?}");
+        click(cx, chevron(start), MouseButton::Left);
+        assert_eq!(hidden(&view, cx), [], "chevron, {language:?}");
+
+        put_cursor(&view, start, cx);
+        cx.simulate_keystrokes("ctrl-shift-[");
+        assert_eq!(hidden(&view, cx), folded, "keys, {language:?}");
+        cx.simulate_keystrokes("ctrl-shift-]");
+        assert_eq!(hidden(&view, cx), [], "keys, {language:?}");
+
+        // Fold All hides the inside of each outermost range.
+        let mut outermost: Vec<(usize, usize)> = Vec::new();
+        for &(s, e) in &sample.ranges {
+            if !outermost.iter().any(|&(os, oe)| os <= s && e <= oe) {
+                outermost.push((s, e));
+            }
+        }
+        let outer_hidden: Vec<_> = outermost.iter().map(|&(s, e)| (s + 1, e)).collect();
+        cx.simulate_keystrokes("ctrl-k ctrl-0");
+        assert_eq!(hidden(&view, cx), outer_hidden, "fold all, {language:?}");
+        cx.simulate_keystrokes("ctrl-k ctrl-j");
+        assert_eq!(hidden(&view, cx), [], "unfold all, {language:?}");
+
+        // Typing above a folded range moves it, before and after its ranges are found again.
+        put_cursor(&view, start, cx);
+        cx.simulate_keystrokes("ctrl-shift-[ ctrl-home enter");
+        cx.run_until_parked();
+        let moved = [(start + 2, end + 1)];
+        assert_eq!(hidden(&view, cx), moved, "typing, {language:?}");
+        settle_all(&view, cx);
+        assert_eq!(hidden(&view, cx), moved, "found again, {language:?}");
+    }
+
+    #[gpui::test]
+    fn rust_folds_by_its_tree(cx: &mut TestAppContext) {
+        check(rust(), Some(syntax::Language::Rust), cx);
+    }
+
+    #[gpui::test]
+    fn typescript_folds_by_its_tree(cx: &mut TestAppContext) {
+        check(typescript(), Some(syntax::Language::TypeScript), cx);
+    }
+
+    #[gpui::test]
+    fn tsx_folds_by_its_tree(cx: &mut TestAppContext) {
+        check(tsx(), Some(syntax::Language::Tsx), cx);
+    }
+
+    #[gpui::test]
+    fn javascript_folds_by_its_tree(cx: &mut TestAppContext) {
+        check(javascript(), Some(syntax::Language::JavaScript), cx);
+    }
+
+    #[gpui::test]
+    fn json_folds_by_its_tree(cx: &mut TestAppContext) {
+        check(json(), Some(syntax::Language::Json), cx);
+    }
+
+    #[gpui::test]
+    fn plain_text_folds_by_indentation(cx: &mut TestAppContext) {
+        check(text(), None, cx);
+    }
 }
