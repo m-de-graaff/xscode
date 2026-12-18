@@ -23,6 +23,7 @@ use crate::layout::{
     LayoutInput, PanelInput, SashTarget, Side, default_panel_size, default_side_bar_width,
 };
 use crate::panel::{self, PanelAction};
+use crate::quick_access::{Closing, QuickInput};
 use crate::sashes::SashDrag;
 use crate::tab_bar::{self, TabInfo};
 use crate::title_bar;
@@ -70,6 +71,11 @@ pub struct Shell {
     /// The sash the mouse has stayed on, and the wait before it shows.
     pub sash_hover: Option<SashTarget>,
     pub sash_hover_task: Option<Task<()>>,
+    /// The quick pick that is open, and the one that fades out.
+    pub quick_input: Option<QuickInput>,
+    pub quick_closing: Option<Closing>,
+    /// How many picks were opened: each animates anew.
+    pub quick_opened: usize,
 }
 
 impl Shell {
@@ -136,6 +142,9 @@ impl Shell {
             sash_drag: None,
             sash_hover: None,
             sash_hover_task: None,
+            quick_input: None,
+            quick_closing: None,
+            quick_opened: 0,
             backend,
             settings: Settings::default(),
             user_files: None,
@@ -332,6 +341,7 @@ impl Render for Shell {
             .map(|bounds| self.render_status_bar(bounds, shell_bg, &colors, cx));
 
         let sashes = self.render_sashes(&parts.sashes, &colors, cx);
+        let quick_pick = self.render_quick_pick(cx);
 
         let mut context = gpui::KeyContext::default();
         if self.document.is_some() {
@@ -365,6 +375,7 @@ impl Render for Shell {
             .children(panel)
             .children(status_bar)
             .children(sashes)
+            .children(quick_pick)
     }
 }
 

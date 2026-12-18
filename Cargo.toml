@@ -19,6 +19,7 @@ backend = { path = "crates/backend" }
 buffer = { path = "crates/buffer" }
 editor = { path = "crates/editor" }
 encoding = { path = "crates/encoding" }
+fuzzy = { path = "crates/fuzzy" }
 settings = { path = "crates/settings" }
 ui = { path = "crates/ui" }
 state = { path = "crates/state" }

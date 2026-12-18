@@ -775,6 +775,69 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         ],
     ),
     ("statusBarItem.warningForeground", [Hex(0xffffffff); 4]),
+    ("quickInput.background", [Ref("editorWidget.background"); 4]),
+    ("quickInput.foreground", [Ref("editorWidget.foreground"); 4]),
+    (
+        "quickInputList.focusBackground",
+        [
+            Ref("list.activeSelectionBackground"),
+            Ref("list.activeSelectionBackground"),
+            Unset,
+            Unset,
+        ],
+    ),
+    (
+        "quickInputList.focusForeground",
+        [Ref("list.activeSelectionForeground"); 4],
+    ),
+    (
+        "list.highlightForeground",
+        [
+            Hex(0x2aaaffff),
+            Hex(0x0066bfff),
+            Ref("focusBorder"),
+            Ref("focusBorder"),
+        ],
+    ),
+    (
+        "list.focusHighlightForeground",
+        [Ref("list.highlightForeground"); 4],
+    ),
+    (
+        "descriptionForeground",
+        [
+            Transparent("foreground", 0.7),
+            Hex(0x717171ff),
+            Transparent("foreground", 0.7),
+            Transparent("foreground", 0.7),
+        ],
+    ),
+    (
+        "pickerGroup.foreground",
+        [
+            Hex(0x3794ffff),
+            Hex(0x0066bfff),
+            Hex(0xffffffff),
+            Hex(0x0f4a85ff),
+        ],
+    ),
+    (
+        "pickerGroup.border",
+        [
+            Hex(0x3f3f46ff),
+            Hex(0xcccedbff),
+            Hex(0xffffffff),
+            Hex(0x0f4a85ff),
+        ],
+    ),
+    (
+        "widget.shadow",
+        [Hex(0x0000005c), Hex(0x00000029), Unset, Unset],
+    ),
+    (
+        "widget.border",
+        [Unset, Unset, Ref("contrastBorder"), Ref("contrastBorder")],
+    ),
 ];
 
 /// The default of a color, `None` when it has none or is not known.

@@ -116,6 +116,10 @@ pub struct EditorView {
     pub composing: Option<Composing>,
     /// Scrolls when the text is drawn next: only then are its size and font known.
     reveal: Option<Reveal>,
+    /// Go to Line: the line to highlight, and the one to bring into the middle of the view when
+    /// the text is drawn next.
+    pub(crate) preview_line: Option<usize>,
+    pub(crate) center_line: Option<usize>,
     /// Where to scroll after the lines wrapped again, to keep the line at the top.
     pub(crate) keep_top: Option<f64>,
     pub(crate) focus: FocusHandle,
@@ -195,6 +199,8 @@ impl EditorView {
             selecting: None,
             composing: None,
             reveal: None,
+            preview_line: None,
+            center_line: None,
             keep_top: None,
             focus: cx.focus_handle(),
             focused: false,
@@ -273,6 +279,9 @@ impl EditorView {
             self.max_line_width = self.max_line_width.max(width);
             self.resize(&layout, view_height, &font, row_count);
             self.scroll_to_reveal(reveal, window);
+        }
+        if let Some(line) = self.center_line.take() {
+            self.scroll_to_center(line);
         }
 
         let text_left = content.left() - px(self.scroll.left() as f32);
@@ -368,6 +377,10 @@ impl EditorView {
             highlights
                 .range_highlight
                 .map(|range| (range, colors.range_highlight)),
+        );
+        find_lines.extend(
+            self.preview_line
+                .map(|line| (Range::new(line, 1, line, 1), colors.range_highlight)),
         );
         let bracket_colors = self.bracket_colors(lines_in_view.clone(), &colors);
         let bracket_boxes: Vec<_> = self.bracket_boxes().iter().map(to_rows).collect();

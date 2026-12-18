@@ -362,6 +362,11 @@ const COMMANDS: &[(&str, Command)] = &[
         "workbench.action.toggleActivityBarVisibility",
         Command::Window(Shell::toggle_activity_bar),
     ),
+    // `goto_line.rs`.
+    (
+        "workbench.action.gotoLine",
+        Command::Window(Shell::go_to_line),
+    ),
 ];
 
 /// The command with this id. The find commands are in `find_widget.rs`.
@@ -522,7 +527,11 @@ mod tests {
                 .iter()
                 .any(|(known, _)| *known == id);
             let sticky_command = crate::editor_sticky::STICKY_COMMANDS.contains(&id);
-            assert!(find(id).is_some() || find_command || sticky_command, "{id}");
+            let quick_command = crate::quick_pick::QUICK_INPUT_COMMANDS.contains(&id);
+            assert!(
+                find(id).is_some() || find_command || sticky_command || quick_command,
+                "{id}"
+            );
         }
         assert!(find("cursorNowhere").is_none());
     }

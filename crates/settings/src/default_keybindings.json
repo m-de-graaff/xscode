@@ -133,5 +133,14 @@
     { "key": "ctrl+b", "command": "workbench.action.toggleSidebarVisibility" },
     { "key": "ctrl+shift+e", "command": "workbench.view.explorer" },
     { "key": "ctrl+0", "command": "workbench.action.focusSideBar" },
-    { "key": "ctrl+j", "command": "workbench.action.togglePanel" }
+    { "key": "ctrl+j", "command": "workbench.action.togglePanel" },
+    { "key": "ctrl+g", "command": "workbench.action.gotoLine" },
+    { "key": "enter", "command": "quickInput.accept", "when": "inQuickInput" },
+    { "key": "escape", "command": "quickInput.hide", "when": "inQuickInput" },
+    { "key": "down", "command": "quickInput.next", "when": "inQuickInput" },
+    { "key": "up", "command": "quickInput.previous", "when": "inQuickInput" },
+    { "key": "pagedown", "command": "quickInput.pageNext", "when": "inQuickInput" },
+    { "key": "pageup", "command": "quickInput.pagePrevious", "when": "inQuickInput" },
+    { "key": "ctrl+home", "command": "quickInput.first", "when": "inQuickInput" },
+    { "key": "ctrl+end", "command": "quickInput.last", "when": "inQuickInput" }
 ]

@@ -5565,6 +5565,7 @@ dependencies = [
  "buffer",
  "editor",
  "encoding",
+ "fuzzy",
  "gpui",
  "gpui_platform",
  "raw-window-handle",
