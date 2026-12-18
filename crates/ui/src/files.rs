@@ -570,6 +570,9 @@ async fn write(
         if renamed {
             // As when the file is opened under its new name.
             doc.language_id = language_id(Some(path), doc.view.read(cx).editor.buffer());
+            doc.view.update(cx, |view, cx| {
+                view.set_language(Language::for_path(path), cx)
+            });
         }
         doc.path = Some(path.to_owned());
         doc.encoding = encoding;

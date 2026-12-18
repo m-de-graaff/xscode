@@ -112,6 +112,14 @@ impl Explorer {
             self.children.clear();
             self.expanded = HashSet::from([folder.to_owned()]);
             self.list(folder.to_owned(), cx);
+        } else if let Some(folder) = path.and_then(Path::parent)
+            && let Some(entries) = self.children.get(folder)
+            && !entries
+                .iter()
+                .any(|entry| Some(entry.name.as_ref()) == path.and_then(Path::file_name))
+        {
+            // A file made since the folder was listed, as by Save As: nothing is watched yet.
+            self.list(folder.to_owned(), cx);
         }
         cx.notify();
     }
