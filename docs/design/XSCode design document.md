@@ -304,6 +304,8 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | Our app, P09 (opening and saving; startup until the file shows) | 531 (494–607) | – | 68 | 68 | – | 0.30 | – |
 | Our app, P10 (settings and keybindings) | 522 (496–777) | – | 68 | 70 | – | 0.39 | – |
 | Our app, P11 (find and replace) | 520 (487–653) | – | 68 | 69 | – | 0.21 | – |
+| Our app, P12 (word wrap) | 652 (601–727) | – | 68 | 68 | – | 0.36 | – |
+| Our app, P12, 100 MB file | 794 (762–894) | – | 177 | 178 | – | 0.36 | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 
@@ -384,7 +386,7 @@ The 10 milestones above break into 66 small phases of roughly 1 to 3 weeks each.
 | --- | --- | --- |
 | P14 tree-sitter | Incremental parsing on a background thread; TypeScript, Rust, JSON | Highlighting keeps up while typing in a 5k-line file |
 | P15 Color themes | Load VS Code themes from `.vsix`; tree-sitter to TextMate scope mapping | My current theme looks the same as in VS Code |
-| P16 Folding and indent guides | Syntax-based folding with an indentation fallback; indent guides | Fold and unfold work on every language with a grammar |
+| P16 Folding and indent guides | Syntax-based folding with an indentation fallback; indent guides; the rest of word wrap, which also changes rows: `editor.wrappingStrategy` `advanced`, `editor.wordBreak`, the break characters as settings, rectangle selection by rows | Fold and unfold work on every language with a grammar |
 | P17 Brackets | Bracket matching and pair colorization | Colors match VS Code on the same file |
 | P18 Sticky scroll | Scope headers pinned while scrolling | Works in TypeScript and Rust |
 | P19 Icon themes | Load VS Code icon themes | My icon theme shows in tabs and the explorer stub |
@@ -527,7 +529,7 @@ Everything is Rust, built on GPUI for the UI, tokio for I/O, tree-sitter for syn
 | Webviews | `wry` (WebView2 on Windows) | Child webview inside the GPUI window; only created on demand |
 | Markdown preview | `pulldown-cmark` | Rendered natively in GPUI |
 | Images | `image` | Image preview and icons |
-| Allocator | `mimalloc` | Adopt only if `crates/bench` shows a win once the editor holds real files (P12); an empty window cannot show one |
+| Allocator | The system allocator | Measured with `mimalloc` 0.1.52 in P12: 14 MiB more idle memory with a source file (83 against 68) and with a 100 MB file (191 against 177), startup within the spread between runs (555 against 652 ms, 820 against 794 ms), and the same times for find and copy on 100 MB. No win, so not adopted |
 
 ### Core and concurrency
 

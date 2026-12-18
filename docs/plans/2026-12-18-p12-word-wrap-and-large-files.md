@@ -3821,7 +3821,8 @@ Open the PR with `gh pr create`, using the `writing-commits-and-prs` skill: what
 
 ## Not in this phase
 
-- **No phase has these yet:** `editor.wrappingStrategy: "advanced"`, `editor.wordBreak`, the word wrap indicator, wrapping in the find widget's inputs, rectangle selection by rows, and the break characters as settings. The design document has to name a phase for them.
+- **P16, with folding, which also changes rows:** `editor.wrappingStrategy: "advanced"`, `editor.wordBreak`, rectangle selection by rows, and the break characters as settings. The design document names them there.
+- **No phase:** the word wrap indicator (off by default in VS Code) and wrapping in the find widget's inputs.
 - Folding and sticky scroll, which also change rows (P16, P18)
 - Syntax highlighting turned off for large files, as VS Code does over 20 MB (P14)
 - Opening files over the memory of the machine; files are read whole, as in VS Code
@@ -3830,6 +3831,9 @@ Open the PR with `gh pr create`, using the `writing-commits-and-prs` skill: what
 
 - Builds ran in the Visual Studio dev shell (`msvcrt.lib` and `excpt.h` otherwise).
 - Task 4: the commit first left the test of `settings` without the three new fields of `EditorOptions`, so the workspace did not build its tests. The fix, defaults in that test with the imports in its module, went into the same commit, and this plan now has it in Task 4; Task 5's test then changes those defaults.
+- Task 7, Step 6, `/code-review` found five things. Three held up, each fixed with a test that failed first: an undo or redo that also changed the line endings left the rows of the old text (now the rows are built again); tabs in a wrapped row were drawn from column 0, where VS Code starts at the visible column of the break (`ViewRow::start_visible`, and `display_text_from`, `display_offset_from` and `display_columns_from` in `display.rs`); and an edit while a search waited searched at once on the next paint (now the old matches are dropped until the waiting search runs). Two did not: keeping only the last of two quick find changes is what VS Code's `_startSearchingTimer` does too, and Alt+Z with `wordWrapColumn` turns wrapping off in VS Code as well (`wrappingColumn === -1 ? 'on' : 'off'`).
+- Task 7, Step 6 came before Steps 2 and 3, so the measurements are of the reviewed code. The `mimalloc` build had one idle run per scenario instead of three.
+- Task 7, Steps 2 and 3: P12 measured 652 ms (601–727), 68 MiB and 0.36 % with the usual file, and 794 ms (762–894), 177 MiB and 0.36 % with 100 MB; all within the targets. Startup with the usual file is above P11's 520 ms, but inside P11's own spread (487–653). `mimalloc` used 14 MiB more memory in both scenarios and showed no clear gain in startup or the timed commands, so it was not adopted.
 - Task 6, Step 5: looked at on the tested code before it was split into tasks (same tree), from a screenshot: long lines wrap with one indent more, line numbers only on first rows.
 
 ## Self-review (2026-12-18)
