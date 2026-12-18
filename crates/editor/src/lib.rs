@@ -1,6 +1,7 @@
 //! Editor rules that need no window: cursors, selections, typing, settings, layout, scrolling and
 //! how a line is shown. Later also find and replace, and word wrap.
 
+mod bracket_pairs;
 mod clipboard;
 mod column_select;
 mod columns;
@@ -31,6 +32,9 @@ mod view_lines;
 mod words;
 mod wrap;
 
+pub use bracket_pairs::{
+    BracketInfo, BracketJob, BracketPair, BracketPairs, FoundBrackets, MAX_BRACKET_CHARS,
+};
 pub use clipboard::Clip;
 pub use cursor::Unit;
 pub use display::{

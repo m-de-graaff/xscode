@@ -14,6 +14,7 @@ impl Editor {
     pub fn set_language(&mut self, language: Option<Language>) {
         let colored = language.filter(|_| crate::view_lines::can_wrap(self.buffer()));
         self.syntax = colored.map(Syntax::new);
+        self.brackets_reset();
         // The ranges come from the tree now, or from the indentation.
         self.folding_options_changed();
     }
@@ -78,6 +79,7 @@ impl Editor {
 
     /// The text changed by `edits`.
     pub(crate) fn syntax_edited(&mut self, edits: &[AppliedEdit]) {
+        self.brackets_text_changed(edits);
         if let Some(syntax) = &mut self.syntax {
             let changes: Vec<_> = edits.iter().map(|edit| edit.change.clone()).collect();
             syntax.edited(self.model.buffer(), &changes);
@@ -86,6 +88,7 @@ impl Editor {
 
     /// The text changed everywhere: its line endings.
     pub(crate) fn syntax_reset(&mut self) {
+        self.brackets_reset();
         if let Some(syntax) = &mut self.syntax {
             syntax.reset();
         }

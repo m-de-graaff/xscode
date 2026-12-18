@@ -5,6 +5,7 @@ use buffer::{Position, Selection, TextBuffer, TextModel};
 use syntax::Syntax;
 
 use crate::EditorOptions;
+use crate::bracket_pairs::BracketState;
 use crate::column_select::ColumnSelect;
 use crate::cursor::Cursor;
 use crate::cursors::Cursors;
@@ -54,6 +55,8 @@ pub struct Editor {
     pub(crate) syntax: Option<Syntax>,
     /// The foldable ranges, and which are folded.
     pub(crate) folding: Folding,
+    /// The bracket pairs, from the syntax tree.
+    pub(crate) brackets: BracketState,
 }
 
 impl Editor {
@@ -77,6 +80,7 @@ impl Editor {
             large_text: crate::find::LARGE_TEXT,
             syntax: None,
             folding: Folding::default(),
+            brackets: BracketState::default(),
         }
         .with_folding()
     }

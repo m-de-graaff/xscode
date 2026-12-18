@@ -113,7 +113,7 @@ fn region_ranges(buffer: &TextBuffer, markers: &FoldMarkers) -> Vec<RawFold> {
 
 /// Where a place goes when the text changes, as a decoration that grows when text is typed at its
 /// edges. `start` is the first place of the range: an insertion there stays after it.
-fn moved(at: Position, edits: &[AppliedEdit], start: bool) -> Position {
+pub(crate) fn moved(at: Position, edits: &[AppliedEdit], start: bool) -> Position {
     // The last edit that starts at or before the place.
     let Some(edit) = edits
         .iter()
