@@ -9,6 +9,7 @@ mod editor_font;
 mod editor_input;
 mod editor_mouse;
 mod editor_shapes;
+mod editor_sticky;
 mod editor_syntax;
 mod editor_view;
 mod files;
