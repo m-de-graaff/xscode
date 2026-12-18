@@ -10,7 +10,7 @@ use gpui::{
     px, rgb,
 };
 use settings::Settings;
-use state::StateStore;
+use state::{Backups, StateStore};
 
 use crate::colors;
 use crate::files::Document;
@@ -43,6 +43,10 @@ pub struct Shell {
     pub running: usize,
     /// The question whether the window may close was asked, or waits for other work.
     pub closing: bool,
+    /// The window closes: what is unsaved was saved, backed up or given up.
+    pub closed: bool,
+    /// Where unsaved text is backed up. `None` without a user data folder of this app's own.
+    pub backups: Option<Backups>,
     /// Has the focus when no editor is open, so that keys work.
     focus: FocusHandle,
 }
@@ -61,6 +65,8 @@ impl Shell {
             // Another program can have changed them.
             if window.is_window_active() {
                 shell.reload_user_files(window, cx);
+            } else {
+                shell.window_deactivated(window, cx);
             }
             cx.notify();
         })
@@ -78,6 +84,12 @@ impl Shell {
             });
             close.unwrap_or(true)
         });
+        // Windows ends the session with the window open.
+        cx.on_app_quit(|shell, cx| {
+            shell.back_up_now(cx);
+            async {}
+        })
+        .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self {
@@ -90,6 +102,8 @@ impl Shell {
             last_work: None,
             running: 0,
             closing: false,
+            closed: false,
+            backups: None,
             focus,
         }
     }

@@ -86,12 +86,15 @@ pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
                     let mut shell = Shell::new(backend, store, window, cx);
                     if let Some(dir) = &user_data_dir {
                         shell.use_files_in(dir, window, cx);
+                        if shell.store.is_some() {
+                            shell.keep_backups_in(dir);
+                        }
                     }
                     if let Some((text, duration)) = scroll_test {
                         let view = shell.show_text(&text, window, cx);
                         scroll_test::start(view, duration, window);
-                    } else if let Some(file) = file {
-                        shell.open(file, window, cx);
+                    } else {
+                        shell.open_or_restore(file, window, cx);
                     }
                     shell
                 })

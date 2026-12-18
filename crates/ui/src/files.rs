@@ -3,6 +3,7 @@
 //! `src/vs/workbench/contrib/files/browser/editors/textFileSaveErrorHandler.ts` and
 //! `src/vs/workbench/services/dialogs/browser/abstractFileDialogService.ts`.
 
+mod auto_save;
 #[cfg(test)]
 mod tests;
 
@@ -13,8 +14,9 @@ use buffer::{Eol, TextBuffer};
 use encoding::{Encoding, Unmappable};
 use gpui::{
     App, AsyncWindowContext, Context, Entity, Focusable, PathPromptOptions, PromptLevel,
-    Subscription, WeakEntity, Window, prelude::*,
+    Subscription, Task, WeakEntity, Window, prelude::*,
 };
+use state::Resource;
 
 use crate::WINDOW_TITLE;
 use crate::editor_view::EditorView;
@@ -36,7 +38,17 @@ pub struct Document {
     on_disk: Expected,
     /// `Editor::alternative_version` when the text was the same as the file.
     saved_version: u64,
+    /// The last save without asking failed: no more of them until a save the user asked for
+    /// works. VS Code's error mode.
+    save_failed: bool,
+    /// What the backup is of, and the version it has.
+    backed_up: Option<(Resource, u64)>,
+    /// The version the timers of auto-save and of the backup were started for.
+    seen_version: u64,
+    auto_save: Option<Task<()>>,
+    backup: Option<Task<()>>,
     _changes: Subscription,
+    _focus_out: Subscription,
 }
 
 /// The text of a file, ready to show.
@@ -165,18 +177,27 @@ impl Shell {
 
     /// Whether the window may close now. If not, it closes later, when the running saves are done
     /// and the question about unsaved changes is answered.
+    /// With `files.hotExit`, unsaved text is backed up instead: closing the only window quits the
+    /// app, and VS Code then keeps a backup of all unsaved text.
     pub fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let dirty = self.document.as_ref().is_some_and(|doc| doc.is_dirty(cx));
         if !dirty && self.running == 0 {
+            self.closed = true;
             return true;
         }
         if !self.closing {
             self.closing = true;
-            self.start(window, cx, async |shell, cx| {
-                let close = may_discard(&shell, cx).await;
+            let hot_exit = self.hot_exit();
+            self.start(window, cx, async move |shell, cx| {
+                let close = if hot_exit {
+                    auto_save::back_up_for_exit(&shell, cx).await
+                } else {
+                    may_discard(&shell, cx).await
+                };
                 let _ = shell.update_in(cx, |shell, window, cx| {
                     shell.closing = false;
                     if close {
+                        shell.closed = true;
                         shell.save_placement(window, cx);
                         window.remove_window();
                     }
@@ -214,15 +235,28 @@ impl Shell {
     ) -> Entity<EditorView> {
         let options = self.settings.editor.clone();
         let view = cx.new(|cx| EditorView::new(loaded.buffer, options, cx));
-        window.focus(&view.focus_handle(cx), cx);
+        let focus = view.focus_handle(cx);
+        window.focus(&focus, cx);
+        let version = view.read(cx).editor.alternative_version();
+        // The backup of the text that was shown before stays, as VS Code keeps the backups of
+        // editors it did not restore.
         self.document = Some(Document {
             path,
             encoding: loaded.encoding,
             exact: loaded.exact,
             on_disk: loaded.on_disk,
-            saved_version: view.read(cx).editor.alternative_version(),
+            saved_version: version,
+            save_failed: false,
+            backed_up: None,
+            seen_version: version,
+            auto_save: None,
+            backup: None,
             _changes: cx.observe_in(&view, window, |shell, _, window, cx| {
                 shell.update_title(window, cx);
+                shell.text_changed(window, cx);
+            }),
+            _focus_out: cx.on_focus_out(&focus, window, |shell, _, window, cx| {
+                shell.focus_left_editor(window, cx);
             }),
             view: view.clone(),
         });
@@ -491,8 +525,10 @@ async fn write(
         doc.on_disk = Expected::Same(stat);
         doc.exact = true;
         doc.saved_version = version;
+        doc.save_failed = false;
         let saved = !doc.is_dirty(cx);
         shell.update_title(window, cx);
+        shell.text_changed(window, cx);
         shell.saved(path, window, cx);
         Some(saved)
     });
