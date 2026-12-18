@@ -23,6 +23,7 @@ mod scrollbar;
 mod search;
 mod typing;
 mod words;
+mod wrap;
 
 pub use clipboard::Clip;
 pub use cursor::Unit;
@@ -47,3 +48,4 @@ pub use search::{
     find_previous_match, is_multiline_regex_source, is_valid_match,
 };
 pub use words::WordStop;
+pub use wrap::{BREAK_AFTER, BREAK_BEFORE, LineBreaks, WrapOptions, WrappingIndent, line_breaks};
