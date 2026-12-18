@@ -13,6 +13,7 @@ backend.workspace = true
 buffer.workspace = true
 editor.workspace = true
 encoding.workspace = true
+fuzzy.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 settings.workspace = true

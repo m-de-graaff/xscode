@@ -11,6 +11,7 @@ use editor::{
 use serde_json::{Map, Value};
 
 use crate::json;
+use crate::workbench::WorkbenchOptions;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -23,6 +24,9 @@ pub struct Settings {
     pub color_theme: String,
     /// `workbench.iconTheme`: the id of a file icon theme; `None` (`null`) for no file icons.
     pub icon_theme: Option<String>,
+    /// `workbench.sideBar.location`, `workbench.panel.*`, `workbench.activityBar.location` and
+    /// `workbench.statusBar.visible`.
+    pub workbench: WorkbenchOptions,
 }
 
 impl Default for Settings {
@@ -33,6 +37,7 @@ impl Default for Settings {
             files: FileOptions::default(),
             color_theme: "XSCode".to_owned(),
             icon_theme: Some("xscode-lucide".to_owned()),
+            workbench: WorkbenchOptions::default(),
         }
     }
 }
@@ -110,6 +115,9 @@ impl Settings {
             for (key, value) in object {
                 self.set(&format!("{name}.{key}"), value);
             }
+            return;
+        }
+        if self.workbench.set(name, value) {
             return;
         }
         let editor = &mut self.editor;
@@ -428,6 +436,7 @@ mod tests {
     use editor::{FindOptions, FontOptions, StickyScrollOptions};
 
     use super::*;
+    use crate::workbench::{ActivityBarLocation, OpensMaximized, PanelLocation, SideBarLocation};
 
     #[test]
     fn every_setting_is_read() {
@@ -487,6 +496,11 @@ mod tests {
             "files.hotExit": "off",
             "workbench.colorTheme": "Light+",
             "workbench.iconTheme": "vscode-icons",
+            "workbench.sideBar.location": "right",
+            "workbench.panel.defaultLocation": "left",
+            "workbench.panel.opensMaximized": "always",
+            "workbench.activityBar.location": "top",
+            "workbench.statusBar.visible": false,
         }"#;
         let expected = Settings {
             editor: EditorOptions {
@@ -554,6 +568,13 @@ mod tests {
             },
             color_theme: "Light+".into(),
             icon_theme: Some("vscode-icons".into()),
+            workbench: WorkbenchOptions {
+                side_bar_location: SideBarLocation::Right,
+                panel_default_location: PanelLocation::Left,
+                panel_opens_maximized: OpensMaximized::Always,
+                activity_bar_location: ActivityBarLocation::Top,
+                status_bar_visible: false,
+            },
         };
         assert_eq!(Settings::parse(text), Ok(expected));
     }
@@ -573,11 +594,22 @@ mod tests {
             "editor.multiCursorPaste": "some",
             "editor.find.seedSearchStringFromSelection": "word",
             "editor.find.loop": 0,
-            "files.eol": "auto"
+            "files.eol": "auto",
+            "workbench.sideBar.location": "center",
+            "workbench.panel.defaultLocation": "middle",
+            "workbench.activityBar.location": false,
+            "workbench.statusBar.visible": "no"
         }"#;
         assert_eq!(Settings::parse(text), Ok(Settings::default()));
         assert_eq!(Settings::parse(""), Ok(Settings::default()));
         assert!(Settings::parse("[]").is_err());
+    }
+
+    #[test]
+    fn the_old_activity_bar_setting_still_hides_it() {
+        let text = r#"{ "workbench.activityBar.visible": false }"#;
+        let workbench = Settings::parse(text).unwrap().workbench;
+        assert_eq!(workbench.activity_bar_location, ActivityBarLocation::Hidden);
     }
 
     #[test]

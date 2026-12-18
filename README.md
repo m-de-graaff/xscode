@@ -41,8 +41,9 @@ only draws.
 - Bracket pair colors, matching brackets and bracket pair guides as in VS Code, with Go to Bracket, Select to Bracket and Remove Brackets
 - Sticky scroll as in VS Code: the lines of the scopes you are in stay at the top, from the outline in Rust, TypeScript, JavaScript and JSON, and from folding or indentation elsewhere
 - File icon themes (`workbench.iconTheme`): XSCode's Lucide icons, vscode-icons, or a theme from a `.vsix`, in a tab for the open file and an explorer of its folder
+- VS Code's Modern layout: an activity bar, a side bar and a bottom panel that hide, move and resize (Ctrl+B, Ctrl+J), and keep their sizes across restarts; a status bar with the cursor, indentation, encoding, line endings and language, each opening a picker, and Go to Line (Ctrl+G)
 
-**Next:** the workbench layout. See the [roadmap](#roadmap).
+**Next:** the explorer. See the [roadmap](#roadmap). See the [roadmap](#roadmap).
 
 ## Build and run
 
@@ -149,7 +150,7 @@ has the details.
 | M0 | Setup, CI and VS Code baselines | Done |
 | M1 | Foundation: editing, files, settings, find and replace, auto-save | Done: 9 of 9 phases |
 | M2 | Syntax highlighting, folding, VS Code color and icon themes | Done |
-| M3 | Workbench: explorer, tabs, splits, command palette, search | |
+| M3 | Workbench: explorer, tabs, splits, command palette, search | In progress: 1 of 7 phases done |
 | M4 | WSL agent | |
 | M5 | Language servers, after which it should be usable every day | |
 | M6 | Terminal | |

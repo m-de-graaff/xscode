@@ -149,6 +149,26 @@ pub fn language_id(path: &str, first_line: Option<&str>) -> &'static str {
     LanguageIds::built_in().guess(path, first_line)
 }
 
+/// The name of a language, as VS Code's status bar shows it: its first alias, else its id
+/// (`languagesRegistry.ts`' `getLanguageName`).
+pub fn language_name(id: &str) -> &str {
+    built_in::NAMES
+        .iter()
+        .find(|(known, _)| *known == id)
+        .map(|(_, name)| *name)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(id)
+}
+
+/// Every language VS Code knows without extensions that has a name, as id and name, in the
+/// order they were registered.
+pub fn languages() -> impl Iterator<Item = (&'static str, &'static str)> {
+    built_in::NAMES
+        .iter()
+        .copied()
+        .filter(|(_, name)| !name.is_empty())
+}
+
 /// Whether a path matches a glob pattern of VS Code's `glob.ts`, as far as the built-in languages
 /// use it: `**` for any number of folders, `*` and `?` within a name. Both are lowercase, with `/`.
 fn glob_matches(pattern: &str, path: &str) -> bool {
@@ -182,6 +202,18 @@ fn name_matches(pattern: &[u8], name: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn languages_have_their_first_alias_as_name() {
+        assert_eq!(language_name("plaintext"), "Plain Text");
+        assert_eq!(language_name("typescriptreact"), "TypeScript JSX");
+        assert_eq!(language_name("jsonc"), "JSON with Comments");
+        assert_eq!(language_name("rust"), "Rust");
+        // Not a language VS Code knows: its id.
+        assert_eq!(language_name("cobol"), "cobol");
+        assert!(languages().any(|(id, _)| id == "rust"));
+        assert!(languages().all(|(_, name)| !name.is_empty()));
+    }
 
     #[test]
     fn globs_match_names_and_folders() {

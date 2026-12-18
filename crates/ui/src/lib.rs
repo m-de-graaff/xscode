@@ -1,6 +1,8 @@
 //! Window, rendering, input and layout. The only crate that depends on GPUI.
 
 mod active_theme;
+mod activity_bar;
+mod cards;
 mod colors;
 mod commands;
 mod editor_brackets;
@@ -16,16 +18,25 @@ mod explorer;
 mod file_icons;
 mod files;
 mod find_widget;
+mod goto_line;
+mod icons;
 mod keymap;
 mod layout;
+mod panel;
+mod quick_access;
+mod quick_pick;
+mod sashes;
 mod scroll_test;
 mod shell;
+mod status_bar;
+mod status_pickers;
 mod tab_bar;
 mod text_field;
 mod title_bar;
 mod user_files;
 mod window_icon;
 mod window_state;
+mod workbench_layout;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

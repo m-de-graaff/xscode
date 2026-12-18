@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use buffer::{Edit, TextBuffer};
 use gpui::{Context, Window, prelude::*};
-use settings::{AutoSave, Settings, set_setting, user_rules};
+use settings::{AutoSave, Settings, Value, set_setting, user_rules};
 
 use crate::active_theme;
 use crate::file_icons;
@@ -160,6 +160,8 @@ impl Shell {
         if auto_save_on {
             self.auto_save(window, cx);
         }
+        // The layout follows some of them.
+        cx.notify();
     }
 
     /// `editor.action.toggleStickyScroll`: turns sticky scroll on or off in the user's settings.
@@ -173,16 +175,21 @@ impl Shell {
                 window.focus(&focus, cx);
             }
         }
-        self.set_user_setting("editor.stickyScroll.enabled", enabled, window, cx);
+        self.set_user_setting(
+            "editor.stickyScroll.enabled",
+            Value::Bool(enabled),
+            window,
+            cx,
+        );
     }
 
     /// `updateValue` in the user's settings: writes the file and applies it. An open
     /// `settings.json` with changes that are not saved stays as it is, as in VS Code; one with
     /// none takes the change and is saved, as `ConfigurationEditing` edits the open model.
-    fn set_user_setting(
+    pub fn set_user_setting(
         &mut self,
         key: &'static str,
-        value: bool,
+        value: Value,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -205,7 +212,7 @@ impl Shell {
         if let Some(doc) = open {
             let view = doc.view.clone();
             let text = view.read(cx).editor.buffer().text();
-            match set_setting(&text, key, value) {
+            match set_setting(&text, key, &value) {
                 Ok(changed) => {
                     view.update(cx, |view, cx| {
                         let edit = edit_between(view.editor.buffer(), &text, &changed);
@@ -222,7 +229,7 @@ impl Shell {
             return;
         }
         self.start(window, cx, async move |shell, cx| {
-            let written = cx.background_spawn(async move { write_setting(&path, key, value) });
+            let written = cx.background_spawn(async move { write_setting(&path, key, &value) });
             if let Err(error) = written.await {
                 ask(cx, &error, None, &["OK"]).await;
                 return;
@@ -296,7 +303,7 @@ fn edit_between(buffer: &TextBuffer, old: &str, new: &str) -> Edit {
 }
 
 /// Changes one setting in the file, or makes the file with it.
-fn write_setting(path: &Path, key: &str, value: bool) -> Result<(), String> {
+fn write_setting(path: &Path, key: &str, value: &Value) -> Result<(), String> {
     let text = match fs::read(path) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),

@@ -1,5 +1,5 @@
 # Writes crates/syntax/src/language_ids/built_in.rs: the contributes.languages of VS Code's built-in
-# extensions, as languagesRegistry.ts registers them. Run from the repo root after moving the
+# extensions, as languagesRegistry.ts registers them: their files, and their names. Run from the repo root after moving the
 # reference checkout (.opensrc/vscode) to a new tag.
 #
 #   pwsh scripts/language-ids.ps1
@@ -16,17 +16,31 @@ function Format-RustString([string] $text) {
 $rows = [System.Collections.Generic.List[string]]::new()
 # modesRegistry.ts registers Plain Text before any extension.
 $rows.Add('    ("plaintext", Kind::Extension, ".txt"),')
+# Each language's name: the first alias of the last contribution that has aliases, else its id;
+# `[]` hides it (`languagesRegistry.ts` `_mergeLanguage`). In the order the ids first come.
+$order = [System.Collections.Generic.List[string]]::new()
+$names = @{}
+$order.Add('plaintext')
+$names['plaintext'] = 'Plain Text'
 
 # The extensions scanner sorts the extensions by the name of their folder, as strings.
-$names = [string[]](Get-ChildItem -Directory $extensions | ForEach-Object Name)
-[Array]::Sort($names, [StringComparer]::Ordinal)
-foreach ($name in $names) {
+$folders = [string[]](Get-ChildItem -Directory $extensions | ForEach-Object Name)
+[Array]::Sort($folders, [StringComparer]::Ordinal)
+foreach ($name in $folders) {
     $manifest = Join-Path $extensions "$name\package.json"
     if (-not (Test-Path $manifest)) { continue }
     $package = Get-Content -Raw $manifest | ConvertFrom-Json
     foreach ($language in @($package.contributes.languages)) {
         if ($null -eq $language) { continue }
         $id = Format-RustString $language.id
+        if (-not $names.ContainsKey($language.id)) {
+            $order.Add($language.id)
+            $names[$language.id] = $null
+        }
+        if ($null -ne $language.aliases) {
+            $aliases = @($language.aliases)
+            $names[$language.id] = if ($aliases.Count -eq 0 -or $null -eq $aliases[0]) { '' } else { $aliases[0] }
+        }
         foreach ($extension in @($language.extensions)) {
             if ($extension) { $rows.Add("    ($id, Kind::Extension, $(Format-RustString $extension)),") }
         }
@@ -40,6 +54,12 @@ foreach ($name in $names) {
             $rows.Add("    ($id, Kind::FirstLine, $(Format-RustString $language.firstLine)),")
         }
     }
+}
+
+$nameRows = foreach ($id in $order) {
+    $name = $names[$id]
+    if ($null -eq $name) { $name = $id }
+    "    ($(Format-RustString $id), $(Format-RustString $name)),"
 }
 
 $text = @"
@@ -60,6 +80,13 @@ pub(super) const ASSOCIATIONS: &[(&str, Kind, &str)] = &[
 $($rows -join "`n")
 ];
 
+/// Language id and name, as the status bar and the language picker show it. An empty name hides
+/// the language there. In the order the ids are first registered.
+#[rustfmt::skip]
+pub(super) const NAMES: &[(&str, &str)] = &[
+$($nameRows -join "`n")
+];
+
 "@
 [System.IO.File]::WriteAllText($out, $text.Replace("`r`n", "`n"))
-Write-Host "$($rows.Count) associations"
+Write-Host "$($rows.Count) associations, $($order.Count) languages"

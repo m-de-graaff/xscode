@@ -104,6 +104,33 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn the_pickers_set_the_indentation_and_detect_it_again() {
+        let buffer = TextBuffer::new(
+            "a
+  b
+",
+            Eol::Lf,
+        );
+        let mut editor = crate::Editor::new(buffer, crate::EditorOptions::default());
+        let indentation = |editor: &crate::Editor| {
+            let options = editor.options();
+            (
+                options.tab_size,
+                editor.indent_size(),
+                options.insert_spaces,
+            )
+        };
+        assert_eq!(indentation(&editor), (2, 2, true));
+        editor.set_indentation(8, Some(false));
+        assert_eq!(indentation(&editor), (8, 8, false));
+        // The display size alone.
+        editor.set_indentation(3, None);
+        assert_eq!(indentation(&editor), (3, 8, false));
+        editor.detect_indentation();
+        assert_eq!(indentation(&editor), (2, 2, true));
+    }
+
     fn guess(text: &str, tab_size: usize, insert_spaces: bool) -> (usize, bool) {
         guess_indentation(&TextBuffer::new(text, Eol::Lf), tab_size, insert_spaces)
     }

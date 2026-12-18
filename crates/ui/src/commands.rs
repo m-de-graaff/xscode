@@ -309,6 +309,81 @@ const COMMANDS: &[(&str, Command)] = &[
         "workbench.action.openGlobalKeybindingsFile",
         Command::Window(Shell::open_keybindings),
     ),
+    // `workbench_layout.rs`.
+    (
+        "workbench.action.toggleSidebarVisibility",
+        Command::Window(Shell::toggle_side_bar),
+    ),
+    (
+        "workbench.view.explorer",
+        Command::Window(Shell::show_explorer),
+    ),
+    (
+        "workbench.action.focusSideBar",
+        Command::Window(Shell::show_explorer),
+    ),
+    (
+        "workbench.action.togglePanel",
+        Command::Window(Shell::toggle_panel),
+    ),
+    (
+        "workbench.action.closePanel",
+        Command::Window(Shell::close_panel),
+    ),
+    (
+        "workbench.action.toggleMaximizedPanel",
+        Command::Window(Shell::toggle_maximized_panel),
+    ),
+    (
+        "workbench.action.positionPanelLeft",
+        Command::Window(Shell::position_panel_left),
+    ),
+    (
+        "workbench.action.positionPanelRight",
+        Command::Window(Shell::position_panel_right),
+    ),
+    (
+        "workbench.action.positionPanelBottom",
+        Command::Window(Shell::position_panel_bottom),
+    ),
+    (
+        "workbench.action.positionPanelTop",
+        Command::Window(Shell::position_panel_top),
+    ),
+    (
+        "workbench.action.toggleSidebarPosition",
+        Command::Window(Shell::toggle_side_bar_position),
+    ),
+    (
+        "workbench.action.toggleStatusbarVisibility",
+        Command::Window(Shell::toggle_status_bar),
+    ),
+    (
+        "workbench.action.toggleActivityBarVisibility",
+        Command::Window(Shell::toggle_activity_bar),
+    ),
+    // `status_pickers.rs`.
+    (
+        "workbench.action.editor.changeEOL",
+        Command::Window(Shell::change_eol),
+    ),
+    (
+        "workbench.action.editor.changeEncoding",
+        Command::Window(Shell::change_encoding),
+    ),
+    (
+        "workbench.action.editor.changeLanguageMode",
+        Command::Window(Shell::change_language),
+    ),
+    (
+        "changeEditorIndentation",
+        Command::Window(Shell::change_indentation),
+    ),
+    // `goto_line.rs`.
+    (
+        "workbench.action.gotoLine",
+        Command::Window(Shell::go_to_line),
+    ),
 ];
 
 /// The command with this id. The find commands are in `find_widget.rs`.
@@ -469,7 +544,11 @@ mod tests {
                 .iter()
                 .any(|(known, _)| *known == id);
             let sticky_command = crate::editor_sticky::STICKY_COMMANDS.contains(&id);
-            assert!(find(id).is_some() || find_command || sticky_command, "{id}");
+            let quick_command = crate::quick_pick::QUICK_INPUT_COMMANDS.contains(&id);
+            assert!(
+                find(id).is_some() || find_command || sticky_command || quick_command,
+                "{id}"
+            );
         }
         assert!(find("cursorNowhere").is_none());
     }

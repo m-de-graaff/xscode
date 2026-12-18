@@ -4,6 +4,8 @@
 //! `src/vs/workbench/services/dialogs/browser/abstractFileDialogService.ts`.
 
 mod auto_save;
+mod encoding_picker;
+mod language_picker;
 #[cfg(test)]
 mod tests;
 
@@ -45,9 +47,9 @@ pub struct Document {
     on_disk: Expected,
     /// `Editor::alternative_version` when the text was the same as the file.
     saved_version: u64,
-    /// The last save without asking failed: no more of them until a save the user asked for
-    /// works. VS Code's error mode.
-    save_failed: bool,
+    /// Why the last save without asking failed: no more of them until a save the user asked for
+    /// works. VS Code's error mode. The status bar shows it.
+    save_failed: Option<String>,
     /// What the backup is of, and the version it has.
     backed_up: Option<(Resource, u64)>,
     /// The version the timers of auto-save and of the backup were started for.
@@ -84,7 +86,25 @@ enum SaveError {
     Encoding(Unmappable),
 }
 
+impl SaveError {
+    fn message(&self) -> String {
+        match self {
+            SaveError::File(error) => error.to_string(),
+            SaveError::Encoding(error) => format!("{error}."),
+        }
+    }
+}
+
 impl Document {
+    /// Why the last save without asking failed, as VS Code's notification says it.
+    pub fn save_failure(&self) -> Option<&str> {
+        self.save_failed.as_deref()
+    }
+
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
     pub fn is_dirty(&self, cx: &App) -> bool {
         self.on_disk == Expected::Anything
             || self.view.read(cx).editor.alternative_version() != self.saved_version
@@ -275,7 +295,7 @@ impl Shell {
             exact: loaded.exact,
             on_disk: loaded.on_disk,
             saved_version: version,
-            save_failed: false,
+            save_failed: None,
             backed_up: None,
             seen_version: version,
             auto_save: None,
@@ -403,17 +423,45 @@ async fn may_discard(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> 
     }
 }
 
+/// Asks before unsaved changes are given up to read the file again. False when they have to stay.
+async fn may_discard_for_reopen(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> bool {
+    let dirty = shell.read_with(cx, |shell, cx| {
+        shell.document.as_ref().is_some_and(|doc| doc.is_dirty(cx))
+    });
+    if !matches!(dirty, Ok(true)) {
+        return true;
+    }
+    let message =
+        "Do you want to revert the active text editor and reopen with a different encoding?";
+    let detail = "This will discard any unsaved changes.";
+    let buttons = ["Discard Changes and Reopen", "Cancel"];
+    // The backup goes once the file is read again, not before: the read may fail.
+    ask(cx, message, Some(detail), &buttons).await == 0
+}
+
 /// Saves the file, under another name with `save_as`. Returns whether everything is saved: false
 /// after a cancelled question, and when the text changed during the save.
 async fn save(shell: &WeakEntity<Shell>, save_as: bool, cx: &mut AsyncWindowContext) -> bool {
+    save_in(shell, save_as, None, cx).await
+}
+
+/// Saves the file, in this encoding when one is given, which the document takes only once the
+/// file is written in it.
+async fn save_in(
+    shell: &WeakEntity<Shell>,
+    save_as: bool,
+    with: Option<Encoding>,
+    cx: &mut AsyncWindowContext,
+) -> bool {
     let start = shell.read_with(cx, |shell, cx| {
         let doc = shell.document.as_ref()?;
-        let needed = save_as || doc.on_disk == Expected::Missing || doc.is_dirty(cx);
+        let needed =
+            save_as || with.is_some() || doc.on_disk == Expected::Missing || doc.is_dirty(cx);
         needed.then(|| {
             (
                 doc.path.clone(),
                 doc.on_disk,
-                doc.encoding,
+                with.unwrap_or(doc.encoding),
                 doc.exact,
                 doc.name(),
             )
@@ -579,7 +627,7 @@ async fn write(
         doc.on_disk = Expected::Same(stat);
         doc.exact = true;
         doc.saved_version = version;
-        doc.save_failed = false;
+        doc.save_failed = None;
         let saved = !doc.is_dirty(cx);
         if renamed {
             shell

@@ -80,6 +80,11 @@ impl Editor {
         visible_column(&self.buffer().line(line), column, self.tab_size())
     }
 
+    /// The column nearest to where this many cells lie before it, on a line.
+    pub fn column_at_visible(&self, line: usize, visible: usize) -> usize {
+        column_at_visible(&self.buffer().line(line), visible, self.tab_size())
+    }
+
     /// How many cells lie before a view column of a row, as [`Editor::column_select_to`] counts
     /// them: in the row's text, its indentation as spaces, as VS Code's view model has it.
     pub fn row_visible_column(&self, row: usize, view_column: usize) -> usize {

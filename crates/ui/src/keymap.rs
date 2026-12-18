@@ -13,6 +13,8 @@ use settings::{Chord, Context, Resolution, Resolver, Rule, Value, default_rules}
 
 /// How long the first key of a longer binding waits for the next.
 const CHORD_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the status bar says that keys were no command.
+const MISSING_CHORD_TIME: Duration = Duration::from_secs(10);
 
 /// Runs the command with this id, in the editor that has the focus or in the window.
 #[derive(Debug, Clone, PartialEq, Action)]
@@ -28,6 +30,8 @@ struct Keymap {
     /// For the current keyboard layout.
     resolver: Resolver,
     pending: Option<Pending>,
+    /// What the status bar says about the keys, and the wait before it hides.
+    message: Option<(String, Option<Task<()>>)>,
 }
 
 impl Global for Keymap {}
@@ -44,6 +48,7 @@ pub fn install(cx: &mut App) {
         user: Vec::new(),
         resolver: Resolver::default(),
         pending: None,
+        message: None,
     });
     rebuild(cx);
     cx.on_keyboard_layout_change(rebuild).detach();
@@ -58,7 +63,24 @@ pub fn set_user_rules(rules: Vec<Rule>, cx: &mut App) {
 
 /// Forgets the first key of a longer binding.
 pub fn cancel_pending(cx: &mut App) {
-    cx.global_mut::<Keymap>().pending = None;
+    let keymap = cx.global_mut::<Keymap>();
+    if keymap.pending.take().is_some() {
+        keymap.message = None;
+        cx.refresh_windows();
+    }
+}
+
+/// What the status bar says about the keys pressed, as VS Code's `abstractKeybindingService.ts`:
+/// that a longer binding waits for its next key, or that keys were no command.
+pub fn status_message(cx: &App) -> Option<&str> {
+    cx.try_global::<Keymap>()?
+        .message
+        .as_ref()
+        .map(|(text, _)| text.as_str())
+}
+
+fn labels(keys: &[Chord]) -> String {
+    keys.iter().map(Chord::label).collect::<Vec<_>>().join(", ")
 }
 
 fn rebuild(cx: &mut App) {
@@ -153,12 +175,43 @@ fn press(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let context = context(&event.context_stack);
     let keymap = cx.global_mut::<Keymap>();
     let mut keys = keymap.pending.take().map_or(Vec::new(), |held| held.keys);
+    if !keys.is_empty() {
+        keymap.message = None;
+        window.refresh();
+    }
     match keymap.resolver.resolve(&context, &keys, &key) {
         // The key is for the text.
         Resolution::Nothing | Resolution::Run("", _) if keys.is_empty() => return,
-        Resolution::Nothing | Resolution::Run("", _) => {}
+        Resolution::Nothing | Resolution::Run("", _) => {
+            let text = format!(
+                "The key combination ({}, {}) is not a command.",
+                labels(&keys),
+                key.label()
+            );
+            let hide = cx.spawn(async |cx| {
+                cx.background_executor().timer(MISSING_CHORD_TIME).await;
+                cx.update(|cx| {
+                    cx.global_mut::<Keymap>().message = None;
+                    cx.refresh_windows();
+                });
+            });
+            cx.global_mut::<Keymap>().message = Some((text, Some(hide)));
+        }
         Resolution::MoreChords => {
             keys.push(key);
+            let text = if keys.len() == 1 {
+                format!(
+                    "({}) was pressed. Waiting for second key of chord...",
+                    labels(&keys)
+                )
+            } else {
+                format!(
+                    "({}) was pressed. Waiting for next key of chord...",
+                    labels(&keys)
+                )
+            };
+            cx.global_mut::<Keymap>().message = Some((text, None));
+            window.refresh();
             let timeout = cx.spawn(async |cx| {
                 cx.background_executor().timer(CHORD_TIMEOUT).await;
                 cx.update(cancel_pending);
@@ -218,6 +271,36 @@ mod tests {
         cx.simulate_modifiers_change(Modifiers::none());
         cx.simulate_keystrokes("x z");
         check(&view, cx, "yz");
+    }
+
+    #[gpui::test]
+    fn the_status_bar_says_what_a_chord_waits_for(cx: &mut TestAppContext) {
+        let (_view, cx) = open("", cx);
+        let message =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| status_message(cx).map(str::to_owned));
+        cx.simulate_keystrokes("ctrl-k");
+        assert_eq!(
+            message(cx).as_deref(),
+            Some("(Ctrl+K) was pressed. Waiting for second key of chord...")
+        );
+        // A key that ends no binding: for ten seconds.
+        cx.simulate_keystrokes("x");
+        assert_eq!(
+            message(cx).as_deref(),
+            Some("The key combination (Ctrl+K, X) is not a command.")
+        );
+        cx.executor().advance_clock(MISSING_CHORD_TIME);
+        cx.run_until_parked();
+        assert_eq!(message(cx), None);
+        // A binding that runs takes the message away.
+        cx.simulate_keystrokes("ctrl-k");
+        cx.simulate_keystrokes("ctrl-l");
+        assert_eq!(message(cx), None);
+        // So does the wait running out.
+        cx.simulate_keystrokes("ctrl-k");
+        cx.executor().advance_clock(CHORD_TIMEOUT);
+        cx.run_until_parked();
+        assert_eq!(message(cx), None);
     }
 
     #[gpui::test]

@@ -51,6 +51,64 @@ fn an_included_theme_comes_first() {
 }
 
 #[test]
+fn status_bar_error_items_darken_the_error_color() {
+    // VS Code's `darken(errorForeground, .4)`: the default #F48771 at 40 % less lightness.
+    let load = |name: &str| {
+        theme::find(&theme::built_in_themes(), name)
+            .unwrap()
+            .load()
+            .unwrap()
+    };
+    let dark = load("Dark+");
+    let color = |id: &str| dark.color(id).map(|color| color.0);
+    assert_eq!(color("statusBarItem.errorBackground"), Some(0xc72e0fff));
+    assert_eq!(color("statusBarItem.warningBackground"), Some(0x7a6400ff));
+    assert_eq!(color("statusBarItem.errorForeground"), Some(0xffffffff));
+    // Dark Modern's own #F85149.
+    let modern = load("Dark Modern");
+    assert_eq!(
+        modern
+            .color("statusBarItem.errorBackground")
+            .map(|color| color.0),
+        Some(0xb91007ff)
+    );
+}
+
+#[test]
+fn modern_ui_colors_come_from_the_older_ones() {
+    // Night sets none of Modern UI's colors.
+    let dir = tempfile::tempdir().unwrap();
+    write_extension(&dir.path().join("night"));
+    let themes = extension_themes(dir.path());
+    let theme = find(&themes, "Night Sky").unwrap().load().unwrap();
+    // The title bar, opaque over the workbench's background.
+    assert_eq!(
+        theme.color("modernUI.shellBackground"),
+        Color::parse("#3C3C3C")
+    );
+    // The side bar, and `foreground` at 15 % over it.
+    assert_eq!(theme.color("surface.background"), Color::parse("#101010"));
+    assert_eq!(theme.color("surface.border"), Color::parse("#2C2C2C"));
+    assert_eq!(theme.color("editor.border"), theme.color("surface.border"));
+    // The activity bar's items look like the selected row of a list without the focus.
+    assert_eq!(
+        theme.color("modernActivityBarItem.activeBackground"),
+        Color::parse("#37373D")
+    );
+    assert_eq!(
+        theme.color("modernActivityBarItem.activeForeground"),
+        Color::parse("#CCCCCC")
+    );
+    // Dark 2026 sets its own.
+    let theme = built_in(DEFAULT_THEME);
+    assert_eq!(theme.color("surface.border"), Color::parse("#2A2B2C"));
+    assert_eq!(
+        theme.color("modernUI.shellBackground"),
+        Color::parse("#191A1B")
+    );
+}
+
+#[test]
 fn colors_a_theme_does_not_set_have_vs_codes_defaults() {
     let theme = built_in("Visual Studio Dark");
     // Not in the theme: the dark default.

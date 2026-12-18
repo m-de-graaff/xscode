@@ -7,12 +7,22 @@
 //! `WindowControlArea`, which also gives the drag area double-click to maximize and the maximize
 //! button Windows 11's snap layouts.
 
-use gpui::{SharedString, Window, WindowControlArea, div, prelude::*, px, rgba, svg};
+use gpui::{
+    Div, SharedString, Stateful, Window, WindowControlArea, div, prelude::*, px, rgba, svg,
+};
 
 use crate::colors::Colors;
 use crate::layout::TITLE_BAR_HEIGHT;
 
 const CAPTION_BUTTON_WIDTH: f32 = 46.0;
+
+/// The layout controls left of the caption buttons (`titlebarpart.css`, `actionbar.css`): 16 px
+/// icons with 3 px around them and 4 px corners, 4 px apart, 4 px before the caption buttons.
+const CONTROL_SIZE: f32 = 22.0;
+const CONTROL_ICON: f32 = 16.0;
+const CONTROL_GAP: f32 = 4.0;
+const CONTROL_RADIUS: f32 = 4.0;
+const CONTROLS_PADDING: f32 = 4.0;
 
 /// The size of the caption icons, and the width of their lines: the same as Windows' own.
 const ICON_SIZE: f32 = 10.0;
@@ -68,7 +78,12 @@ impl Icon {
     }
 }
 
-pub fn title_bar(title: SharedString, colors: &Colors, window: &Window) -> impl IntoElement {
+pub fn title_bar(
+    title: SharedString,
+    controls: Vec<Stateful<Div>>,
+    colors: &Colors,
+    window: &Window,
+) -> impl IntoElement {
     let (bg, fg) = if window.is_window_active() {
         (colors.title_bar_bg, colors.title_bar_fg)
     } else {
@@ -107,6 +122,17 @@ pub fn title_bar(title: SharedString, colors: &Colors, window: &Window) -> impl 
                 // `get_title` and returns "".
                 .child(title),
         )
+        .child(
+            div()
+                .flex_none()
+                .h_full()
+                .pr(px(CONTROLS_PADDING))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(CONTROL_GAP))
+                .children(controls),
+        )
         .child(caption_button(
             "caption-min",
             Icon::Minimize,
@@ -134,6 +160,37 @@ pub fn title_bar(title: SharedString, colors: &Colors, window: &Window) -> impl 
             scale,
             true,
         ))
+}
+
+/// A layout control: Toggle Primary Side Bar or Toggle Panel, its icon `icon`.
+pub fn layout_control(
+    name: &'static str,
+    icon: &'static str,
+    colors: &Colors,
+    window: &Window,
+) -> Stateful<Div> {
+    let fg = if window.is_window_active() {
+        colors.title_bar_fg
+    } else {
+        colors.title_bar_inactive_fg
+    };
+    let hover = colors.toolbar_hover;
+    div()
+        .id(name)
+        .debug_selector(move || name.into())
+        .flex_none()
+        .size(px(CONTROL_SIZE))
+        .rounded(px(CONTROL_RADIUS))
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(move |style| style.bg(rgba(hover)))
+        .child(
+            svg()
+                .data(icon.as_bytes())
+                .size(px(CONTROL_ICON))
+                .text_color(rgba(fg)),
+        )
 }
 
 fn caption_button(

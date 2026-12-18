@@ -13,7 +13,7 @@ use gpui::{AsyncWindowContext, Context, WeakEntity, Window, prelude::*};
 use settings::{AutoSave, HotExit};
 use state::{Backup, Backups, Meta, Resource};
 
-use super::{Document, Loaded, UNTITLED, ask, open, write};
+use super::{Document, Loaded, UNTITLED, ask, name, open, write};
 
 #[cfg(test)]
 mod tests;
@@ -57,7 +57,7 @@ impl Document {
     /// Untitled text, files whose bytes were not all valid text, and files whose last
     /// auto-save failed are not saved without being asked.
     fn can_auto_save(&self) -> bool {
-        self.path.is_some() && self.exact && !self.save_failed
+        self.path.is_some() && self.exact && self.save_failed.is_none()
     }
 }
 
@@ -350,11 +350,13 @@ async fn save_quietly(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) {
         expected: on_disk,
         unlock: false,
     };
-    if let Some(Err(_)) = write(shell, &path, encoding, options, cx).await {
-        let _ = shell.update(cx, |shell, _| {
+    if let Some(Err(error)) = write(shell, &path, encoding, options, cx).await {
+        let message = format!("Failed to save '{}': {}", name(&path), error.message());
+        let _ = shell.update(cx, |shell, cx| {
             if let Some(doc) = &mut shell.document {
-                doc.save_failed = true;
+                doc.save_failed = Some(message);
             }
+            cx.notify();
         });
     }
 }

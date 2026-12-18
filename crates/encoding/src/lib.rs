@@ -3,10 +3,14 @@
 //! UTF-16 without a mark. Unlike there, a file that is not valid UTF-8 is not shown as UTF-8 with
 //! replacement characters: its encoding is guessed, and the guess has to give the same bytes back.
 
+mod supported;
+
 use std::fmt;
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{EncoderResult, WINDOWS_1252};
+
+pub use supported::{Supported, supported};
 
 /// How many bytes decide whether a file is binary.
 const ZERO_BYTE_SAMPLE: usize = 512;
@@ -215,6 +219,42 @@ pub fn decode(bytes: Vec<u8>) -> Option<Decoded> {
         },
         exact: true,
     })
+}
+
+/// The text in the bytes of a file, read with an encoding the user chose. As VS Code's
+/// `getReadEncoding`, a byte order mark of the same encoding is no text, and with UTF-8 makes it
+/// UTF-8 with BOM.
+pub fn decode_as(bytes: &[u8], encoding: Encoding) -> Decoded {
+    let bom = match encoding.charset {
+        Charset::Utf8 => UTF8_BOM,
+        Charset::Utf16Le => UTF16_LE_BOM,
+        Charset::Utf16Be => UTF16_BE_BOM,
+        Charset::Legacy(_) => &[],
+    };
+    let (body, has_bom) = match bytes.strip_prefix(bom).filter(|_| !bom.is_empty()) {
+        Some(body) => (body, true),
+        None => (bytes, false),
+    };
+    let (text, exact) = match encoding.charset {
+        Charset::Utf8 => decode_utf8(body),
+        Charset::Utf16Le | Charset::Utf16Be => decode_utf16(body, encoding.charset),
+        Charset::Legacy(legacy) => {
+            let (text, errors) = legacy.decode_without_bom_handling(body);
+            (text.into_owned(), !errors)
+        }
+    };
+    let bom = match encoding.charset {
+        Charset::Utf8 => has_bom,
+        _ => encoding.bom,
+    };
+    Decoded {
+        text,
+        encoding: Encoding {
+            charset: encoding.charset,
+            bom,
+        },
+        exact,
+    }
 }
 
 fn decode_utf8(bytes: &[u8]) -> (String, bool) {

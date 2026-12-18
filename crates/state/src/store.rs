@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableError};
 
+use crate::layout::LayoutState;
 use crate::window::WindowState;
 
 /// The state file's name in the user data folder.
@@ -16,6 +17,7 @@ const APP_DIR: &str = "xscode";
 /// UI state: small values, JSON-encoded so added fields don't break older files.
 const UI_STATE: TableDefinition<&str, &[u8]> = TableDefinition::new("ui_state");
 const MAIN_WINDOW: &str = "window.main";
+const LAYOUT: &str = "workbench.layout";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
@@ -26,7 +28,7 @@ pub enum StateError {
     },
     #[error(transparent)]
     Database(#[from] redb::Error),
-    #[error("could not encode the window state: {0}")]
+    #[error("could not encode the state: {0}")]
     Encode(#[from] serde_json::Error),
 }
 
@@ -57,6 +59,20 @@ impl StateStore {
     pub fn save_window(&self, state: &WindowState) -> Result<(), StateError> {
         let bytes = serde_json::to_vec(state)?;
         self.put(MAIN_WINDOW, &bytes).map_err(StateError::from)
+    }
+
+    /// The layout as it was when the window closed, or the layout of a new window when nothing
+    /// was saved or what was saved no longer parses.
+    pub fn load_layout(&self) -> Result<LayoutState, StateError> {
+        Ok(self
+            .get(LAYOUT)?
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn save_layout(&self, layout: &LayoutState) -> Result<(), StateError> {
+        let bytes = serde_json::to_vec(layout)?;
+        self.put(LAYOUT, &bytes).map_err(StateError::from)
     }
 
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, redb::Error> {
@@ -151,6 +167,24 @@ mod tests {
         let store = StateStore::open(tmp.path()).unwrap();
         store.put(MAIN_WINDOW, b"not json").unwrap();
         assert_eq!(store.load_window().unwrap(), None);
+    }
+
+    #[test]
+    fn the_layout_survives_reopening() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = LayoutState {
+            side_bar_hidden: true,
+            side_bar_width: Some(222.0),
+            ..LayoutState::default()
+        };
+        let store = StateStore::open(tmp.path()).unwrap();
+        assert_eq!(store.load_layout().unwrap(), LayoutState::default());
+        store.save_layout(&layout).unwrap();
+        drop(store);
+        let store = StateStore::open(tmp.path()).unwrap();
+        assert_eq!(store.load_layout().unwrap(), layout);
+        store.put(LAYOUT, b"[]").unwrap();
+        assert_eq!(store.load_layout().unwrap(), LayoutState::default());
     }
 
     #[test]
