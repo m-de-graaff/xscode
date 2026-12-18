@@ -1,6 +1,8 @@
 //! Window, rendering, input and layout. The only crate that depends on GPUI.
 
 mod active_theme;
+mod activity_bar;
+mod cards;
 mod colors;
 mod commands;
 mod editor_brackets;
@@ -16,8 +18,10 @@ mod explorer;
 mod file_icons;
 mod files;
 mod find_widget;
+mod icons;
 mod keymap;
 mod layout;
+mod panel;
 mod scroll_test;
 mod shell;
 mod tab_bar;

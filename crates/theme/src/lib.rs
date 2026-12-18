@@ -12,6 +12,7 @@ mod token_theme;
 
 pub use color::Color;
 pub use color_theme::{ColorTheme, ThemeKind};
+pub use defaults::WORKBENCH_BACKGROUND;
 pub use extensions::{
     DEFAULT_ICON_THEME, DEFAULT_THEME, IconThemeEntry, ThemeEntry, built_in_icon_themes,
     built_in_themes, extension_icon_themes, extension_themes, find, find_icon_theme,

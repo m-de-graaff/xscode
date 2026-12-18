@@ -2,9 +2,11 @@
 //! was opened, as a tree with the icons of the icon theme. A click on a folder opens or closes it,
 //! a click on a file opens it in the editor. Nothing is watched, renamed or moved yet.
 //!
-//! Sizes from VS Code 1.150.0: the view's title 35 px high, 20 px in, in 11 px capitals
-//! (`paneviewlet.css`, `compositepart.css`); the folder's header 22 px (`paneview.css`); rows of
-//! 22 px (`explorerView.ts` `ITEM_HEIGHT`), indented 8 px and 8 more per level
+//! Sizes from VS Code 1.150.0 with Modern UI (`contrib/modernUI/browser/media/padding.css`,
+//! `paneHeaders.css` and `fontRamp.css`): the view's title 32 px high, 12 px in, in 12 px
+//! semi-bold with each word capitalized; the folder's header 28 px, 4 px in from the sides, also
+//! capitalized; rows of 22 px (`explorerView.ts` `ITEM_HEIGHT`), 4 px in from the sides with
+//! 4 px corners, their content indented 8 px and 8 more per level
 //! (`abstractTree.ts`, `workbench.tree.indent`), with a 16 px twistie that has 6 px after it and
 //! is drawn 3 px to the right (`tree.css`), then the 16 px icon with 6 px after it
 //! (`iconlabel.css`). Folders come first, then files, each by name as `compareFileNamesDefault`
@@ -25,9 +27,14 @@ use theme::ItemKind;
 use crate::active_theme;
 use crate::file_icons::{self, ICON_SIZE};
 
-const TITLE_HEIGHT: f32 = 35.0;
-const TITLE_PADDING: f32 = 20.0;
-const HEADER_HEIGHT: f32 = 22.0;
+const TITLE_HEIGHT: f32 = 32.0;
+/// The title's 4 px and the label's 8.
+const TITLE_PADDING: f32 = 12.0;
+const TITLE_FONT: f32 = 12.0;
+const HEADER_HEIGHT: f32 = 28.0;
+/// What the headers and rows keep from the sides of the side bar.
+const INSET: f32 = 4.0;
+const ROW_RADIUS: f32 = 4.0;
 pub const ROW_HEIGHT: f32 = 22.0;
 const INDENT: f32 = 8.0;
 const TWISTIE_WIDTH: f32 = 16.0;
@@ -35,7 +42,6 @@ const TWISTIE_GAP: f32 = 6.0;
 /// `tree.css` draws the twistie 3 px right of its place (`transform: translateX(3px)`).
 const TWISTIE_SHIFT: f32 = 3.0;
 const ICON_GAP: f32 = 6.0;
-const SMALL_FONT: f32 = 11.0;
 const FONT_SIZE: f32 = 13.0;
 
 /// Lucide's chevrons (`icons/LICENSE-LUCIDE`), as `editor_folding.rs` draws them.
@@ -182,6 +188,21 @@ impl Explorer {
     }
 }
 
+/// CSS's `text-transform: capitalize`: the first letter of each word in capitals.
+fn capitalize(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut start = true;
+    for c in text.chars() {
+        if start && c.is_alphabetic() {
+            out.extend(c.to_uppercase());
+        } else {
+            out.push(c);
+        }
+        start = c.is_whitespace();
+    }
+    out
+}
+
 /// Folders first, then by name as `comparers.ts`' `compareFileNamesDefault`: case ignored, runs
 /// of digits by value; names that are still equal by their text.
 fn compare(a: &DirEntry, b: &DirEntry) -> Ordering {
@@ -255,9 +276,10 @@ impl Render for Explorer {
             .pl(px(TITLE_PADDING))
             .flex()
             .items_center()
-            .text_size(px(SMALL_FONT))
+            .text_size(px(TITLE_FONT))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(rgba(colors.side_bar_title_fg))
-            .child("EXPLORER");
+            .child("Explorer");
         let header = self.root.as_ref().map(|root| {
             let name = root
                 .file_name()
@@ -266,7 +288,9 @@ impl Render for Explorer {
                 .debug_selector(|| "explorer-header".into())
                 .flex_none()
                 .h(px(HEADER_HEIGHT))
+                .mx(px(INSET))
                 .pl(px(TWISTIE_WIDTH + 4.0))
+                .rounded(px(ROW_RADIUS))
                 .flex()
                 .items_center()
                 .bg(rgba(colors.side_bar_section_bg))
@@ -275,10 +299,10 @@ impl Render for Explorer {
                         .border_t_1()
                         .border_color(rgba(colors.side_bar_section_border))
                 })
-                .text_size(px(SMALL_FONT))
-                .font_weight(gpui::FontWeight::BOLD)
+                .text_size(px(TITLE_FONT))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgba(colors.side_bar_section_fg))
-                .child(SharedString::from(name.to_uppercase()))
+                .child(SharedString::from(capitalize(&name)))
         });
 
         let rows = self.rows().into_iter().map(|row| {
@@ -326,6 +350,8 @@ impl Render for Explorer {
                 .debug_selector(move || debug_name.to_string())
                 .flex_none()
                 .h(px(ROW_HEIGHT))
+                .mx(px(INSET))
+                .rounded(px(ROW_RADIUS))
                 .pl(px(indent))
                 .flex()
                 .flex_row()
@@ -381,6 +407,12 @@ mod tests {
     }
 
     #[test]
+    fn titles_capitalize_each_word() {
+        assert_eq!(capitalize("my project"), "My Project");
+        assert_eq!(capitalize("xscode-main"), "Xscode-main");
+    }
+
+    #[test]
     fn folders_come_first_then_names_with_numbers_by_value() {
         let mut entries = [
             entry("b.txt", false),
@@ -430,6 +462,9 @@ mod tests {
         assert_eq!(folder.origin.y, px(TITLE_HEIGHT + HEADER_HEIGHT));
         assert_eq!(file.origin.y, folder.origin.y + px(ROW_HEIGHT));
         assert_eq!(folder.size.height, px(ROW_HEIGHT));
+        // 4 px in from each side of the 300 px side bar.
+        assert_eq!(folder.origin.x, px(INSET));
+        assert_eq!(folder.size.width, px(300.0 - 2.0 * INSET));
         assert!(bounds(cx, "explorer-row-lib.rs").is_none());
     }
 

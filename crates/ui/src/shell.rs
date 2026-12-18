@@ -9,14 +9,17 @@ use gpui::{
     App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Task, Window, div,
     prelude::*, px, rgba,
 };
-use settings::Settings;
-use state::{Backups, StateStore};
+use settings::{ActivityBarLocation, PanelLocation, Settings, SideBarLocation};
+use state::{Backups, LayoutState, PanelPosition, StateStore};
 
 use crate::active_theme;
+use crate::activity_bar::{self, ActivityItem};
+use crate::cards::{self, CardColors};
 use crate::explorer::{Explorer, OpenFile};
 use crate::files::Document;
 use crate::keymap::{self, RunCommand};
-use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes};
+use crate::layout::{LayoutInput, PanelInput, Side, default_panel_size, default_side_bar_width};
+use crate::panel::{self, PanelAction};
 use crate::tab_bar::{self, TabInfo};
 use crate::user_files::UserFiles;
 use crate::{WINDOW_TITLE, window_state};
@@ -53,6 +56,10 @@ pub struct Shell {
     focus: FocusHandle,
     /// The folder of the open file, in the side bar.
     pub explorer: Entity<Explorer>,
+    /// What is shown, where and how big.
+    pub layout: LayoutState,
+    /// The panel is in the editor's place.
+    pub panel_maximized: bool,
 }
 
 impl Shell {
@@ -103,6 +110,8 @@ impl Shell {
         .detach();
         Self {
             explorer,
+            layout: LayoutState::default(),
+            panel_maximized: false,
             backend,
             settings: Settings::default(),
             user_files: None,
@@ -125,72 +134,164 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// What the layout depends on, in a window of this size.
+    pub fn layout_input(&self, width: f32, height: f32) -> LayoutInput {
+        let workbench = &self.settings.workbench;
+        let position = self
+            .layout
+            .panel_position
+            .map_or(workbench.panel_default_location, panel_location);
+        let panel_size = if position.is_horizontal() {
+            self.layout.panel_height
+        } else {
+            self.layout.panel_width
+        };
+        LayoutInput {
+            width,
+            height,
+            // Above or below the side bar is not ported: no bar.
+            activity_bar: workbench.activity_bar_location == ActivityBarLocation::Default,
+            status_bar: workbench.status_bar_visible,
+            side_bar: (!self.layout.side_bar_hidden).then(|| {
+                self.layout
+                    .side_bar_width
+                    .unwrap_or_else(|| default_side_bar_width(width))
+            }),
+            side_bar_side: match workbench.side_bar_location {
+                SideBarLocation::Left => Side::Left,
+                SideBarLocation::Right => Side::Right,
+            },
+            panel: (!self.layout.panel_hidden).then(|| PanelInput {
+                position,
+                size: panel_size.unwrap_or_else(|| default_panel_size(position, width, height)),
+                maximized: self.panel_maximized,
+            }),
+        }
+    }
+}
+
+/// The stored position as the setting names it.
+pub fn panel_location(position: PanelPosition) -> PanelLocation {
+    match position {
+        PanelPosition::Left => PanelLocation::Left,
+        PanelPosition::Bottom => PanelLocation::Bottom,
+        PanelPosition::Top => PanelLocation::Top,
+        PanelPosition::Right => PanelLocation::Right,
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
-        let sizes = Sizes::for_window(viewport.width.as_f32(), viewport.height.as_f32());
+        let parts = self
+            .layout_input(viewport.width.as_f32(), viewport.height.as_f32())
+            .layout();
 
         let colors = active_theme::colors(cx);
+        let shell_bg = if window.is_window_active() {
+            colors.shell_bg
+        } else {
+            colors.shell_inactive_bg
+        };
         let title_bar = crate::title_bar::title_bar(self.title.clone(), &colors, window);
-        let activity_bar = div()
-            .debug_selector(|| "activity-bar".into())
-            .flex_none()
-            .w(px(ACTIVITY_BAR_WIDTH))
-            .h_full()
-            .bg(rgba(colors.activity_bar_bg))
-            .border_r_1()
-            .border_color(rgba(colors.activity_bar_border));
-        let side_bar = div()
-            .debug_selector(|| "side-bar".into())
-            .flex_none()
-            .w(px(sizes.side_bar_width))
-            .h_full()
-            .bg(rgba(colors.side_bar_bg))
-            .border_r_1()
-            .border_color(rgba(colors.side_bar_border))
-            .child(self.explorer.clone());
-        let tab_bar = self.document.as_ref().map(|doc| {
-            let path = doc.path_or_name();
-            let tab = TabInfo {
-                path: &path,
-                dirty: doc.is_dirty(cx),
-                language_id: doc.language_id,
+        let activity_bar = parts.activity_bar.map(|bounds| {
+            let explorer =
+                activity_bar::item(ActivityItem::Explorer, parts.side_bar.is_some(), &colors);
+            let manage = activity_bar::item(ActivityItem::Manage, false, &colors);
+            let card_bg = if window.is_window_active() {
+                colors.activity_bar_bg
+            } else {
+                colors.activity_bar_inactive_bg
             };
-            tab_bar::tab_bar(tab, &colors, window, cx)
+            cards::card(
+                &bounds,
+                "activity-bar",
+                CardColors {
+                    background: card_bg,
+                    border: colors.activity_bar_border,
+                    shell: shell_bg,
+                },
+                activity_bar::items(vec![explorer], vec![manage]),
+            )
         });
-        let editor = self.document.as_ref().map(|doc| {
+        let side_bar = parts.side_bar.map(|bounds| {
+            cards::card(
+                &bounds,
+                "side-bar",
+                CardColors {
+                    background: colors.side_bar_bg,
+                    border: colors.side_bar_card_border,
+                    shell: shell_bg,
+                },
+                self.explorer.clone(),
+            )
+        });
+        let editor = parts.editor.map(|bounds| {
+            let tab_bar = self.document.as_ref().map(|doc| {
+                let path = doc.path_or_name();
+                let tab = TabInfo {
+                    path: &path,
+                    dirty: doc.is_dirty(cx),
+                    language_id: doc.language_id,
+                };
+                tab_bar::tab_bar(tab, &colors, window, cx)
+            });
+            let view = self.document.as_ref().map(|doc| {
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .child(doc.view.clone())
+            });
+            cards::card(
+                &bounds,
+                "editor-area",
+                CardColors {
+                    background: colors.editor_bg,
+                    border: colors.editor_border,
+                    shell: shell_bg,
+                },
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children(tab_bar)
+                    .children(view),
+            )
+        });
+        let panel = parts.panel.map(|bounds| {
+            let maximized = self.panel_maximized;
+            let buttons = vec![
+                panel::button(PanelAction::Maximize, maximized, &colors),
+                panel::button(PanelAction::Close, maximized, &colors),
+            ];
+            cards::card(
+                &bounds,
+                "panel",
+                CardColors {
+                    background: colors.panel_bg,
+                    border: colors.panel_border,
+                    shell: shell_bg,
+                },
+                panel::panel(buttons),
+            )
+        });
+        let status_bar = parts.status_bar.map(|bounds| {
             div()
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .child(doc.view.clone())
+                .debug_selector(|| "status-bar".into())
+                .absolute()
+                .left(px(bounds.x))
+                .top(px(bounds.y))
+                .w(px(bounds.width))
+                .h(px(bounds.height))
+                .bg(rgba(colors.status_bar_bg))
+                .text_color(rgba(colors.status_bar_fg))
+                .when(colors.status_bar_border & 0xff != 0, |bar| {
+                    bar.border_t_1()
+                        .border_color(rgba(colors.status_bar_border))
+                })
         });
-        let editor_area = div()
-            .debug_selector(|| "editor-area".into())
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .flex()
-            .flex_col()
-            .bg(rgba(colors.editor_bg))
-            .children(tab_bar)
-            .children(editor);
-        let panel = div()
-            .debug_selector(|| "panel".into())
-            .flex_none()
-            .w_full()
-            .h(px(sizes.panel_height))
-            .bg(rgba(colors.panel_bg))
-            .border_t_1()
-            .border_color(rgba(colors.panel_border));
-        let status_bar = div()
-            .debug_selector(|| "status-bar".into())
-            .flex_none()
-            .w_full()
-            .h(px(STATUS_BAR_HEIGHT))
-            .bg(rgba(colors.status_bar_bg))
-            .border_t_1()
-            .border_color(rgba(colors.status_bar_border));
 
         let mut context = gpui::KeyContext::default();
         if self.document.is_some() {
@@ -214,31 +315,15 @@ impl Render for Shell {
                         .update(cx, |view, cx| view.run(id, args, window, cx));
                 }
             }))
+            .relative()
             .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgba(colors.editor_bg))
+            .bg(rgba(shell_bg))
             .child(title_bar)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .flex()
-                    .flex_row()
-                    .child(activity_bar)
-                    .child(side_bar)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .child(editor_area)
-                            .child(panel),
-                    ),
-            )
-            .child(status_bar)
+            .children(activity_bar)
+            .children(side_bar)
+            .children(editor)
+            .children(panel)
+            .children(status_bar)
     }
 }
 
@@ -263,28 +348,60 @@ mod tests {
     }
 
     #[gpui::test]
-    fn regions_have_vs_code_default_sizes(cx: &mut TestAppContext) {
+    fn regions_are_vs_codes_modern_cards(cx: &mut TestAppContext) {
         let (_shell, cx) = cx.add_window_view(empty);
         cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.run_until_parked();
 
-        // 800 high: title 35, status 22, so 743 in between; panel 800 / 3 = 266.
+        // VS Code 1.150.0 at 1200 by 800: title 35, status 28; 4 px gaps, none below the title
+        // bar or between the activity bar and the side bar. The panel is hidden at first.
         assert_eq!(bounds(cx, "title-bar"), rect(0.0, 0.0, 1200.0, 35.0));
-        assert_eq!(bounds(cx, "activity-bar"), rect(0.0, 35.0, 48.0, 743.0));
-        assert_eq!(bounds(cx, "side-bar"), rect(48.0, 35.0, 300.0, 743.0));
-        assert_eq!(bounds(cx, "editor-area"), rect(348.0, 35.0, 852.0, 477.0));
-        assert_eq!(bounds(cx, "panel"), rect(348.0, 512.0, 852.0, 266.0));
-        assert_eq!(bounds(cx, "status-bar"), rect(0.0, 778.0, 1200.0, 22.0));
+        assert_eq!(bounds(cx, "activity-bar"), rect(4.0, 35.0, 44.0, 733.0));
+        assert_eq!(bounds(cx, "side-bar"), rect(48.0, 35.0, 300.0, 733.0));
+        assert_eq!(bounds(cx, "editor-area"), rect(352.0, 35.0, 844.0, 733.0));
+        assert!(cx.debug_bounds("panel").is_none());
+        assert_eq!(bounds(cx, "status-bar"), rect(0.0, 772.0, 1200.0, 28.0));
     }
 
     #[gpui::test]
-    fn side_bar_and_panel_follow_the_window_size(cx: &mut TestAppContext) {
+    fn the_activity_bar_has_explorer_at_the_top_and_manage_at_the_bottom(cx: &mut TestAppContext) {
         let (_shell, cx) = cx.add_window_view(empty);
-        cx.simulate_resize(size(px(1000.0), px(600.0)));
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.run_until_parked();
 
+        // 36 px items, 3 px inside the card's border; the open view's item on a 32 px pill.
+        assert_eq!(bounds(cx, "activity-explorer"), rect(8.0, 39.0, 36.0, 36.0));
+        assert_eq!(
+            bounds(cx, "activity-explorer-pill"),
+            rect(10.0, 39.0, 32.0, 32.0)
+        );
+        assert_eq!(bounds(cx, "activity-manage"), rect(8.0, 728.0, 36.0, 36.0));
+    }
+
+    #[gpui::test]
+    fn a_shown_panel_shares_the_editors_column(cx: &mut TestAppContext) {
+        let (shell, cx) = cx.add_window_view(empty);
+        cx.simulate_resize(size(px(1000.0), px(600.0)));
+        shell.update(cx, |shell, cx| {
+            shell.layout.panel_hidden = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        // 1000 / 4 = 250 wide; 600 / 3 = 200 high, 4 px of it above and 4 below the card.
         assert_eq!(bounds(cx, "side-bar").size.width, px(250.0));
-        assert_eq!(bounds(cx, "panel").size.height, px(200.0));
+        let panel = bounds(cx, "panel");
+        assert_eq!(panel.size.height, px(192.0));
+        assert_eq!(panel.origin.y + panel.size.height, px(568.0));
+        // Its actions at the right of its 32 px title.
+        let close = bounds(cx, "panel-close");
+        assert_eq!(close.size, size(px(22.0), px(22.0)));
+        assert_eq!(
+            close.origin.x + close.size.width,
+            panel.origin.x + panel.size.width - px(5.0)
+        );
+        assert_eq!(close.origin.y, panel.origin.y + px(1.0 + 5.0));
+        assert!(bounds(cx, "panel-maximize").origin.x < close.origin.x);
     }
 
     #[gpui::test]
@@ -315,11 +432,11 @@ mod tests {
         cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.run_until_parked();
 
-        let area = bounds(cx, "editor-area");
-        assert_eq!(bounds(cx, "tab-bar"), rect(348.0, 35.0, 852.0, 35.0));
-        assert_eq!(bounds(cx, "tab").origin, area.origin);
+        // Inside the card's 1 px border.
+        assert_eq!(bounds(cx, "tab-bar"), rect(353.0, 36.0, 842.0, 35.0));
+        assert_eq!(bounds(cx, "tab").origin, point(px(353.0), px(36.0)));
         assert_eq!(bounds(cx, "tab").size.height, px(35.0));
-        assert_eq!(bounds(cx, "editor"), rect(348.0, 70.0, 852.0, 442.0));
+        assert_eq!(bounds(cx, "editor"), rect(353.0, 71.0, 842.0, 696.0));
     }
 
     #[gpui::test]

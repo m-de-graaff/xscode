@@ -14,9 +14,18 @@ pub(crate) enum Fallback {
     Ref(&'static str),
     /// Another color, more transparent.
     Transparent(&'static str, f32),
+    /// A color at this opacity, made opaque over another: VS Code's `opaque(transparent(...))`.
+    Over(&'static str, f32, &'static str),
+    /// Another color, darker: VS Code's `darken`.
+    Darken(&'static str, f64),
+    /// The first color, or the second when the first has none.
+    First(&'static str, &'static str),
 }
 
-use Fallback::{Hex, Ref, Transparent, Unset};
+use Fallback::{Darken, First, Hex, Over, Ref, Transparent, Unset};
+
+/// VS Code's `WORKBENCH_BACKGROUND`, which no theme sets: Modern UI makes its shell opaque over it.
+pub const WORKBENCH_BACKGROUND: &str = "_workbench.background";
 
 /// Each color with its default for dark, light, high contrast dark and high contrast light
 /// themes.
@@ -597,6 +606,171 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         [Hex(0x37373dff), Hex(0xe4e6f1ff), Unset, Hex(0x0f4a851a)],
     ),
     ("list.inactiveSelectionForeground", [Unset; 4]),
+    ("list.hoverForeground", [Unset; 4]),
+    // Modern UI, from `src/vs/workbench/common/theme.ts`.
+    (
+        WORKBENCH_BACKGROUND,
+        [
+            Hex(0x252526ff),
+            Hex(0xf3f3f3ff),
+            Hex(0x000000ff),
+            Hex(0xffffffff),
+        ],
+    ),
+    (
+        "modernUI.shellBackground",
+        [Over("titleBar.activeBackground", 1.0, WORKBENCH_BACKGROUND); 4],
+    ),
+    (
+        "modernUI.inactiveShellBackground",
+        [Over("titleBar.inactiveBackground", 1.0, WORKBENCH_BACKGROUND); 4],
+    ),
+    (
+        "surface.background",
+        [
+            Ref("sideBar.background"),
+            Ref("editor.background"),
+            Ref("sideBar.background"),
+            Ref("sideBar.background"),
+        ],
+    ),
+    (
+        "surface.border",
+        [
+            Over("foreground", 0.15, "surface.background"),
+            Over("foreground", 0.15, "surface.background"),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    ("editor.border", [Ref("surface.border"); 4]),
+    ("modernPanel.border", [Ref("surface.border"); 4]),
+    ("modernSideBar.background", [Unset; 4]),
+    ("modernSideBar.border", [Unset; 4]),
+    ("modernActivityBar.border", [Ref("surface.border"); 4]),
+    (
+        "modernActivityBar.background",
+        [Ref("activityBar.background"); 4],
+    ),
+    (
+        "modernActivityBar.inactiveBackground",
+        [Ref("modernActivityBar.background"); 4],
+    ),
+    (
+        "modernTab.activeBackground",
+        [Ref("list.inactiveSelectionBackground"); 4],
+    ),
+    (
+        "modernTab.activeForeground",
+        [First("list.inactiveSelectionForeground", "foreground"); 4],
+    ),
+    (
+        "modernTab.hoverBackground",
+        [Ref("list.hoverBackground"); 4],
+    ),
+    (
+        "modernTab.hoverForeground",
+        [First("list.hoverForeground", "foreground"); 4],
+    ),
+    (
+        "modernActivityBarItem.activeBackground",
+        [Ref("modernTab.activeBackground"); 4],
+    ),
+    (
+        "modernActivityBarItem.activeForeground",
+        [Ref("modernTab.activeForeground"); 4],
+    ),
+    (
+        "modernActivityBarItem.hoverBackground",
+        [Ref("modernTab.hoverBackground"); 4],
+    ),
+    (
+        "modernActivityBarItem.hoverForeground",
+        [Ref("modernTab.hoverForeground"); 4],
+    ),
+    (
+        "activityBar.foreground",
+        [
+            Hex(0xffffffff),
+            Hex(0xffffffff),
+            Hex(0xffffffff),
+            Ref("editor.foreground"),
+        ],
+    ),
+    (
+        "activityBar.inactiveForeground",
+        [
+            Transparent("activityBar.foreground", 0.4),
+            Transparent("activityBar.foreground", 0.4),
+            Hex(0xffffffff),
+            Ref("editor.foreground"),
+        ],
+    ),
+    ("sash.hoverBorder", [Ref("focusBorder"); 4]),
+    (
+        "modernSash.gripForeground",
+        [
+            Transparent("foreground", 0.4),
+            Transparent("foreground", 0.4),
+            Ref("foreground"),
+            Ref("foreground"),
+        ],
+    ),
+    (
+        "statusBar.foreground",
+        [
+            Hex(0xffffffff),
+            Hex(0xffffffff),
+            Hex(0xffffffff),
+            Ref("editor.foreground"),
+        ],
+    ),
+    (
+        "statusBar.noFolderForeground",
+        [Ref("statusBar.foreground"); 4],
+    ),
+    (
+        "editorWarning.foreground",
+        [
+            Hex(0xcca700ff),
+            Hex(0xbf8803ff),
+            Hex(0xffd370ff),
+            Hex(0x895503ff),
+        ],
+    ),
+    (
+        "statusBarItem.hoverBackground",
+        [
+            Hex(0xffffff1f),
+            Hex(0x0000001f),
+            Hex(0x000000ff),
+            Hex(0xffffffff),
+        ],
+    ),
+    (
+        "statusBarItem.hoverForeground",
+        [Ref("statusBar.foreground"); 4],
+    ),
+    (
+        "statusBarItem.errorBackground",
+        [
+            Darken("errorForeground", 0.4),
+            Darken("errorForeground", 0.4),
+            Unset,
+            Hex(0xb5200dff),
+        ],
+    ),
+    ("statusBarItem.errorForeground", [Hex(0xffffffff); 4]),
+    (
+        "statusBarItem.warningBackground",
+        [
+            Darken("editorWarning.foreground", 0.4),
+            Darken("editorWarning.foreground", 0.4),
+            Unset,
+            Hex(0x895503ff),
+        ],
+    ),
+    ("statusBarItem.warningForeground", [Hex(0xffffffff); 4]),
 ];
 
 /// The default of a color, `None` when it has none or is not known.
@@ -625,6 +799,12 @@ impl Fallback {
             Hex(value) => Some(Color(value)),
             Ref(id) => color(id),
             Transparent(id, factor) => color(id).map(|color| color.transparent(factor)),
+            Over(id, factor, background) => {
+                let over = color(id)?.transparent(factor);
+                Some(color(background).map_or(over, |background| over.make_opaque(background)))
+            }
+            Darken(id, factor) => color(id).map(|color| color.darken(factor)),
+            First(id, other) => color(id).or_else(|| color(other)),
         }
     }
 }
