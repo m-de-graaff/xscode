@@ -7,7 +7,7 @@ use std::time::Duration;
 use buffer::{Position, Range, Selection, TextBuffer};
 use editor::{
     Affinity, Editor, EditorLayout, EditorOptions, LayoutInput, LineNumbers, MAX_LINE_CHARS,
-    Scroll, ScrollSize, Scrollbar, ViewPosition, ViewRow, display_offset, display_text,
+    Scroll, ScrollSize, Scrollbar, ViewPosition, ViewRow, display_offset_from, display_text_from,
     visible_lines, wheel_pixels, wheel_scroll,
 };
 use gpui::{
@@ -307,7 +307,10 @@ impl EditorView {
             };
             width = width.max(f64::from(shaped.width().as_f32()));
             let origin = window.pixel_snap_point(point(text_left, y));
-            let x = |column| origin.x + shaped.x_for_index(display_offset(&text, tab_size, column));
+            let start = view_row.start_visible;
+            let x = |column| {
+                origin.x + shaped.x_for_index(display_offset_from(&text, tab_size, start, column))
+            };
             // The line break counts as one character, after the last row of a line.
             let row_end = if view_row.end_column == buffer.line_max_column(line) {
                 origin.x + shaped.width() + px(font.char_width)
@@ -439,7 +442,7 @@ impl EditorView {
         let font = self.font.as_ref()?;
         // One more than is drawn, so the cut shows.
         let text = self.editor.view_row_text(row, MAX_LINE_CHARS + 1);
-        let display = display_text(&text, self.editor.options().tab_size);
+        let display = display_text_from(&text, self.editor.options().tab_size, row.start_visible);
         let shaped = shape(display, font, colors::EDITOR_FG, window);
         Some((text, shaped))
     }
@@ -450,7 +453,8 @@ impl EditorView {
         let Some((text, shaped)) = self.shape_row(&row, window) else {
             return (0.0, 0.0);
         };
-        let offset = display_offset(&text, self.editor.options().tab_size, at.column);
+        let tab_size = self.editor.options().tab_size;
+        let offset = display_offset_from(&text, tab_size, row.start_visible, at.column);
         let x = shaped.x_for_index(offset);
         (f64::from(x.as_f32()), f64::from(shaped.width().as_f32()))
     }

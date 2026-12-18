@@ -266,7 +266,10 @@ impl Editor {
         // Only a change of the line endings has no cursors.
         let selections = outcome.selections.unwrap_or_else(|| self.selections());
         self.set_cursors_after_edit(&selections);
-        if !outcome.eol_changed {
+        if outcome.eol_changed {
+            // The step's edits may count other line endings than the text has now.
+            self.view.rebuild(self.model.buffer());
+        } else {
             self.view.text_changed(self.model.buffer(), &outcome.edits);
             self.find_text_changed(old, &outcome.edits);
         }

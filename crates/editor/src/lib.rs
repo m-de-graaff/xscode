@@ -28,7 +28,10 @@ mod wrap;
 
 pub use clipboard::Clip;
 pub use cursor::Unit;
-pub use display::{MAX_LINE_CHARS, display_columns, display_offset, display_text};
+pub use display::{
+    MAX_LINE_CHARS, display_columns, display_columns_from, display_offset, display_offset_from,
+    display_text, display_text_from,
+};
 pub use editor::Editor;
 pub use find::{
     FindArgs, FindChange, FindFocus, FindHighlights, FindStart, FindState, FindToggle,

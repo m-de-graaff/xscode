@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use buffer::Position;
-use editor::{Unit, ViewRow, display_columns, display_offset, drag_scroll_speed};
+use editor::{Unit, ViewRow, display_columns_from, display_offset_from, drag_scroll_speed};
 use gpui::{
     Context, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Task, Window,
     px,
@@ -86,9 +86,10 @@ impl EditorView {
             return row.min_column();
         }
         let offset = shaped.index_for_x(x).unwrap_or(shaped.len());
-        let (before, after) = display_columns(&text, tab_size, offset);
+        let start = row.start_visible;
+        let (before, after) = display_columns_from(&text, tab_size, start, offset);
         let [left, right] = [before, after]
-            .map(|column| shaped.x_for_index(display_offset(&text, tab_size, column)));
+            .map(|column| shaped.x_for_index(display_offset_from(&text, tab_size, start, column)));
         if x - left < right - x { before } else { after }
     }
 

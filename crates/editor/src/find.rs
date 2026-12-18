@@ -504,11 +504,21 @@ impl Editor {
     /// Searches again when the text changed since the last search. VS Code waits 100 ms after
     /// an edit; the view calls this before it draws.
     pub fn refresh_find(&mut self) {
-        if self
+        let version = self.version();
+        let Some(model) = self
             .find_model
-            .as_ref()
-            .is_some_and(|model| model.version != self.version())
-        {
+            .as_mut()
+            .filter(|model| model.version != version)
+        else {
+            return;
+        };
+        if model.pending.is_some() {
+            // The waiting search finds them again; until then the old matches may be past the
+            // text.
+            model.matches.clear();
+            model.current = None;
+            model.version = version;
+        } else {
             self.research(false, None);
         }
     }
@@ -1190,7 +1200,7 @@ fn offset_after_edits(offset: usize, edits: &[AppliedEdit], after_insert: bool) 
 
 #[cfg(test)]
 mod tests {
-    use buffer::{Eol, Selection, TextBuffer};
+    use buffer::{Edit, Eol, Selection, TextBuffer};
 
     use super::*;
     use crate::EditorOptions;
@@ -1236,6 +1246,21 @@ mod tests {
         assert!(!editor.find_search_pending());
         let found = Selection::new(Position::new(2, 2), Position::new(2, 3));
         assert_eq!(editor.primary(), found);
+    }
+
+    #[test]
+    fn an_edit_while_a_search_waits_does_not_search_at_once() {
+        let mut editor = editor(" xxx\nab\nab\nb\n", 7);
+        search_for(&mut editor, "a");
+        editor.run_pending_find();
+        assert_eq!(matches(&mut editor).len(), 2);
+        search_for(&mut editor, "b");
+        editor.edit(&[Edit::new(Range::new(2, 1, 4, 1), "")]);
+        // The old matches were on lines that are gone, and "b" is not searched for yet.
+        assert!(matches(&mut editor).is_empty());
+        assert!(editor.find_search_pending());
+        editor.run_pending_find();
+        assert_eq!(matches(&mut editor), [Range::new(2, 1, 2, 2)]);
     }
 
     #[test]

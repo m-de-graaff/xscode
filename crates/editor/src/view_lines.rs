@@ -36,6 +36,9 @@ pub struct ViewRow {
     pub end_column: usize,
     /// How many columns of space come before the text.
     pub indent: usize,
+    /// The visible column of the line where the row's drawing starts, for the tab stops:
+    /// `startVisibleColumn` in VS Code's `modelLineProjection.ts`.
+    pub start_visible: usize,
 }
 
 impl ViewRow {
@@ -104,7 +107,7 @@ impl ViewLines {
         true
     }
 
-    fn rebuild(&mut self, buffer: &TextBuffer) {
+    pub(crate) fn rebuild(&mut self, buffer: &TextBuffer) {
         self.breaks.clear();
         if let Some(options) = &self.options {
             self.breaks = buffer
@@ -197,6 +200,7 @@ impl ViewLines {
                 start_column: 1,
                 end_column: buffer.line_max_column(line),
                 indent: 0,
+                start_visible: 0,
             };
         };
         let index = index.min(breaks.offsets.len() - 1);
@@ -211,6 +215,11 @@ impl ViewLines {
             start_column: start + 1,
             end_column: breaks.offsets[index] + 1,
             indent: if index == 0 { 0 } else { breaks.indent },
+            start_visible: if index == 0 {
+                0
+            } else {
+                breaks.visible_columns[index - 1] as usize
+            },
         }
     }
 

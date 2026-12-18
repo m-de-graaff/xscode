@@ -5,7 +5,7 @@
 
 mod common;
 
-use buffer::{Edit, Position, Range};
+use buffer::{Edit, Eol, Position, Range};
 use common::{assert_selections, cur, open, sel};
 use editor::{Editor, Motion, ViewPosition, WrapOptions, WrappingIndent};
 
@@ -246,4 +246,28 @@ fn issue_26393_multiple_cursors_and_word_wrap() {
     editor.add_cursors(false);
     let rows: Vec<usize> = editor.view_heads().iter().map(|head| head.row).collect();
     assert_eq!(rows, [4, 2]);
+}
+
+#[test]
+fn a_wrapped_row_knows_where_its_line_is_drawn_from() {
+    let editor = wrapped(&["aaaa bbbbbbbb"], 10, WrappingIndent::None);
+    let starts: Vec<_> = (1..=2)
+        .map(|row| editor.view_row(row).start_visible)
+        .collect();
+    assert_eq!(starts, [0, 5]);
+}
+
+#[test]
+fn undoing_edits_and_a_new_line_ending_together_wraps_again() {
+    let mut editor = wrapped(&["aaaa bbbbbbbb", "end"], 10, WrappingIndent::None);
+    assert_eq!(editor.view_row_count(), 3);
+    editor.edit(&[Edit::new(Range::new(1, 1, 1, 1), "x\ny\nz\n")]);
+    // The new line ending joins the step of the edit.
+    editor.set_eol(Eol::CrLf);
+    assert_eq!(editor.view_row_count(), 6);
+    editor.undo();
+    assert_eq!(editor.view_row_count(), 3);
+    assert_eq!(editor.view_row(2).start_column, 6);
+    editor.redo();
+    assert_eq!(editor.view_row_count(), 6);
 }
