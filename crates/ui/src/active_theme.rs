@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui::{App, Global};
 use syntax::{Language, Scope};
-use theme::{ColorTheme, TokenTheme, built_in_themes, extension_themes, find};
+use theme::{ColorTheme, ThemeKind, TokenTheme, built_in_themes, extension_themes, find};
 
 use crate::colors::{self, Colors};
 
@@ -30,6 +30,8 @@ pub struct TokenStyle {
 pub struct Theme {
     /// What `workbench.colorTheme` names it by.
     pub settings_id: String,
+    /// Dark, light or high contrast: icon themes can differ by it.
+    pub kind: ThemeKind,
     pub colors: Colors,
     tokens: TokenTheme,
     /// The style of each scope seen, worked out once.
@@ -41,6 +43,7 @@ impl Theme {
     pub fn palette() -> Theme {
         Theme {
             settings_id: PALETTE_THEME.to_owned(),
+            kind: ThemeKind::Dark,
             colors: Colors::palette(),
             tokens: colors::syntax_tokens(),
             styles: RefCell::new(HashMap::new()),
@@ -51,6 +54,7 @@ impl Theme {
     pub fn new(theme: &ColorTheme) -> Theme {
         Theme {
             settings_id: theme.settings_id.clone(),
+            kind: theme.kind,
             colors: Colors::new(theme),
             tokens: theme.tokens.clone(),
             styles: RefCell::new(HashMap::new()),

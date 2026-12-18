@@ -21,16 +21,22 @@ use syntax::Language;
 
 use crate::WINDOW_TITLE;
 use crate::editor_view::EditorView;
+use crate::file_icons;
 use crate::shell::Shell;
 
 /// VS Code's name for a file that was never saved.
 const UNTITLED: &str = "Untitled-1";
+
+/// The longest first line that tells the language of a file.
+const FIRST_LINE_CHARS: usize = 1000;
 
 /// The file in the editor area.
 pub struct Document {
     pub view: Entity<EditorView>,
     /// `None` for a new file without a name.
     pub path: Option<PathBuf>,
+    /// The language VS Code gives it for icons, from its name and first line when it was shown.
+    pub language_id: &'static str,
     encoding: Encoding,
     /// Saving keeps every byte that was not edited. False when some were not valid text.
     exact: bool,
@@ -84,8 +90,13 @@ impl Document {
             || self.view.read(cx).editor.alternative_version() != self.saved_version
     }
 
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         self.path.as_deref().map_or(UNTITLED.into(), name)
+    }
+
+    /// The path, or for a file that was never saved its name.
+    pub fn path_or_name(&self) -> PathBuf {
+        self.path.clone().unwrap_or_else(|| PathBuf::from(UNTITLED))
     }
 }
 
@@ -236,6 +247,11 @@ impl Shell {
     ) -> Entity<EditorView> {
         let options = self.settings.editor.clone();
         let language = path.as_deref().and_then(Language::for_path);
+        // VS Code reads at most the first 1000 chars of it.
+        let first_line = (loaded.buffer.line_len(1) <= FIRST_LINE_CHARS)
+            .then(|| loaded.buffer.line(1).into_owned());
+        let named = path.clone().unwrap_or_else(|| PathBuf::from(UNTITLED));
+        let language_id = file_icons::language_id(&named, first_line.as_deref());
         let view = cx.new(|cx| {
             let mut view = EditorView::new(loaded.buffer, options, cx);
             view.set_language(language, cx);
@@ -248,6 +264,7 @@ impl Shell {
         // editors it did not restore.
         self.document = Some(Document {
             path,
+            language_id,
             encoding: loaded.encoding,
             exact: loaded.exact,
             on_disk: loaded.on_disk,
