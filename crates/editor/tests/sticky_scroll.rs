@@ -321,3 +321,19 @@ fn the_last_line_is_pushed_up_and_the_lines_are_limited() {
         [] as [usize; 0]
     );
 }
+
+/// The indentation's scopes are measured in tabs: those of a job that started before the tab
+/// size changed are found again.
+#[test]
+fn a_tab_size_change_during_a_job_finds_the_scopes_again() {
+    let mut editor = parsed(&RUST, StickyModel::Indentation, None);
+    editor.edit(&[Edit::new(Range::new(1, 1, 1, 1), "\n")]);
+    let job = editor.sticky_job().expect("a job for the edited text");
+    let mut options = editor.options().clone();
+    options.detect_indentation = false;
+    options.tab_size = 2;
+    editor.set_options(options);
+    editor.sticky_found(job.run());
+    assert!(editor.sticky_stale());
+    assert!(editor.sticky_job().is_some());
+}

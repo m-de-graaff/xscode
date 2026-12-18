@@ -231,8 +231,8 @@ pub(crate) struct Sticky {
     stale: bool,
     /// A job is running for this version of the text.
     running: Option<u64>,
-    /// Goes up when the language or the settings change: the scopes of a job started before are
-    /// not taken.
+    /// Goes up when the language, the settings or the tab size change: the scopes of a job
+    /// started before are not taken.
     generation: u64,
 }
 
@@ -366,6 +366,14 @@ impl Editor {
     /// The text changed: the scopes are found again.
     pub(crate) fn sticky_text_changed(&mut self) {
         self.sticky.stale = true;
+    }
+
+    /// The tab size changed, which the indentation's scopes are measured in: they are found again,
+    /// and those of a job that started before are not taken. What sticks stays until then.
+    pub(crate) fn sticky_tab_size_changed(&mut self) {
+        self.sticky.stale = true;
+        self.sticky.running = None;
+        self.sticky.generation += 1;
     }
 
     /// The language or the settings changed: there are no scopes until they are found again.

@@ -156,7 +156,7 @@ impl Editor {
         }
         if self.options.tab_size != tab_size {
             // The indentation's scopes are measured in tabs.
-            self.sticky_text_changed();
+            self.sticky_tab_size_changed();
             // The guides measure indentation in tabs.
             self.brackets_indentation_changed();
         }
