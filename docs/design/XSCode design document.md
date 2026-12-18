@@ -212,6 +212,7 @@ Each subsystem is its own crate with no UI dependency, so it is testable without
 - **Highlighting:** tree-sitter, incremental, on a background thread. Semantic tokens from LSP are layered on top.
 - **Highlighting, as built in P14:** the grammar crates' own highlight queries, the last matching pattern winning as in `tree-sitter-highlight`; only the lines in view are highlighted, when drawn, and each line only up to 20,000 chars (`editor.maxTokenizationLineLength`). Typing into 5,000 lines costs the UI thread under 4 ms a keystroke; a parse takes under 50 ms, so the colors are at most one keystroke behind.
 - **Themes:** load VS Code color themes and icon themes directly from `.vsix` files or Open VSX. Themes are TextMate-scope based, so tree-sitter captures are mapped to TextMate scopes.
+- **Themes, as built in P15:** the app is drawn in its own palette (`crates/ui/src/colors.rs`) unless `workbench.colorTheme` names a VS Code theme: one of VS Code's ten built-in themes, or one from a `.vsix` file or extension folder in `<user data>/extensions`, read as VS Code reads them (includes, VS Code's default for each color a theme leaves out). Token colors come from a port of vscode-textmate's theme matching; the palette's `SYNTAX_*` colors are matched to scopes the same way. Captures become TextMate scopes from their names, the text of keywords and operators, and patterns of our own around each grammar's query. On VS Code's colorize test files, 91 % to 100 % of the chars have VS Code's color in Dark 2026.
 - **Folding, brackets, indent guides, sticky scroll:** all derived from the tree-sitter tree, with indentation-based fallbacks for languages without a grammar.
 
 ### Workbench (`ui`, `workbench`)
@@ -309,6 +310,7 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | Our app, P12, 100 MB file | 794 (762–894) | – | 177 | 178 | – | 0.36 | – |
 | Our app, P13 (auto-save and backups) | 567 (534–634) | – | 68 | 68 | – | 0.50 | – |
 | Our app, P14 (tree-sitter, a colored Rust file) | 670 (629–778) | – | 69 | 72 | – | 0.43 | – |
+| Our app, P15 (color themes, a colored Rust file in XSCode's palette) | 879 (656–993) | – | 63 | 68 | – | 0.32 | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 

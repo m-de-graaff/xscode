@@ -5190,7 +5190,18 @@ Open the PR with `gh pr create`, using the `writing-commits-and-prs` skill: what
 
 ## Changes made while building
 
-- None yet.
+- Builds ran in the Visual Studio dev shell.
+- The side-by-side check with VS Code (Task 4 Step 2) found Rust constants in the wrong colors: `const` red in VS Code, blue here, and `ALL_CAPS` names in the text color. tree-sitter-rust's all-caps pattern never matches (its regex ends in a stray `'`), so `scopes.rs` has its own, with VS Code's `[A-Z]{2}[A-Z0-9_]*`, and scopes `const NAME` as VS Code's grammar does: `storage.type` and `constant.other.caps`. The only other difference left is bracket pair colors, which come in P17.
+- The review found five more, each fixed with a test that failed first (four of them):
+  - Themes in the old form, with their rules in a top-level `settings` array, had no token colors. They are now read as VS Code's `themeCompatibility.ts` converts them: every entry is a rule, and the keys of the rule without a scope are editor colors too.
+  - A node over 16 bytes was scoped by the start of its rope chunk, which could be a single byte: a `/* … */` comment starting at the end of a chunk became `comment.line.double-slash`. Its first bytes are now taken across chunks.
+  - Text without a scope was styled without the file's root scope, so a theme rule for `source.rust` or `source` did not color it. `Theme::plain` now takes the language.
+  - High contrast dark leaves `titleBar.inactiveForeground` unset, and the title of an inactive window was drawn transparent. It now falls back to `foreground`, as VS Code's title inherits it.
+  - Clicks shaped rows without the theme's bold and italic, which the plan assumed keep a monospace font's advances. DirectWrite's synthesized bold does not, so `x_at` and `column_at` now shape a row as it was drawn: with its spans and the theme of the last frame. The one-entry highlight cache of `Syntax` now also serves a single line of the lines drawn, so a click does not evict it. GPUI's test text system gives every glyph the same width, so this one has no failing test.
+- Running the checks on a display scaled to 125 % found a bug from P05: a window restored there grew by 25 % at every start. GPUI creates the window on the primary display and then sets its placement, already in the target display's pixels; moving across displays sends `WM_DPICHANGED`, whose suggested rect scaled it once more. The local GPUI patch now keeps the first placement (`vendor/gpui_platform_windows/PATCHES.md`). `scripts/check-window-restore.ps1` found it, once run there.
+- **Measured:** startup 879 ms (656–993), idle memory 63 MiB (peak 68), idle CPU 0.32 % of a core; P14 had 670 ms, 69 MiB and 0.43 %. All within their targets.
+- **The default is XSCode's own palette, not Dark 2026** (the user's decision while building). Task 2 had replaced the palette in `crates/ui/src/colors.rs` with VS Code's colors; the palette is back as the source of every color the app draws, with new syntax colors (Graphite: keywords `#D8A0AE`, strings `#A3BFA8`, functions `#B4C7E7`, types `#D9CEB8` …). `Colors::palette()` maps it to what the UI draws, and `SYNTAX_SCOPES` gives each TextMate scope its `SYNTAX_*` color, matched by `TokenTheme::from_colors` as a VS Code theme would be. A VS Code theme applies only when `workbench.colorTheme` names one; its default is `XSCode`, and a theme that is not there falls back to it. The colorize test still measures Dark 2026, Dark+ and Light+ against VS Code.
+- `scripts/check-window-restore.ps1` and `check-hot-exit.ps1` start the app without a console window, and take `-StartFrom <user data dir>`: its saved placement puts the window on that screen from the first start.
 
 ## Self-review (2026-12-18)
 
