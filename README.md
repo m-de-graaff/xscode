@@ -38,8 +38,9 @@ only draws.
 - Find and replace in the file with VS Code's widget and keys (Ctrl+F, Ctrl+H), with regular expressions, case, whole word and Find in Selection
 - Word wrap as in VS Code (`editor.wordWrap`, `wordWrapColumn`, `wrappingIndent`, Alt+Z), and files of 100 MB that open, scroll and search without stalling
 - Auto-save (`files.autoSave`, `files.autoSaveDelay`) and hot exit (`files.hotExit`): unsaved text is kept when the window closes or the app is killed, and comes back at the next start
+- Syntax colors for Rust, TypeScript, JavaScript and JSON, from tree-sitter, parsed in the background while you type
 
-**Next:** syntax highlighting with tree-sitter. See the [roadmap](#roadmap).
+**Next:** VS Code color themes. See the [roadmap](#roadmap).
 
 ## Build and run
 
@@ -74,9 +75,9 @@ Measured with this repo open and one source file showing:
 
 | | VS Code 1.150.0 | Target | XSCode today |
 | --- | ---: | ---: | ---: |
-| Startup to window | 7728 ms | ≤ 3860 ms | 567 ms |
-| Idle memory | 1118 MiB | ≤ 279 MiB | 68 MiB |
-| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.50 |
+| Startup to window | 7728 ms | ≤ 3860 ms | 670 ms |
+| Idle memory | 1118 MiB | ≤ 279 MiB | 69 MiB |
+| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.43 |
 
 **This is not a like-for-like comparison.** XSCode does very little of what VS Code does, so its
 numbers will rise as features land. With a 100 MB file open: 794 ms to the window, 177 MiB idle. The table shows how much room is left. The VS Code figures
@@ -142,7 +143,7 @@ has the details.
 | --- | --- | --- |
 | M0 | Setup, CI and VS Code baselines | Done |
 | M1 | Foundation: editing, files, settings, find and replace, auto-save | Done: 9 of 9 phases |
-| M2 | Syntax highlighting, folding, VS Code color and icon themes | |
+| M2 | Syntax highlighting, folding, VS Code color and icon themes | In progress: 1 of 6 phases done |
 | M3 | Workbench: explorer, tabs, splits, command palette, search | |
 | M4 | WSL agent | |
 | M5 | Language servers, after which it should be usable every day | |

@@ -78,6 +78,20 @@ pub fn display_offset_from(line: &str, tab_size: usize, start: usize, column: us
     display_text_from(&line[..byte_at(line, column)], tab_size, start).len()
 }
 
+/// [`display_offset_from`] of every column at once, in one pass: the offset of column `n` is at
+/// index `n - 1`. Columns that are cut off are not in it; they start where the last one does.
+pub fn display_offsets_from(line: &str, tab_size: usize, start: usize) -> Vec<usize> {
+    let mut offsets = Vec::with_capacity(line.len().min(MAX_LINE_CHARS) + 1);
+    let mut text = String::with_capacity(line.len());
+    let mut visible = start;
+    for c in line.chars().take(MAX_LINE_CHARS) {
+        offsets.push(text.len());
+        visible += push_char(&mut text, c, visible, tab_size.max(1));
+    }
+    offsets.push(text.len());
+    offsets
+}
+
 /// The columns before and after the character that is drawn at a byte of the display text. Behind
 /// the text both are the end of the line.
 pub fn display_columns(line: &str, tab_size: usize, offset: usize) -> (usize, usize) {
@@ -171,6 +185,22 @@ mod tests {
         ] {
             assert_eq!(display_columns(line, 4, offset), columns, "{offset}");
         }
+    }
+
+    #[test]
+    fn all_offsets_at_once_are_the_offsets_of_each_column() {
+        let line = "a\t\u{202e}é\u{301}\u{1b}漢\tx";
+        for start in [0, 3] {
+            let all = display_offsets_from(line, 4, start);
+            let each: Vec<usize> = (1..=line.chars().count() + 1)
+                .map(|column| display_offset_from(line, 4, start, column))
+                .collect();
+            assert_eq!(all, each, "from {start}");
+        }
+        let long = "x".repeat(10_005);
+        let all = display_offsets_from(&long, 4, 0);
+        assert_eq!(all.len(), 10_001);
+        assert_eq!(all[10_000], display_offset_from(&long, 4, 0, 10_004));
     }
 
     #[test]

@@ -14,15 +14,17 @@ use gpui::{
     App, Axis, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase,
     ElementInputHandler, Entity, FocusHandle, Focusable, Hitbox, HitboxBehavior, IntoElement,
     KeyContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    ScrollDelta, ScrollEvent, ShapedLine, SharedString, Task, TextAlign, Window, canvas, div, fill,
-    point, prelude::*, px, rgb, rgba, size,
+    ScrollDelta, ScrollEvent, ShapedLine, SharedString, Task, TextAlign, TextRun, Window, canvas,
+    div, fill, point, prelude::*, px, rgb, rgba, size,
 };
+use syntax::Span;
 
 use crate::colors;
 use crate::editor_font::EditorFont;
 use crate::editor_input::Composing;
 use crate::editor_mouse::Selecting;
 use crate::editor_shapes::{Strip, selection_quads};
+use crate::editor_syntax;
 use crate::find_widget::{self, FindFields};
 use crate::keymap::RunCommand;
 
@@ -113,6 +115,8 @@ pub struct EditorView {
     pub find_fields: FindFields,
     /// The selections before a find command, to see whether it moved them.
     pub find_selections: Option<Vec<Selection>>,
+    /// The parse of the text that runs in the background.
+    pub(crate) parsing: Option<Task<()>>,
 }
 
 /// Everything one frame paints.
@@ -156,6 +160,7 @@ impl EditorView {
             blink: None,
             find_fields: FindFields::new(cx),
             find_selections: None,
+            parsing: None,
         }
     }
 
@@ -249,6 +254,7 @@ impl EditorView {
         };
         // The matches change with the text; search again before they are drawn.
         self.editor.refresh_find();
+        let colored = self.editor.syntax_highlights(lines_in_view.clone());
         // A range from the row it starts in to the row it ends in.
         let to_rows = |range: &Range| {
             let start = self.editor.to_view(range.start, Affinity::Right);
@@ -302,7 +308,10 @@ impl EditorView {
                 frame.numbers.push((origin, number));
             }
             // Without a font there is no row, but the font is there by now.
-            let Some((text, shaped)) = self.shape_row(&view_row, window) else {
+            let spans = colored
+                .get(line.wrapping_sub(lines_in_view.start))
+                .map_or(&[][..], Vec::as_slice);
+            let Some((text, shaped)) = self.shape_row(&view_row, spans, window) else {
                 continue;
             };
             width = width.max(f64::from(shaped.width().as_f32()));
@@ -437,20 +446,28 @@ impl EditorView {
     }
 
     /// A row as it is drawn, and the part of its text that is: the indentation of a wrapped row
-    /// as spaces, and the part of the line in the row.
-    pub fn shape_row(&self, row: &ViewRow, window: &Window) -> Option<(String, ShapedLine)> {
+    /// as spaces, and the part of the line in the row. `spans` color the line; the colors do not
+    /// change where things are.
+    pub fn shape_row(
+        &self,
+        row: &ViewRow,
+        spans: &[Span],
+        window: &Window,
+    ) -> Option<(String, ShapedLine)> {
         let font = self.font.as_ref()?;
         // One more than is drawn, so the cut shows.
         let text = self.editor.view_row_text(row, MAX_LINE_CHARS + 1);
-        let display = display_text_from(&text, self.editor.options().tab_size, row.start_visible);
-        let shaped = shape(display, font, colors::EDITOR_FG, window);
+        let tab_size = self.editor.options().tab_size;
+        let display = display_text_from(&text, tab_size, row.start_visible);
+        let runs = editor_syntax::runs(row, &text, display.len(), spans, tab_size, font);
+        let shaped = shape_runs(display, font, &runs, window);
         Some((text, shaped))
     }
 
     /// How far a place in the rows is from the start of its row, and the width of that row.
     fn x_at(&self, at: ViewPosition, window: &Window) -> (f64, f64) {
         let row = self.editor.view_row(at.row);
-        let Some((text, shaped)) = self.shape_row(&row, window) else {
+        let Some((text, shaped)) = self.shape_row(&row, &[], window) else {
             return (0.0, 0.0);
         };
         let tab_size = self.editor.options().tab_size;
@@ -769,11 +786,14 @@ fn cursor_bounds(
 
 /// GPUI keeps the result for the next frame, so a line that stays in view is shaped once.
 fn shape(text: String, font: &EditorFont, color: u32, window: &Window) -> ShapedLine {
-    let text = SharedString::from(text);
     let run = font.run(text.len(), color);
+    shape_runs(text, font, &[run], window)
+}
+
+fn shape_runs(text: String, font: &EditorFont, runs: &[TextRun], window: &Window) -> ShapedLine {
     window
         .text_system()
-        .shape_line(text, font.size, &[run], None)
+        .shape_line(SharedString::from(text), font.size, runs, None)
 }
 
 fn paint(
@@ -971,6 +991,7 @@ impl Render for EditorView {
             self.selecting = None;
             self.restart_blink(cx);
         }
+        self.parse(cx);
         let (view, painted): (Entity<Self>, Entity<Self>) = (cx.entity(), cx.entity());
         div()
             .debug_selector(|| "editor".into())

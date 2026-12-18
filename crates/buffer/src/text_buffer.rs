@@ -254,6 +254,49 @@ impl TextBuffer {
         self.rope.slice(start..end).to_string()
     }
 
+    /// The length of the text in bytes of UTF-8, without the byte order mark.
+    pub fn len_bytes(&self) -> usize {
+        self.rope.len_bytes()
+    }
+
+    /// The byte where the char at a char offset starts. Past the end: the length.
+    pub fn char_to_byte(&self, offset: usize) -> usize {
+        self.rope.char_to_byte(offset.min(self.len_chars()))
+    }
+
+    /// The byte where a line starts. Past the last line: the length.
+    ///
+    /// # Panics
+    /// When `line` is 0. Lines start at 1.
+    pub fn line_to_byte(&self, line: usize) -> usize {
+        assert!(line >= 1, "no line 0");
+        if line > self.line_count() {
+            return self.len_bytes();
+        }
+        self.rope.line_to_byte(line - 1)
+    }
+
+    /// The line that holds a byte. Lines start at 1.
+    pub fn byte_to_line(&self, byte: usize) -> usize {
+        self.rope.byte_to_line(byte.min(self.len_bytes())) + 1
+    }
+
+    /// The piece of the text that holds a byte, from that byte on. Empty at the end.
+    pub fn text_from_byte(&self, byte: usize) -> &str {
+        if byte >= self.len_bytes() {
+            return "";
+        }
+        let (chunk, start, _, _) = self.rope.chunk_at_byte(byte);
+        &chunk[byte - start..]
+    }
+
+    /// The text between two bytes, in pieces. Both are clamped to the text.
+    pub fn byte_chunks(&self, bytes: std::ops::Range<usize>) -> impl Iterator<Item = &str> {
+        let end = bytes.end.min(self.len_bytes());
+        let start = bytes.start.min(end);
+        self.rope.byte_slice(start..end).chunks()
+    }
+
     fn line_start(&self, line: usize) -> usize {
         self.rope.line_to_char(line - 1)
     }

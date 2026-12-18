@@ -6,6 +6,7 @@ mod editor_font;
 mod editor_input;
 mod editor_mouse;
 mod editor_shapes;
+mod editor_syntax;
 mod editor_view;
 mod files;
 mod find_widget;

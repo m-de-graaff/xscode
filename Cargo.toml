@@ -22,6 +22,7 @@ encoding = { path = "crates/encoding" }
 settings = { path = "crates/settings" }
 ui = { path = "crates/ui" }
 state = { path = "crates/state" }
+syntax = { path = "crates/syntax" }
 
 # GPUI's Windows backend, patched: idle windows get no vsync ticks (P05). What changed, and when
 # to drop it: vendor/gpui_platform_windows/PATCHES.md.

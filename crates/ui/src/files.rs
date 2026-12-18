@@ -17,6 +17,7 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, prelude::*,
 };
 use state::Resource;
+use syntax::Language;
 
 use crate::WINDOW_TITLE;
 use crate::editor_view::EditorView;
@@ -234,7 +235,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Entity<EditorView> {
         let options = self.settings.editor.clone();
-        let view = cx.new(|cx| EditorView::new(loaded.buffer, options, cx));
+        let language = path.as_deref().and_then(Language::for_path);
+        let view = cx.new(|cx| {
+            let mut view = EditorView::new(loaded.buffer, options, cx);
+            view.set_language(language, cx);
+            view
+        });
         let focus = view.focus_handle(cx);
         window.focus(&focus, cx);
         let version = view.read(cx).editor.alternative_version();

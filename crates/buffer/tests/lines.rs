@@ -68,3 +68,25 @@ fn crlf_split_by_a_piece_boundary() {
         assert_same_lines(&text);
     }
 }
+
+#[test]
+fn bytes_of_the_text() {
+    let buffer = TextBuffer::exact("aé\r\nb€\nc", Eol::Lf);
+    assert_eq!(buffer.len_bytes(), "aé\r\nb€\nc".len());
+    assert_eq!(buffer.char_to_byte(2), 3);
+    assert_eq!(buffer.char_to_byte(100), buffer.len_bytes());
+    assert_eq!(buffer.line_to_byte(1), 0);
+    assert_eq!(buffer.line_to_byte(2), 5);
+    assert_eq!(buffer.line_to_byte(3), 10);
+    assert_eq!(buffer.line_to_byte(4), buffer.len_bytes());
+    assert_eq!(buffer.byte_to_line(0), 1);
+    assert_eq!(buffer.byte_to_line(6), 2);
+    assert_eq!(buffer.byte_to_line(10), 3);
+    assert_eq!(buffer.byte_to_line(100), 3);
+    assert_eq!(buffer.text_from_byte(5), "b€\nc");
+    assert_eq!(buffer.text_from_byte(11), "");
+    let middle: String = buffer.byte_chunks(1..9).collect();
+    assert_eq!(middle, "é\r\nb€");
+    let clamped: String = buffer.byte_chunks(9..100).collect();
+    assert_eq!(clamped, "\nc");
+}

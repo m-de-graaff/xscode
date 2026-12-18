@@ -11,6 +11,7 @@ mod edit;
 mod editor;
 mod find;
 mod guess;
+mod highlighting;
 mod indent;
 mod layout;
 mod motion;
@@ -30,7 +31,7 @@ pub use clipboard::Clip;
 pub use cursor::Unit;
 pub use display::{
     MAX_LINE_CHARS, display_columns, display_columns_from, display_offset, display_offset_from,
-    display_text, display_text_from,
+    display_offsets_from, display_text, display_text_from,
 };
 pub use editor::Editor;
 pub use find::{

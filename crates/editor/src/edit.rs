@@ -191,6 +191,7 @@ impl Editor {
             self.auto_whitespace.clear();
             self.set_cursors_after_edit(after);
             self.view.text_changed(self.model.buffer(), &pushed.edits);
+            self.syntax_edited(&pushed.edits);
             self.find_text_changed(&old, &pushed.edits);
         }
     }
@@ -241,6 +242,7 @@ impl Editor {
     pub fn set_eol(&mut self, eol: Eol) {
         let old = self.buffer().clone();
         if self.model.push_eol(eol) {
+            self.syntax_reset();
             self.find_text_changed(&old, &[]);
         }
     }
@@ -269,8 +271,10 @@ impl Editor {
         if outcome.eol_changed {
             // The step's edits may count other line endings than the text has now.
             self.view.rebuild(self.model.buffer());
+            self.syntax_reset();
         } else {
             self.view.text_changed(self.model.buffer(), &outcome.edits);
+            self.syntax_edited(&outcome.edits);
             self.find_text_changed(old, &outcome.edits);
         }
     }

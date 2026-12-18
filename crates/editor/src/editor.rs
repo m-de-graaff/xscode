@@ -2,6 +2,7 @@
 //! `src/vs/editor/contrib/cursorUndo/browser/cursorUndo.ts`. The other modules add the commands.
 
 use buffer::{Position, Selection, TextBuffer, TextModel};
+use syntax::Syntax;
 
 use crate::EditorOptions;
 use crate::column_select::ColumnSelect;
@@ -48,6 +49,8 @@ pub struct Editor {
     word_wrap_override: Option<WordWrap>,
     /// Over this many characters, a change of the search waits. Smaller in tests.
     pub(crate) large_text: usize,
+    /// The syntax tree, for the colors.
+    pub(crate) syntax: Option<Syntax>,
 }
 
 impl Editor {
@@ -69,6 +72,7 @@ impl Editor {
             view: ViewLines::default(),
             word_wrap_override: None,
             large_text: crate::find::LARGE_TEXT,
+            syntax: None,
         }
     }
 
