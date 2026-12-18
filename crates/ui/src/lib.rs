@@ -1,5 +1,6 @@
 //! Window, rendering, input and layout. The only crate that depends on GPUI.
 
+mod active_theme;
 mod colors;
 mod commands;
 mod editor_font;
@@ -59,6 +60,7 @@ pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
     let user_data_dir = user_data_dir.or_else(state::default_user_data_dir);
     let store = user_data_dir.as_deref().and_then(open_store).map(Rc::new);
     application().run(move |cx: &mut App| {
+        active_theme::install(cx);
         keymap::install(cx);
         let (window_bounds, display_id) = window_state::initial(store.as_deref(), cx);
         let window = cx.open_window(

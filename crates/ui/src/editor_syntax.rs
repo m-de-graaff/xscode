@@ -3,9 +3,9 @@
 
 use editor::{ViewRow, display_offsets_from};
 use gpui::{Context, TextRun, prelude::*};
-use syntax::{Highlight, Language, Span};
+use syntax::{Language, Scope, Span};
 
-use crate::colors;
+use crate::active_theme::TokenStyle;
 use crate::editor_font::EditorFont;
 use crate::editor_view::EditorView;
 
@@ -39,31 +39,9 @@ impl EditorView {
     }
 }
 
-/// The color of a part of the text.
-pub fn color(highlight: Highlight) -> u32 {
-    match highlight {
-        Highlight::Keyword => colors::SYNTAX_KEYWORD,
-        Highlight::String => colors::SYNTAX_STRING,
-        Highlight::Escape => colors::SYNTAX_ESCAPE,
-        Highlight::Comment => colors::SYNTAX_COMMENT,
-        Highlight::Number => colors::SYNTAX_NUMBER,
-        Highlight::Constant | Highlight::Label => colors::SYNTAX_CONSTANT,
-        Highlight::Type => colors::SYNTAX_TYPE,
-        Highlight::Function => colors::SYNTAX_FUNCTION,
-        Highlight::Macro => colors::SYNTAX_MACRO,
-        Highlight::Variable => colors::SYNTAX_VARIABLE,
-        Highlight::Parameter => colors::SYNTAX_PARAMETER,
-        Highlight::Property => colors::SYNTAX_PROPERTY,
-        Highlight::Attribute => colors::SYNTAX_ATTRIBUTE,
-        Highlight::Namespace => colors::SYNTAX_NAMESPACE,
-        Highlight::Tag => colors::SYNTAX_TAG,
-        Highlight::Operator => colors::SYNTAX_OPERATOR,
-        Highlight::Punctuation => colors::SYNTAX_PUNCTUATION,
-    }
-}
-
 /// The text runs of a row: `text` is the row's text, `display_len` the length of what is drawn
-/// for it, and `spans` the colors of its line.
+/// for it, and `spans` the scopes of its line. `style` is how a scope looks; text without one is
+/// `None`.
 pub fn runs(
     row: &ViewRow,
     text: &str,
@@ -71,21 +49,22 @@ pub fn runs(
     spans: &[Span],
     tab_size: usize,
     font: &EditorFont,
+    style: &dyn Fn(Option<Scope>) -> TokenStyle,
 ) -> Vec<TextRun> {
-    colored(row, text, display_len, spans, tab_size)
+    scoped(row, text, display_len, spans, tab_size)
         .into_iter()
-        .map(|(len, color)| font.run(len, color))
+        .map(|(len, scope)| font.styled_run(len, style(scope)))
         .collect()
 }
 
-/// The colors of a row as (bytes of the drawn text, color), in order.
-pub fn colored(
+/// The scopes of a row as (bytes of the drawn text, scope), in order.
+pub fn scoped(
     row: &ViewRow,
     text: &str,
     display_len: usize,
     spans: &[Span],
     tab_size: usize,
-) -> Vec<(usize, u32)> {
+) -> Vec<(usize, Option<Scope>)> {
     // A column of the line as a byte of the drawn row. Its first column is the row's start, after
     // the indentation of a wrapped row.
     // Where each char of the row starts, worked out once: a long row has many spans.
@@ -103,13 +82,13 @@ pub fn colored(
         }
         let start = start.max(at);
         if start > at {
-            runs.push((start - at, colors::EDITOR_FG));
+            runs.push((start - at, None));
         }
-        runs.push((end - start, color(span.highlight)));
+        runs.push((end - start, Some(span.scope)));
         at = end;
     }
     if at < display_len {
-        runs.push((display_len - at, colors::EDITOR_FG));
+        runs.push((display_len - at, None));
     }
     runs
 }

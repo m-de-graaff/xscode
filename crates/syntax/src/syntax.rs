@@ -139,10 +139,12 @@ impl Syntax {
         let Some(tree) = &self.tree else {
             return vec![Vec::new(); lines.len()];
         };
+        // The lines drawn, or one of them, for a click.
         if let Some((cached, spans)) = &*self.cache.borrow()
-            && *cached == lines
+            && cached.start <= lines.start
+            && lines.end <= cached.end
         {
-            return spans.clone();
+            return spans[lines.start - cached.start..lines.end - cached.start].to_vec();
         }
         let spans = highlights(tree, self.language, buffer, lines.clone());
         self.cache.replace(Some((lines, spans.clone())));

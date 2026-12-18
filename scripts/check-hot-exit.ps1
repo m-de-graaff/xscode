@@ -5,12 +5,15 @@ Checks that killing the app loses no edits (the P13 "done when").
 .DESCRIPTION
 Starts the app with a new, empty --user-data-dir on a new file, types into it, waits for the
 backup, and kills the process. Starts it again and checks that the text is back, unsaved, with the
-file on disk as it was. Then closes the window the way the close button does (WM_CLOSE) and checks
+file on disk as it was. The window is moved onto the leftmost screen. Then closes the window the way the close button does (WM_CLOSE) and checks
 that it closes without a question and keeps the backup. Prints one PASS or FAIL line per case and
 exits 1 on any FAIL.
 #>
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot '..\target\debug\app.exe')
+    [string]$Exe = (Join-Path $PSScriptRoot '..\target\debug\app.exe'),
+    # A --user-data-dir whose saved window placement the first start uses, so that the window
+    # opens on that screen from the start.
+    [string]$StartFrom
 )
 $ErrorActionPreference = 'Stop'
 
@@ -19,8 +22,15 @@ using System;
 using System.Runtime.InteropServices;
 public static class XsKeys {
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
 }
 '@
+# Per-monitor DPI aware (-4), so the screens are in device pixels.
+[void][XsKeys]::SetProcessDpiAwarenessContext([IntPtr]-4)
+Add-Type -AssemblyName System.Windows.Forms
+$area = ([System.Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.X } | Select-Object -First 1).WorkingArea
+$SWP_NOSIZE_NOZORDER = 0x0005
 
 $WM_CHAR = 0x0102
 $WM_CLOSE = 0x0010
@@ -31,10 +41,14 @@ $root = Join-Path ([IO.Path]::GetTempPath()) "xscode-hot-exit-$PID"
 $dataDir = Join-Path $root 'user-data'
 $file = Join-Path $root 'a.txt'
 New-Item -ItemType Directory -Force $root | Out-Null
+if ($StartFrom) {
+    New-Item -ItemType Directory -Force $dataDir | Out-Null
+    Copy-Item (Join-Path $StartFrom 'state.redb') $dataDir
+}
 [IO.File]::WriteAllText($file, 'one')
 
 function Start-App {
-    $p = Start-Process -FilePath $Exe -ArgumentList @('--user-data-dir', "`"$dataDir`"", "`"$file`"") -PassThru
+    $p = Start-Process -FilePath $Exe -ArgumentList @('--user-data-dir', "`"$dataDir`"", "`"$file`"") -NoNewWindow -PassThru
     $deadline = (Get-Date).AddSeconds(30)
     while ($p.MainWindowHandle -eq [IntPtr]::Zero) {
         if ($p.HasExited) { throw "the app exited with code $($p.ExitCode) before showing a window" }
@@ -42,6 +56,7 @@ function Start-App {
         Start-Sleep -Milliseconds 100
         $p.Refresh()
     }
+    [void][XsKeys]::SetWindowPos($p.MainWindowHandle, [IntPtr]::Zero, $area.X + 100, $area.Y + 100, 0, 0, $SWP_NOSIZE_NOZORDER)
     $p
 }
 

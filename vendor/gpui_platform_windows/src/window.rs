@@ -60,6 +60,9 @@ pub struct WindowsWindowState {
     pub frame_signal: Arc<PlatformFrameSignal>,
     /// xscode: whether the vsync thread should tick this window (frame_demand.rs).
     pub frame_demand: Arc<FrameDemand>,
+    /// xscode: the window is being put at its first placement, which is already in the pixels of
+    /// the display it goes to: a DPI change on the way there must not scale it again.
+    pub placing: Cell<bool>,
     pub input_handler: Cell<Option<PlatformInputHandler>>,
     pub ime_enabled: Cell<bool>,
     pub pending_surrogate: Cell<Option<u16>>,
@@ -177,6 +180,7 @@ impl WindowsWindowState {
             callbacks,
             frame_signal: Arc::new(PlatformFrameSignal::new()),
             frame_demand: Arc::new(FrameDemand::default()),
+            placing: Cell::new(false),
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
             pending_surrogate: Cell::new(pending_surrogate),
@@ -382,21 +386,16 @@ impl WindowsWindowInner {
         };
         match open_status.state {
             WindowOpenState::Maximized => unsafe {
-                SetWindowPlacement(self.hwnd, &open_status.placement)
-                    .context("failed to set window placement")?;
+                place(&self.state, self.hwnd, &open_status.placement)?;
                 ShowWindowAsync(self.hwnd, SW_MAXIMIZE).ok()?;
             },
             WindowOpenState::Fullscreen => {
-                unsafe {
-                    SetWindowPlacement(self.hwnd, &open_status.placement)
-                        .context("failed to set window placement")?
-                };
+                place(&self.state, self.hwnd, &open_status.placement)?;
                 self.toggle_fullscreen();
             }
-            WindowOpenState::Windowed => unsafe {
-                SetWindowPlacement(self.hwnd, &open_status.placement)
-                    .context("failed to set window placement")?;
-            },
+            WindowOpenState::Windowed => {
+                place(&self.state, self.hwnd, &open_status.placement)?;
+            }
         }
         Ok(())
     }
@@ -595,7 +594,7 @@ impl WindowsWindow {
             if !params.focus {
                 placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
             }
-            unsafe { SetWindowPlacement(hwnd, &placement)? };
+            place(&this.state, hwnd, &placement)?;
         } else {
             this.state.initial_placement.set(Some(WindowOpenStatus {
                 placement,
@@ -1611,6 +1610,14 @@ fn calculate_client_rect(
         origin: logical_point(left as f32, top as f32, scale_factor),
         size: physical_size.to_pixels(scale_factor),
     }
+}
+
+/// xscode: `SetWindowPlacement`, with `placing` set while it runs (see `handle_dpi_changed_msg`).
+fn place(state: &WindowsWindowState, hwnd: HWND, placement: &WINDOWPLACEMENT) -> Result<()> {
+    state.placing.set(true);
+    let result = unsafe { SetWindowPlacement(hwnd, placement) };
+    state.placing.set(false);
+    result.context("failed to set window placement")
 }
 
 fn retrieve_window_placement(

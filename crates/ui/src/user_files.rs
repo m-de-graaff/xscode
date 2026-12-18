@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, Window, prelude::*};
 use settings::{AutoSave, Settings, user_rules};
 
+use crate::active_theme;
 use crate::files::{ask, open};
 use crate::keymap;
 use crate::shell::Shell;
@@ -129,6 +130,19 @@ impl Shell {
     }
 
     fn set_settings(&mut self, settings: Settings, window: &Window, cx: &mut Context<Self>) {
+        // Extensions are next to the user's files, as in a VS Code profile folder.
+        let extensions = self
+            .user_files
+            .as_ref()
+            .and_then(|files| files.folder.parent())
+            .map(|folder| folder.join("extensions"));
+        if let Err(error) =
+            active_theme::use_theme(&settings.color_theme, extensions.as_deref(), cx)
+        {
+            self.start(window, cx, async move |_, cx| {
+                ask(cx, &error, None, &["OK"]).await;
+            });
+        }
         if let Some(doc) = &self.document {
             let options = settings.editor.clone();
             doc.view

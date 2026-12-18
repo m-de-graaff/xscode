@@ -10,11 +10,12 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, EntityInputHandler,
     EventEmitter, FocusHandle, Focusable, KeyContext, MouseButton, MouseDownEvent, MouseMoveEvent,
     Pixels, Point, Render, ShapedLine, SharedString, TextRun, UTF16Selection, Window, canvas, div,
-    fill, point, prelude::*, px, rgb, rgba, size,
+    fill, point, prelude::*, px, rgba, size,
 };
 use settings::Value;
 
-use crate::colors;
+use crate::active_theme;
+use crate::colors::Colors;
 use crate::commands::{self, Command};
 use crate::keymap::RunCommand;
 
@@ -264,18 +265,18 @@ impl TextField {
     }
 
     /// Shapes the text and scrolls so that the cursor is in view.
-    fn prepaint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> Frame {
+    fn prepaint(&mut self, bounds: Bounds<Pixels>, colors: &Colors, window: &mut Window) -> Frame {
         let text = self.text();
         let style = window.text_style();
         let (shown, color) = if text.is_empty() {
-            (self.placeholder.to_string(), colors::INPUT_PLACEHOLDER)
+            (self.placeholder.to_string(), colors.input_placeholder)
         } else {
-            (display(&text), colors::INPUT_FG)
+            (display(&text), colors.input_fg)
         };
         let run = TextRun {
             len: shown.len(),
             font: style.font(),
-            color: rgb(color).into(),
+            color: rgba(color).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -367,17 +368,19 @@ impl Render for TextField {
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        prepainted.update(cx, |field, _| field.prepaint(bounds, window))
+                        let colors = active_theme::colors(cx);
+                        prepainted.update(cx, |field, _| field.prepaint(bounds, &colors, window))
                     },
                     move |bounds, frame, window, cx| {
                         let focus = painted.read(cx).focus.clone();
                         let focused = focus.is_focused(window);
+                        let colors = active_theme::colors(cx);
                         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
                             if let Some(selection) = frame.selection {
                                 let color = if focused {
-                                    colors::EDITOR_SELECTION
+                                    colors.selection
                                 } else {
-                                    colors::EDITOR_SELECTION_INACTIVE
+                                    colors.selection_inactive
                                 };
                                 window.paint_quad(fill(selection, rgba(color)));
                             }
@@ -390,10 +393,10 @@ impl Render for TextField {
                                 cx,
                             );
                             if let Some(underline) = frame.composing {
-                                window.paint_quad(fill(underline, rgb(colors::INPUT_FG)));
+                                window.paint_quad(fill(underline, rgba(colors.input_fg)));
                             }
                             if focused {
-                                window.paint_quad(fill(frame.cursor, rgb(colors::EDITOR_CURSOR)));
+                                window.paint_quad(fill(frame.cursor, rgba(colors.input_cursor)));
                             }
                         });
                         window.handle_input(&focus, ElementInputHandler::new(bounds, painted), cx);

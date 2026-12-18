@@ -1,8 +1,12 @@
-//! XSCode's dark theme. Fixed until color themes load in P15.
+//! XSCode's palette: every color the app draws comes from here. By default the app is drawn in
+//! these colors; a VS Code color theme, when `workbench.colorTheme` names one, takes their place
+//! through `Colors::new`.
 //!
 //! Values are 0xRRGGBB for `gpui::rgb`, or 0xRRGGBBAA for `gpui::rgba`.
 // The whole palette is here from the start; later phases use the rest.
 #![allow(dead_code)]
+
+use theme::{Color, ColorTheme, TokenTheme};
 
 // ── Window chrome ────────────────────────
 
@@ -147,27 +151,27 @@ pub const EDITOR_BRACKET_MATCH: u32 = 0xa78bfa26;
 pub const EDITOR_GHOST_TEXT: u32 = 0x85858f;
 pub const EDITOR_BREAKPOINT: u32 = 0xf87171;
 
-// ── Syntax highlighting ──────────────────
+// ── Syntax highlighting (Graphite) ───────
 
-pub const SYNTAX_KEYWORD: u32 = 0xc4b5fd;
-pub const SYNTAX_STRING: u32 = 0xa7d7a0;
-pub const SYNTAX_FUNCTION: u32 = 0x93b9f5;
-pub const SYNTAX_TYPE: u32 = 0xf0d399;
-pub const SYNTAX_NUMBER: u32 = 0xf5b78e;
-pub const SYNTAX_CONSTANT: u32 = 0xe8b4f8;
-pub const SYNTAX_BOOLEAN: u32 = 0xe8b4f8;
-pub const SYNTAX_OPERATOR: u32 = 0x89ddff;
-pub const SYNTAX_COMMENT: u32 = 0x737380;
-pub const SYNTAX_VARIABLE: u32 = 0xe4e4e7;
-pub const SYNTAX_PARAMETER: u32 = 0xe8b4f8;
-pub const SYNTAX_PROPERTY: u32 = 0x93b9f5;
-pub const SYNTAX_NAMESPACE: u32 = 0xf0d399;
-pub const SYNTAX_PUNCTUATION: u32 = 0xa1a1aa;
-pub const SYNTAX_MACRO: u32 = 0xc4b5fd;
-pub const SYNTAX_ESCAPE: u32 = 0xf5b78e;
-pub const SYNTAX_ATTRIBUTE: u32 = 0xf0d399;
-pub const SYNTAX_TAG: u32 = 0x93b9f5;
-pub const SYNTAX_INVALID: u32 = 0xf87171;
+pub const SYNTAX_KEYWORD: u32 = 0xd8a0ae;
+pub const SYNTAX_STRING: u32 = 0xa3bfa8;
+pub const SYNTAX_FUNCTION: u32 = 0xb4c7e7;
+pub const SYNTAX_TYPE: u32 = 0xd9ceb8;
+pub const SYNTAX_NUMBER: u32 = 0xd4b49a;
+pub const SYNTAX_CONSTANT: u32 = 0xc0b5d6;
+pub const SYNTAX_BOOLEAN: u32 = 0xc0b5d6;
+pub const SYNTAX_OPERATOR: u32 = 0xa1a1aa;
+pub const SYNTAX_COMMENT: u32 = 0x74747e;
+pub const SYNTAX_VARIABLE: u32 = 0xdedee3;
+pub const SYNTAX_PARAMETER: u32 = 0xc4c4cc;
+pub const SYNTAX_PROPERTY: u32 = 0xdedee3;
+pub const SYNTAX_NAMESPACE: u32 = 0xa1a1aa;
+pub const SYNTAX_PUNCTUATION: u32 = 0x85858f;
+pub const SYNTAX_MACRO: u32 = 0xb4c7e7;
+pub const SYNTAX_ESCAPE: u32 = 0xd4b49a;
+pub const SYNTAX_ATTRIBUTE: u32 = 0xc0b5d6;
+pub const SYNTAX_TAG: u32 = 0xb4c7e7;
+pub const SYNTAX_INVALID: u32 = 0xe57373;
 
 // ── Git and diff ─────────────────────────
 
@@ -242,3 +246,383 @@ pub const ANSI_BRIGHT_BLUE: u32 = 0x93c5fd;
 pub const ANSI_BRIGHT_MAGENTA: u32 = 0xddd6fe;
 pub const ANSI_BRIGHT_CYAN: u32 = 0xa5f3fc;
 pub const ANSI_BRIGHT_WHITE: u32 = 0xfafafa;
+
+// ── VS Code themes ───────────────────────
+
+/// The close button's hover in VS Code's own title bar, used with a VS Code theme.
+pub const VS_CODE_CAPTION_CLOSE_HOVER_BG: u32 = 0xe81123e6;
+pub const VS_CODE_CAPTION_CLOSE_HOVER_FG: u32 = 0xffffffff;
+/// The minimize and maximize hover in VS Code's title bar, on a light or a dark one.
+pub const VS_CODE_CAPTION_HOVER_LIGHT: u32 = 0x0000001a;
+pub const VS_CODE_CAPTION_HOVER_DARK: u32 = 0xffffff1a;
+
+/// The `SYNTAX_*` color of each TextMate scope the syntax crate gives a token. The most specific
+/// scope wins, as in a VS Code theme.
+pub const SYNTAX_SCOPES: &[(&[&str], u32)] = &[
+    (
+        &[
+            "keyword",
+            "storage.type",
+            "storage.modifier",
+            "variable.language",
+        ],
+        SYNTAX_KEYWORD,
+    ),
+    (&["string", "punctuation.definition.string"], SYNTAX_STRING),
+    (
+        &["entity.name.function", "support.function"],
+        SYNTAX_FUNCTION,
+    ),
+    (
+        &[
+            "entity.name.type",
+            "entity.name.class",
+            "support.type",
+            "support.class",
+            "entity.other.inherited-class",
+            "storage.type.numeric",
+            "storage.type.primitive",
+        ],
+        SYNTAX_TYPE,
+    ),
+    (&["constant.numeric"], SYNTAX_NUMBER),
+    (
+        &["constant", "constant.other.caps", "variable.other.constant"],
+        SYNTAX_CONSTANT,
+    ),
+    (&["constant.language"], SYNTAX_BOOLEAN),
+    (
+        &["keyword.operator", "punctuation.accessor"],
+        SYNTAX_OPERATOR,
+    ),
+    (
+        &["comment", "punctuation.definition.comment"],
+        SYNTAX_COMMENT,
+    ),
+    (&["variable", "support.variable"], SYNTAX_VARIABLE),
+    (&["variable.parameter"], SYNTAX_PARAMETER),
+    (
+        &[
+            "variable.other.property",
+            "variable.other.object.property",
+            "variable.object.property",
+            "support.type.property-name",
+            "meta.object-literal.key",
+        ],
+        SYNTAX_PROPERTY,
+    ),
+    (
+        &["entity.name.namespace", "entity.name.type.module"],
+        SYNTAX_NAMESPACE,
+    ),
+    (
+        &["punctuation", "meta.brace", "punctuation.definition.tag"],
+        SYNTAX_PUNCTUATION,
+    ),
+    (
+        &["entity.name.function.macro", "support.function.macro"],
+        SYNTAX_MACRO,
+    ),
+    (&["constant.character"], SYNTAX_ESCAPE),
+    (
+        &["meta.attribute", "entity.other.attribute-name"],
+        SYNTAX_ATTRIBUTE,
+    ),
+    (&["entity.name.tag", "support.class.component"], SYNTAX_TAG),
+    (&["invalid"], SYNTAX_INVALID),
+];
+
+/// A 0xRRGGBB palette color as 0xRRGGBBAA.
+const fn opaque(rgb: u32) -> u32 {
+    rgb << 8 | 0xff
+}
+
+/// The colors of code in the palette.
+pub fn syntax_tokens() -> TokenTheme {
+    let rules: Vec<(&[&str], Color)> = SYNTAX_SCOPES
+        .iter()
+        .map(|&(scopes, color)| (scopes, Color(opaque(color))))
+        .collect();
+    TokenTheme::from_colors(Color(opaque(EDITOR_FG)), Color(opaque(EDITOR_BG)), &rules)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Colors {
+    pub title_bar_bg: u32,
+    pub title_bar_fg: u32,
+    pub title_bar_inactive_bg: u32,
+    pub title_bar_inactive_fg: u32,
+    pub title_bar_border: u32,
+    /// The hover of the minimize and maximize buttons: lighter or darker than the title bar.
+    pub caption_hover_bg: u32,
+    pub caption_close_hover_bg: u32,
+    pub caption_close_hover_fg: u32,
+    pub activity_bar_bg: u32,
+    pub activity_bar_border: u32,
+    pub side_bar_bg: u32,
+    pub side_bar_border: u32,
+    pub panel_bg: u32,
+    pub panel_border: u32,
+    /// The status bar without a folder open, which is always so for now.
+    pub status_bar_bg: u32,
+    pub status_bar_border: u32,
+
+    pub editor_bg: u32,
+    pub editor_fg: u32,
+    pub cursor: u32,
+    pub selection: u32,
+    pub selection_inactive: u32,
+    pub current_line: u32,
+    /// Drawn around the current line when the theme has no background for it, or asks for it.
+    pub current_line_border: u32,
+    pub line_number: u32,
+    pub line_number_active: u32,
+    pub find_match: u32,
+    pub find_match_border: u32,
+    pub find_match_highlight: u32,
+    /// What find searches in, with "Find in Selection".
+    pub find_range: u32,
+    /// The line of the current match, while the find widget moves to it.
+    pub range_highlight: u32,
+    pub scrollbar_slider: u32,
+    pub scrollbar_slider_hover: u32,
+    pub scrollbar_slider_active: u32,
+
+    /// The find widget.
+    pub widget_bg: u32,
+    pub widget_fg: u32,
+    pub widget_border: u32,
+    pub input_bg: u32,
+    pub input_fg: u32,
+    pub input_border: u32,
+    pub input_placeholder: u32,
+    pub input_cursor: u32,
+    pub input_error_border: u32,
+    pub focus_border: u32,
+    pub error_fg: u32,
+    pub icon: u32,
+    pub icon_disabled: u32,
+    pub toolbar_hover: u32,
+    pub option_active_bg: u32,
+    pub option_active_fg: u32,
+    pub option_active_border: u32,
+    pub option_hover: u32,
+}
+
+impl Colors {
+    /// XSCode's own colors, from the palette above.
+    pub fn palette() -> Colors {
+        Colors {
+            title_bar_bg: opaque(TITLE_BAR_BG),
+            title_bar_fg: opaque(TITLE_BAR_FG),
+            title_bar_inactive_bg: opaque(TITLE_BAR_INACTIVE_BG),
+            title_bar_inactive_fg: opaque(TITLE_BAR_INACTIVE_FG),
+            title_bar_border: opaque(BORDER),
+            caption_hover_bg: CAPTION_HOVER_BG,
+            caption_close_hover_bg: opaque(CAPTION_CLOSE_HOVER_BG),
+            caption_close_hover_fg: opaque(CAPTION_CLOSE_HOVER_FG),
+            activity_bar_bg: opaque(ACTIVITY_BAR_BG),
+            activity_bar_border: opaque(BORDER),
+            side_bar_bg: opaque(SIDE_BAR_BG),
+            side_bar_border: opaque(BORDER),
+            panel_bg: opaque(PANEL_BG),
+            panel_border: opaque(BORDER),
+            status_bar_bg: opaque(STATUS_BAR_BG),
+            status_bar_border: opaque(BORDER),
+            editor_bg: opaque(EDITOR_BG),
+            editor_fg: opaque(EDITOR_FG),
+            cursor: opaque(EDITOR_CURSOR),
+            selection: EDITOR_SELECTION,
+            selection_inactive: EDITOR_SELECTION_INACTIVE,
+            current_line: EDITOR_CURRENT_LINE,
+            current_line_border: 0,
+            line_number: opaque(EDITOR_LINE_NUMBER),
+            line_number_active: opaque(EDITOR_LINE_NUMBER_ACTIVE),
+            find_match: EDITOR_SEARCH_MATCH_ACTIVE,
+            find_match_border: 0,
+            find_match_highlight: EDITOR_SEARCH_MATCH,
+            find_range: EDITOR_SELECTION_INACTIVE,
+            range_highlight: EDITOR_CURRENT_LINE,
+            scrollbar_slider: SCROLLBAR_THUMB,
+            scrollbar_slider_hover: SCROLLBAR_HOVER,
+            scrollbar_slider_active: SCROLLBAR_ACTIVE,
+            widget_bg: opaque(POPOVER_BG),
+            widget_fg: opaque(TEXT_PRIMARY),
+            widget_border: opaque(BORDER_DEFAULT),
+            input_bg: opaque(INPUT_BG),
+            input_fg: opaque(INPUT_FG),
+            input_border: opaque(INPUT_BORDER),
+            input_placeholder: opaque(INPUT_PLACEHOLDER),
+            input_cursor: opaque(EDITOR_CURSOR),
+            input_error_border: opaque(ERROR),
+            focus_border: opaque(INPUT_FOCUS_BORDER),
+            error_fg: opaque(ERROR),
+            icon: opaque(ICON_DEFAULT),
+            icon_disabled: opaque(ICON_DISABLED),
+            toolbar_hover: BUTTON_GHOST_HOVER,
+            option_active_bg: opaque(SURFACE_SELECTED),
+            option_active_fg: opaque(ICON_ACTIVE),
+            option_active_border: opaque(BORDER_FOCUS),
+            option_hover: BUTTON_GHOST_HOVER,
+        }
+    }
+
+    /// The colors of a VS Code theme, by VS Code's color ids.
+    pub fn new(theme: &ColorTheme) -> Colors {
+        let color = |id: &str| theme.color(id).map_or(0, |color| color.0);
+        let title_bar_bg = color("titleBar.activeBackground");
+        let current_line = color("editor.lineHighlightBackground");
+        // `currentLineHighlight.ts`: the border shows without a background, or when the theme
+        // sets it.
+        let current_line_border =
+            if current_line & 0xff == 0 || theme.defines("editor.lineHighlightBorder") {
+                color("editor.lineHighlightBorder")
+            } else {
+                0
+            };
+        Colors {
+            title_bar_bg,
+            title_bar_fg: color("titleBar.activeForeground"),
+            title_bar_inactive_bg: color("titleBar.inactiveBackground"),
+            // High contrast dark leaves it unset: VS Code's title then has the workbench's color.
+            title_bar_inactive_fg: theme
+                .color("titleBar.inactiveForeground")
+                .or_else(|| theme.color("foreground"))
+                .map_or(0, |color| color.0),
+            title_bar_border: color("titleBar.border"),
+            caption_hover_bg: if is_light(title_bar_bg) {
+                VS_CODE_CAPTION_HOVER_LIGHT
+            } else {
+                VS_CODE_CAPTION_HOVER_DARK
+            },
+            caption_close_hover_bg: VS_CODE_CAPTION_CLOSE_HOVER_BG,
+            caption_close_hover_fg: VS_CODE_CAPTION_CLOSE_HOVER_FG,
+            activity_bar_bg: color("activityBar.background"),
+            activity_bar_border: color("activityBar.border"),
+            side_bar_bg: color("sideBar.background"),
+            side_bar_border: color("sideBar.border"),
+            panel_bg: color("panel.background"),
+            panel_border: color("panel.border"),
+            status_bar_bg: color("statusBar.noFolderBackground"),
+            status_bar_border: color("statusBar.noFolderBorder"),
+            editor_bg: color("editor.background"),
+            editor_fg: color("editor.foreground"),
+            cursor: color("editorCursor.foreground"),
+            selection: color("editor.selectionBackground"),
+            selection_inactive: color("editor.inactiveSelectionBackground"),
+            current_line,
+            current_line_border,
+            line_number: color("editorLineNumber.foreground"),
+            line_number_active: color("editorLineNumber.activeForeground"),
+            find_match: color("editor.findMatchBackground"),
+            find_match_border: color("editor.findMatchBorder"),
+            find_match_highlight: color("editor.findMatchHighlightBackground"),
+            find_range: color("editor.findRangeHighlightBackground"),
+            range_highlight: color("editor.rangeHighlightBackground"),
+            scrollbar_slider: color("scrollbarSlider.background"),
+            scrollbar_slider_hover: color("scrollbarSlider.hoverBackground"),
+            scrollbar_slider_active: color("scrollbarSlider.activeBackground"),
+            widget_bg: color("editorWidget.background"),
+            widget_fg: color("editorWidget.foreground"),
+            widget_border: color("editorWidget.border"),
+            input_bg: color("input.background"),
+            input_fg: color("input.foreground"),
+            input_border: color("input.border"),
+            input_placeholder: color("input.placeholderForeground"),
+            // An input's caret has the color of its text in VS Code.
+            input_cursor: color("input.foreground"),
+            input_error_border: color("inputValidation.errorBorder"),
+            focus_border: color("focusBorder"),
+            error_fg: color("errorForeground"),
+            icon: color("icon.foreground"),
+            // A disabled action is drawn at 40 %, as in VS Code's action bar.
+            icon_disabled: theme
+                .color("icon.foreground")
+                .map_or(0, |color| color.transparent(0.4).0),
+            toolbar_hover: color("toolbar.hoverBackground"),
+            option_active_bg: color("inputOption.activeBackground"),
+            option_active_fg: color("inputOption.activeForeground"),
+            option_active_border: color("inputOption.activeBorder"),
+            option_hover: color("inputOption.hoverBackground"),
+        }
+    }
+}
+
+/// `Color.isLighter`: VS Code's title bar picks its hover by it.
+fn is_light(color: u32) -> bool {
+    let [r, g, b, _] = color.to_be_bytes().map(u32::from);
+    (r * 299 + g * 587 + b * 114) / 1000 >= 128
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_has_the_palettes_syntax_colors() {
+        let tokens = syntax_tokens();
+        let color = |scope: &str| {
+            let scope = format!("{scope}.rust");
+            tokens.style(&["source.rust", &scope]).foreground.0
+        };
+        let cases = [
+            ("keyword.control", SYNTAX_KEYWORD),
+            ("storage.type", SYNTAX_KEYWORD),
+            ("keyword.other.fn", SYNTAX_KEYWORD),
+            ("storage.type.numeric", SYNTAX_TYPE),
+            ("entity.name.type", SYNTAX_TYPE),
+            ("string.quoted.double", SYNTAX_STRING),
+            ("constant.character.escape", SYNTAX_ESCAPE),
+            ("constant.numeric.decimal", SYNTAX_NUMBER),
+            ("constant.language.bool", SYNTAX_BOOLEAN),
+            ("constant.other.caps", SYNTAX_CONSTANT),
+            ("keyword.operator.math", SYNTAX_OPERATOR),
+            ("comment.line.double-slash", SYNTAX_COMMENT),
+            ("variable.other", SYNTAX_VARIABLE),
+            ("variable.parameter", SYNTAX_PARAMETER),
+            ("entity.name.function", SYNTAX_FUNCTION),
+            ("entity.name.function.macro", SYNTAX_MACRO),
+            ("entity.name.namespace", SYNTAX_NAMESPACE),
+            ("punctuation.semi", SYNTAX_PUNCTUATION),
+            ("meta.attribute", SYNTAX_ATTRIBUTE),
+            ("support.type.property-name", SYNTAX_PROPERTY),
+            ("entity.name.tag", SYNTAX_TAG),
+            ("invalid.illegal", SYNTAX_INVALID),
+        ];
+        for (scope, expected) in cases {
+            assert_eq!(color(scope), opaque(expected), "{scope}");
+        }
+        // Text without a scope.
+        assert_eq!(
+            tokens.style(&["source.rust"]).foreground.0,
+            opaque(EDITOR_FG)
+        );
+    }
+
+    #[test]
+    fn the_palette_is_drawn_in_its_own_colors() {
+        let colors = Colors::palette();
+        assert_eq!(colors.editor_bg, opaque(EDITOR_BG));
+        assert_eq!(colors.selection, EDITOR_SELECTION);
+        assert_eq!(
+            colors.caption_close_hover_bg,
+            opaque(CAPTION_CLOSE_HOVER_BG)
+        );
+    }
+
+    #[test]
+    fn an_unset_inactive_title_is_drawn_in_the_workbench_foreground() {
+        // Dark High Contrast leaves `titleBar.inactiveForeground` unset, and VS Code's title then
+        // has the color of the workbench text.
+        let theme = theme::find(&theme::built_in_themes(), "Default High Contrast")
+            .unwrap()
+            .load()
+            .unwrap();
+        assert!(theme.color("titleBar.inactiveForeground").is_none());
+        let colors = Colors::new(&theme);
+        assert_eq!(
+            colors.title_bar_inactive_fg,
+            theme.color("foreground").unwrap().0
+        );
+    }
+}

@@ -18,6 +18,7 @@ gpui_platform.workspace = true
 settings.workspace = true
 state.workspace = true
 syntax.workspace = true
+theme.workspace = true
 raw-window-handle = "0.6.2"
 windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
