@@ -15,8 +15,16 @@ pub(crate) fn parse(text: &str) -> Result<Option<Value>, String> {
     parse_to_serde_value(text, &options()).map_err(|err| err.to_string())
 }
 
+/// Settings that replaced an older one, which VS Code 1.150.0 moves to them when it starts
+/// (`workbench.contribution.ts`' configuration migrations).
+const REPLACED: &[(&str, &str)] = &[(
+    "workbench.activityBar.location",
+    "workbench.activityBar.visible",
+)];
+
 /// A settings text with one setting changed, or added at the end, as VS Code's `setProperty`
-/// writes it: the rest, comments too, stays as it is. The value is a flag or a text.
+/// writes it: the rest, comments too, stays as it is. The value is a flag or a text. The older
+/// setting it replaced goes, as VS Code has moved it before it writes.
 pub fn set_setting(text: &str, key: &str, value: &Value) -> Result<String, String> {
     let value = match value {
         Value::Bool(flag) => CstInputValue::Bool(*flag),
@@ -36,6 +44,11 @@ pub fn set_setting(text: &str, key: &str, value: &Value) -> Result<String, Strin
         Some(property) => property.set_value(value),
         None => {
             object.append(key, value);
+        }
+    }
+    for (_, old) in REPLACED.iter().filter(|(new, _)| *new == key) {
+        if let Some(property) = object.get(old) {
+            property.remove();
         }
     }
     Ok(format!("{bom}{root}"))
@@ -90,6 +103,18 @@ mod tests {
         assert_eq!(parse(&empty), Ok(Some(json!({ key: false }))));
         assert!(set_setting("[1]", key, &json!(false)).is_err());
         assert!(set_setting("{ \"a\": ", key, &json!(false)).is_err());
+    }
+
+    #[test]
+    fn writing_a_setting_drops_the_old_one_it_replaced() {
+        let text = "{\n    \"workbench.activityBar.visible\": false,\n    \"a\": 1\n}";
+        let written = set_setting(text, "workbench.activityBar.location", &json!("default"));
+        assert_eq!(
+            parse(&written.unwrap()),
+            Ok(Some(
+                json!({ "a": 1, "workbench.activityBar.location": "default" })
+            ))
+        );
     }
 
     #[test]
