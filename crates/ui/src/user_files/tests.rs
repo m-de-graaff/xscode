@@ -238,3 +238,63 @@ fn a_theme_that_cannot_be_read_is_reported_and_the_old_one_stays(cx: &mut TestAp
     cx.simulate_prompt_answer("OK");
     assert_eq!(theme_id(cx), "Dark+");
 }
+
+fn run(shell: &Entity<Shell>, id: &str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.run(id, window, cx)));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn toggling_sticky_scroll_writes_the_setting(cx: &mut TestAppContext) {
+    let (dir, shell, cx) = start(
+        cx,
+        Some("{\n    // mine\n    \"editor.tabSize\": 2\n}"),
+        None,
+    );
+    run(&shell, "editor.action.toggleStickyScroll", cx);
+    let written = fs::read_to_string(path(&dir, SETTINGS)).unwrap();
+    assert_eq!(
+        written,
+        "{\n    // mine\n    \"editor.tabSize\": 2,\n    \"editor.stickyScroll.enabled\": false\n}"
+    );
+    assert!(!options(&shell, cx).sticky_scroll.enabled);
+    assert_eq!(options(&shell, cx).tab_size, 2);
+    run(&shell, "editor.action.toggleStickyScroll", cx);
+    assert!(options(&shell, cx).sticky_scroll.enabled);
+}
+
+#[gpui::test]
+fn toggling_without_a_settings_file_makes_one(cx: &mut TestAppContext) {
+    let (dir, shell, cx) = start(cx, None, None);
+    run(&shell, "editor.action.toggleStickyScroll", cx);
+    let written = fs::read_to_string(path(&dir, SETTINGS)).unwrap();
+    assert!(
+        written.contains("\"editor.stickyScroll.enabled\": false"),
+        "{written}"
+    );
+    assert!(!options(&shell, cx).sticky_scroll.enabled);
+}
+
+#[gpui::test]
+fn settings_with_a_mistake_or_unsaved_changes_are_not_written(cx: &mut TestAppContext) {
+    let (dir, shell, cx) = start(cx, Some(r#"{ "editor.tabSize": 2 }"#), None);
+    cx.simulate_keystrokes("ctrl-,");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-end x");
+    run(&shell, "editor.action.toggleStickyScroll", cx);
+    let (message, _) = cx.pending_prompt().unwrap();
+    assert!(message.contains("unsaved changes"), "{message}");
+    cx.simulate_prompt_answer("OK");
+    assert_eq!(
+        fs::read_to_string(path(&dir, SETTINGS)).unwrap(),
+        r#"{ "editor.tabSize": 2 }"#
+    );
+    write(&dir, SETTINGS, "{ \"a\": ");
+    shell.update(cx, |shell, _| shell.document = None);
+    run(&shell, "editor.action.toggleStickyScroll", cx);
+    let (message, _) = cx.pending_prompt().unwrap();
+    assert!(
+        message.starts_with("Unable to write into user settings"),
+        "{message}"
+    );
+}

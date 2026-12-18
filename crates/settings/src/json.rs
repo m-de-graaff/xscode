@@ -1,12 +1,43 @@
 //! JSON with comments, as VS Code reads its own files: a comma too many or too few is fine.
 
+use jsonc_parser::cst::CstRootNode;
 use jsonc_parser::{ParseOptions, parse_to_serde_value};
 use serde_json::Value;
+
+/// What VS Code says when a settings file it must write to does not parse.
+const UNWRITABLE: &str = "Unable to write into user settings. Please open the user settings to \
+                          correct errors/warnings in it and try again.";
 
 /// The value in a text, or `None` when there is only white space and comments. The error is for
 /// the user and names the line.
 pub(crate) fn parse(text: &str) -> Result<Option<Value>, String> {
-    let options = ParseOptions {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    parse_to_serde_value(text, &options()).map_err(|err| err.to_string())
+}
+
+/// A settings text with one setting changed, or added at the end, as VS Code's `setProperty`
+/// writes it: the rest, comments too, stays as it is.
+pub fn set_setting(text: &str, key: &str, value: bool) -> Result<String, String> {
+    let (bom, text) = match text.strip_prefix('\u{feff}') {
+        Some(text) => ("\u{feff}", text),
+        None => ("", text),
+    };
+    let root = CstRootNode::parse(text, &options()).map_err(|_| UNWRITABLE.to_string())?;
+    let object = match root.value() {
+        None => root.object_value_or_set(),
+        Some(value) => value.as_object().ok_or(UNWRITABLE)?,
+    };
+    match object.get(key) {
+        Some(property) => property.set_value(value.into()),
+        None => {
+            object.append(key, value.into());
+        }
+    }
+    Ok(format!("{bom}{root}"))
+}
+
+fn options() -> ParseOptions {
+    ParseOptions {
         allow_comments: true,
         allow_trailing_commas: true,
         allow_missing_commas: true,
@@ -17,9 +48,7 @@ pub(crate) fn parse(text: &str) -> Result<Option<Value>, String> {
         allow_bare_decimal_point_numbers: false,
         allow_non_finite_numbers: false,
         allow_extended_string_escapes: false,
-    };
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    parse_to_serde_value(text, &options).map_err(|err| err.to_string())
+    }
 }
 
 #[cfg(test)]
@@ -39,6 +68,23 @@ mod tests {
     fn a_text_can_have_no_value() {
         assert_eq!(parse(""), Ok(None));
         assert_eq!(parse(" // nothing\n"), Ok(None));
+    }
+
+    #[test]
+    fn a_setting_is_changed_or_added_and_the_rest_stays() {
+        let key = "editor.stickyScroll.enabled";
+        let text = "{\n    // mine\n    \"a\": 1\n}";
+        let added = "{\n    // mine\n    \"a\": 1,\n    \"editor.stickyScroll.enabled\": false\n}";
+        assert_eq!(set_setting(text, key, false).as_deref(), Ok(added));
+        let changed = added.replace("false", "true");
+        assert_eq!(
+            set_setting(added, key, true).as_deref(),
+            Ok(changed.as_str())
+        );
+        let empty = set_setting("", key, false).unwrap();
+        assert_eq!(parse(&empty), Ok(Some(json!({ key: false }))));
+        assert!(set_setting("[1]", key, false).is_err());
+        assert!(set_setting("{ \"a\": ", key, false).is_err());
     }
 
     #[test]

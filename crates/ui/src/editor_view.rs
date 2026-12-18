@@ -205,7 +205,7 @@ impl EditorView {
             bracketing: None,
             folding: None,
             fold_press: None,
-            sticky: StickyState::default(),
+            sticky: StickyState::new(cx.focus_handle()),
         }
     }
 
@@ -757,8 +757,16 @@ impl EditorView {
     /// The editor has the focus also when its find widget has it; its text only when it has.
     fn key_context(&self, window: &Window) -> KeyContext {
         let mut context = KeyContext::default();
-        for key in ["editorFocus", "inputFocus", "textInputFocus"] {
-            context.add(key);
+        context.add("editorFocus");
+        // A sticky line is no input.
+        if self.sticky.focused {
+            context.add("stickyScrollFocused");
+        } else {
+            context.add("inputFocus");
+            context.add("textInputFocus");
+        }
+        if self.sticky_visible() {
+            context.add("stickyScrollVisible");
         }
         if self.focus.is_focused(window) {
             context.add("editorTextFocus");
@@ -1395,6 +1403,7 @@ impl Render for EditorView {
             self.restart_blink(cx);
         }
         self.widget_focused = self.focus.contains_focused(window, cx) && window.is_window_active();
+        self.check_sticky_focus(window);
         self.parse(cx);
         self.find_brackets(cx);
         self.find_folds(cx);
@@ -1429,6 +1438,8 @@ impl Render for EditorView {
                 .size_full(),
             )
             .children(find_widget::find_widget(self, window, cx))
+            // What has the keyboard while a sticky line has it.
+            .child(div().track_focus(&self.sticky.focus))
     }
 }
 

@@ -9,6 +9,7 @@ mod values;
 mod when;
 
 pub use chord::{Chord, parse_chords};
+pub use json::set_setting;
 pub use keybindings::{Rule, default_rules, user_rules};
 pub use resolver::{Resolution, Resolver};
 pub use serde_json::Value;

@@ -9,7 +9,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Window, prelude::*};
-use settings::{AutoSave, Settings, user_rules};
+use settings::{AutoSave, Settings, set_setting, user_rules};
 
 use crate::active_theme;
 use crate::files::{ask, open};
@@ -157,6 +157,55 @@ impl Shell {
         }
     }
 
+    /// `editor.action.toggleStickyScroll`: turns sticky scroll on or off in the user's settings.
+    /// A sticky line with the keyboard gives it back to the text.
+    pub fn toggle_sticky_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let enabled = !self.settings.editor.sticky_scroll.enabled;
+        if let Some(doc) = &self.document {
+            let view = doc.view.read(cx);
+            if view.sticky.focused {
+                let focus = view.focus.clone();
+                window.focus(&focus, cx);
+            }
+        }
+        self.set_user_setting("editor.stickyScroll.enabled", enabled, window, cx);
+    }
+
+    /// `updateValue` in the user's settings: writes the file and applies it. An open
+    /// `settings.json` with changes that are not saved stays as it is, as in VS Code.
+    fn set_user_setting(
+        &mut self,
+        key: &'static str,
+        value: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(files) = &self.user_files else {
+            return;
+        };
+        let path = files.folder.join(SETTINGS);
+        let open = self
+            .document
+            .as_ref()
+            .filter(|doc| doc.path.as_ref() == Some(&path));
+        if open.is_some_and(|doc| doc.is_dirty(cx)) {
+            let message = "Unable to write into user settings because the file has unsaved \
+                           changes. Please save the user settings file first and then try again.";
+            self.start(window, cx, async move |_, cx| {
+                ask(cx, message, None, &["OK"]).await;
+            });
+            return;
+        }
+        self.start(window, cx, async move |shell, cx| {
+            let written = cx.background_spawn(async move { write_setting(&path, key, value) });
+            if let Err(error) = written.await {
+                ask(cx, &error, None, &["OK"]).await;
+                return;
+            }
+            let _ = shell.update_in(cx, |shell, window, cx| shell.reload_user_files(window, cx));
+        });
+    }
+
     /// `workbench.action.openSettingsJson`
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_user_file(SETTINGS, NEW_SETTINGS, window, cx);
@@ -190,6 +239,20 @@ impl Shell {
             open(&shell, path, false, cx).await;
         });
     }
+}
+
+/// Changes one setting in the file, or makes the file with it.
+fn write_setting(path: &Path, key: &str, value: bool) -> Result<(), String> {
+    let text = match fs::read(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err.to_string()),
+    };
+    let text = set_setting(&text, key, value)?;
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder).map_err(|err| err.to_string())?;
+    }
+    fs::write(path, text).map_err(|err| err.to_string())
 }
 
 /// Writes a new file. One that exists stays as it is.

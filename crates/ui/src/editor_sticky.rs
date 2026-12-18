@@ -1,9 +1,9 @@
 //! Sticky scroll in the view: the first lines of the scopes the top of the view is in stay at the
 //! top, with their numbers and folding controls. A click goes to the line, Shift shows where its
-//! scope ends, and the scopes are found again on a background thread a moment after the text
-//! changes. Follows VS Code 1.150.0's
+//! scope ends, the keys can go through them, and the scopes are found again on a background
+//! thread a moment after the text changes. Follows VS Code 1.150.0's
 //! `src/vs/editor/contrib/stickyScroll/browser/{stickyScrollController.ts,stickyScrollWidget.ts,
-//! stickyScroll.css}` (MIT, Copyright (c) Microsoft Corporation).
+//! stickyScroll.css,stickyScrollActions.ts}` (MIT, Copyright (c) Microsoft Corporation).
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -11,9 +11,9 @@ use std::time::Duration;
 use buffer::{Position, Selection};
 use editor::{Affinity, LineNumbers, ShowFoldingControls, StickyLines, display_offset_from};
 use gpui::{
-    App, AppContext, Bounds, BoxShadow, ContentMask, Context, Corners, CursorStyle, Hitbox,
-    HitboxBehavior, Modifiers, Pixels, Point, ShapedLine, Task, TextAlign, Window, fill, point, px,
-    rgba, size,
+    App, AppContext, BorderStyle, Bounds, BoxShadow, ContentMask, Context, Corners, CursorStyle,
+    Edges, FocusHandle, Hitbox, HitboxBehavior, Modifiers, Pixels, Point, ShapedLine, Task,
+    TextAlign, Window, fill, point, px, quad, rgba, size,
 };
 
 use crate::active_theme::Theme;
@@ -25,8 +25,16 @@ use crate::editor_view::{EditorView, Reveal, VERTICAL_SCROLLBAR_WIDTH, shape};
 /// after a change, and its model provider waits 300 ms more.
 pub const STICKY_DELAY: Duration = Duration::from_millis(350);
 
+/// The commands of the sticky lines, which `EditorView::run_sticky` runs.
+pub const STICKY_COMMANDS: [&str; 5] = [
+    "editor.action.focusStickyScroll",
+    "editor.action.selectNextStickyScrollLine",
+    "editor.action.selectPreviousStickyScrollLine",
+    "editor.action.goToFocusedStickyScrollLine",
+    "editor.action.selectEditor",
+];
+
 /// What sticks, between frames.
-#[derive(Default)]
 pub struct StickyState {
     /// The lines that stick, as found last: while the scopes of an edited text are found again,
     /// these stay.
@@ -42,6 +50,58 @@ pub struct StickyState {
     pub task: Option<Task<()>>,
     /// The sticky lines as last drawn, for the keys.
     pub frame: Option<Rc<StickyFrame>>,
+    /// Has the keyboard after `editor.action.focusStickyScroll`, until the focus goes elsewhere.
+    pub focus: FocusHandle,
+    /// Whether it has: `stickyScrollFocused`.
+    pub focused: bool,
+    /// The line that has, while there are sticky lines: `_focusedStickyElementIndex`.
+    pub focused_index: Option<usize>,
+}
+
+impl StickyState {
+    pub fn new(focus: FocusHandle) -> Self {
+        Self {
+            shown: StickyLines::default(),
+            show_end: None,
+            top: 0.0,
+            press: None,
+            task: None,
+            frame: None,
+            focus,
+            focused: false,
+            focused_index: None,
+        }
+    }
+
+    /// The lines drawn: the end of a scope in place of the line Shift is over.
+    fn drawn(&self) -> Vec<usize> {
+        let mut lines = self.shown.starts.clone();
+        if let Some(index) = self.show_end.filter(|&index| index < lines.len()) {
+            lines[index] = self.shown.ends[index];
+        }
+        lines
+    }
+
+    /// `_renderStickyScroll` with the focus: the focused line stays focused while it sticks, or
+    /// else the last one is.
+    fn update(&mut self, lines: StickyLines) {
+        let before = self.drawn();
+        let focused_line = self
+            .focused_index
+            .and_then(|index| before.get(index).copied());
+        self.shown = lines;
+        if !self.focused {
+            return;
+        }
+        let count = self.shown.starts.len();
+        self.focused_index = if count == 0 {
+            None
+        } else if focused_line.is_some_and(|line| self.drawn().contains(&line)) {
+            self.focused_index
+        } else {
+            Some(count - 1)
+        };
+    }
 }
 
 /// A part of a sticky line.
@@ -88,6 +148,8 @@ pub struct StickyFrame {
     pub gutter: Hitbox,
     pub controls: ShowFoldingControls,
     pub rows: Vec<StickyRow>,
+    /// The line with the keyboard, outlined.
+    pub focused: Option<usize>,
 }
 
 /// Where the gutter of the editor puts its parts.
@@ -184,18 +246,15 @@ impl EditorView {
     ) -> Option<StickyFrame> {
         let font = self.font.clone()?;
         let line_height = f64::from(font.line_height);
-        if let Some(lines) = self.editor.sticky_lines(&self.scroll, line_height) {
-            self.sticky.shown = lines;
-        }
         if self.scroll.top() != self.sticky.top {
             self.sticky.top = self.scroll.top();
             self.sticky.show_end = None;
         }
-        let shown = &self.sticky.shown;
-        let mut lines = shown.starts.clone();
-        if let Some(index) = self.sticky.show_end.filter(|&index| index < lines.len()) {
-            lines[index] = shown.ends[index];
+        if let Some(lines) = self.editor.sticky_lines(&self.scroll, line_height) {
+            self.sticky.update(lines);
         }
+        let shown = &self.sticky.shown;
+        let mut lines = self.sticky.drawn();
         // `_findRenderingData`: lines past the end of an edited text are not drawn.
         let line_count = self.editor.buffer().line_count();
         if let Some(past) = lines.iter().position(|&line| line > line_count) {
@@ -329,6 +388,7 @@ impl EditorView {
             gutter: gutter_hitbox,
             controls: gutter.controls,
             rows,
+            focused: self.sticky.focused_index.filter(|_| self.sticky.focused),
         })
     }
 
@@ -366,6 +426,8 @@ impl EditorView {
 
     /// `_reveaInEditor`: puts the cursor there and gives the editor the focus.
     fn go_to(&mut self, at: Position, reveal: Reveal, window: &mut Window, cx: &mut Context<Self>) {
+        self.sticky.focused = false;
+        self.sticky.focused_index = None;
         self.editor.set_selections(&[Selection::cursor(at)]);
         self.changed(reveal, cx);
         let focus = self.focus.clone();
@@ -393,6 +455,79 @@ impl EditorView {
         let top = (row - 1) as f64 * line_height - line_height * index as f64 + 1.0;
         self.keep_top = Some(top);
         self.changed(Reveal::Nothing, cx);
+    }
+
+    /// The sticky lines can have the keyboard: `stickyScrollVisible`.
+    pub(crate) fn sticky_visible(&self) -> bool {
+        self.sticky.frame.is_some()
+    }
+
+    /// Runs a command of the sticky lines. Returns false when it is not one.
+    pub(crate) fn run_sticky(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !STICKY_COMMANDS.contains(&id) {
+            return false;
+        }
+        let focused = self.sticky.focused;
+        match id {
+            // `config.editor.stickyScroll.enabled && stickyScrollVisible`.
+            "editor.action.focusStickyScroll" => {
+                if self.editor.options().sticky_scroll.enabled && self.sticky_visible() {
+                    self.focus_sticky(window, cx);
+                }
+            }
+            "editor.action.selectNextStickyScrollLine" if focused => self.move_sticky_focus(1, cx),
+            "editor.action.selectPreviousStickyScrollLine" if focused => {
+                self.move_sticky_focus(-1, cx);
+            }
+            "editor.action.goToFocusedStickyScrollLine" if focused => {
+                let lines = self.sticky.drawn();
+                if let Some(&line) = self.sticky.focused_index.and_then(|index| lines.get(index)) {
+                    self.go_to(Position::new(line, 1), Reveal::All, window, cx);
+                }
+            }
+            "editor.action.selectEditor" if focused => {
+                let focus = self.focus.clone();
+                window.focus(&focus, cx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// `focus`: the last sticky line has the keyboard.
+    fn focus_sticky(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sticky.focused {
+            return;
+        }
+        self.sticky.focused = true;
+        self.sticky.focused_index = self.sticky.drawn().len().checked_sub(1);
+        let focus = self.sticky.focus.clone();
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// `focusNext` and `focusPrevious`.
+    fn move_sticky_focus(&mut self, by: isize, cx: &mut Context<Self>) {
+        let count = self.sticky.drawn().len();
+        if let Some(index) = self.sticky.focused_index
+            && let Some(next) = index.checked_add_signed(by).filter(|&next| next < count)
+        {
+            self.sticky.focused_index = Some(next);
+            cx.notify();
+        }
+    }
+
+    /// The focus went elsewhere: `_disposeFocusStickyScrollStore`.
+    pub(crate) fn check_sticky_focus(&mut self, window: &Window) {
+        if self.sticky.focused && !self.sticky.focus.is_focused(window) {
+            self.sticky.focused = false;
+            self.sticky.focused_index = None;
+        }
     }
 
     /// Shift went down or up: VS Code's `KEY_DOWN` and `KEY_UP` listeners.
@@ -494,6 +629,18 @@ pub(crate) fn paint_sticky(
                             cx,
                         );
                     });
+                }
+                // The outline of a focused element in the workbench: 1 px, inside.
+                if frame.focused == Some(index) {
+                    let outline = quad(
+                        row.text.bounds,
+                        Corners::default(),
+                        rgba(0),
+                        Edges::all(px(1.0)),
+                        rgba(colors.focus_border),
+                        BorderStyle::Solid,
+                    );
+                    window.paint_quad(outline);
                 }
             }
         },
@@ -689,6 +836,65 @@ mod tests {
         });
         cx.simulate_keystrokes("up up up up up up");
         assert_eq!(top(&view, cx), 42.0 * 19.0);
+    }
+
+    fn run(view: &Entity<EditorView>, id: &str, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.run(id, &settings::Value::Null, window, cx)
+            });
+        });
+        cx.run_until_parked();
+    }
+
+    fn focused_index(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Option<usize> {
+        cx.update(|_, cx| {
+            let sticky = &view.read(cx).sticky;
+            sticky.focused_index.filter(|_| sticky.focused)
+        })
+    }
+
+    #[gpui::test]
+    fn the_keys_go_through_the_sticky_lines(cx: &mut TestAppContext) {
+        let (view, cx) = open(&blocks(), cx);
+        settle(cx);
+        // Nothing sticks: nothing takes the keyboard.
+        run(&view, "editor.action.focusStickyScroll", cx);
+        assert_eq!(focused_index(&view, cx), None);
+        scroll_to_line(&view, 50, cx);
+        run(&view, "editor.action.focusStickyScroll", cx);
+        assert_eq!(focused_index(&view, cx), Some(1));
+        // Up and Down go through them, and typing does nothing.
+        cx.simulate_keystrokes("down up up up x");
+        assert_eq!(focused_index(&view, cx), Some(0));
+        assert!(!cx.update(|_, cx| view.read(cx).editor.buffer().text().starts_with('x')));
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(cursor(&view, cx), (2, 1));
+        assert_eq!(focused_index(&view, cx), None);
+        assert!(cx.update(|_, cx| view.read(cx).focused()));
+        // Escape gives the keyboard back to the text, where it was.
+        scroll_to_line(&view, 50, cx);
+        run(&view, "editor.action.focusStickyScroll", cx);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(focused_index(&view, cx), None);
+        assert!(cx.update(|_, cx| view.read(cx).focused()));
+        assert_eq!(cursor(&view, cx), (2, 1));
+    }
+
+    #[gpui::test]
+    fn the_focused_line_stays_while_it_sticks(cx: &mut TestAppContext) {
+        let (view, cx) = open(&blocks(), cx);
+        settle(cx);
+        scroll_to_line(&view, 50, cx);
+        run(&view, "editor.action.focusStickyScroll", cx);
+        cx.simulate_keystrokes("up");
+        scroll_to_line(&view, 60, cx);
+        assert_eq!(focused_index(&view, cx), Some(0));
+        // Past both scopes nothing sticks, and back the last line has the keyboard.
+        scroll_to_line(&view, 105, cx);
+        assert_eq!(focused_index(&view, cx), None);
+        scroll_to_line(&view, 50, cx);
+        assert_eq!(focused_index(&view, cx), Some(1));
     }
 
     #[test]
