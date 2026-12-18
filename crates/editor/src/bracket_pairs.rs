@@ -13,6 +13,7 @@ use buffer::{AppliedEdit, Position, Range, TextBuffer};
 use syntax::{Bracket, BracketToken, Snapshot};
 
 use crate::Editor;
+use crate::columns::visible_column;
 use crate::folding::moved;
 
 /// Deeper than this, an opening bracket is text: VS Code's `level > 300`, two levels a pair.
@@ -47,6 +48,9 @@ struct Node {
     /// The same, counting only colored pairs.
     color_level: usize,
     color_level_of_type: usize,
+    /// The least indentation of the lines from the one after the opening bracket to the one of the
+    /// closing bracket, in visible columns: `computeMinIndentation`. Blank lines do not count.
+    min_indent: Option<usize>,
     /// An edit touched one of its brackets: it waits to be found again.
     gone: bool,
 }
@@ -72,6 +76,8 @@ pub struct BracketPair {
     pub close: Option<Range>,
     pub level: usize,
     pub level_of_type: usize,
+    /// For the guides: see `Node::min_indent`.
+    pub min_indent: Option<usize>,
 }
 
 /// A bracket, as VS Code's `BracketInfo`: how deep it is, and whether it is unclosed or
@@ -90,8 +96,8 @@ fn meets(start: Position, end: Position, range: Range) -> bool {
 }
 
 impl BracketPairs {
-    /// The pairs of `tokens`, the brackets of `buffer` in order.
-    pub fn parse(tokens: &[BracketToken], buffer: &TextBuffer) -> BracketPairs {
+    /// The pairs of `tokens`, the brackets of `buffer` in order. Tabs are `tab_size` wide.
+    pub fn parse(tokens: &[BracketToken], buffer: &TextBuffer, tab_size: usize) -> BracketPairs {
         let end = buffer.position_at(buffer.len_chars());
         let mut pairs: Vec<Node> = Vec::new();
         let mut items = Vec::with_capacity(tokens.len());
@@ -114,6 +120,7 @@ impl BracketPairs {
                         level_of_type: 0,
                         color_level: 0,
                         color_level_of_type: 0,
+                        min_indent: None,
                         gone: false,
                     });
                     open.push((pairs.len() - 1, id));
@@ -166,6 +173,20 @@ impl BracketPairs {
             node.color_level = color;
             node.color_level_of_type = color_of_type;
         }
+        // The indentation of each line, for the guides.
+        let indents: Vec<Option<usize>> = (1..=buffer.line_count())
+            .map(|line| {
+                let text = buffer.line(line);
+                let first = text.chars().position(|c| c != ' ' && c != '\t')?;
+                Some(visible_column(&text, first + 1, tab_size))
+            })
+            .collect();
+        for node in &mut pairs {
+            if let Some(close) = node.close {
+                let lines = node.open.end.line + 1..=close.start.line;
+                node.min_indent = lines.filter_map(|line| indents[line - 1]).min();
+            }
+        }
         BracketPairs { pairs, items }
     }
 
@@ -206,6 +227,7 @@ impl BracketPairs {
             close: node.close,
             level: node.level,
             level_of_type: node.level_of_type,
+            min_indent: node.min_indent,
         }
     }
 
@@ -405,6 +427,7 @@ pub(crate) struct BracketState {
 pub struct BracketJob {
     buffer: TextBuffer,
     syntax: Snapshot,
+    tab_size: usize,
     version: u64,
     generation: u64,
 }
@@ -423,7 +446,7 @@ impl BracketJob {
         FoundBrackets {
             version: self.version,
             generation: self.generation,
-            pairs: BracketPairs::parse(&tokens, &self.buffer),
+            pairs: BracketPairs::parse(&tokens, &self.buffer, self.tab_size),
         }
     }
 }
@@ -451,6 +474,7 @@ impl Editor {
         Some(BracketJob {
             buffer: self.buffer().clone(),
             syntax,
+            tab_size: self.tab_size(),
             version,
             generation: self.brackets.generation,
         })
@@ -486,6 +510,11 @@ impl Editor {
         if let Some(pairs) = &mut self.brackets.pairs {
             pairs.edited(edits);
         }
+    }
+
+    /// The width of a tab changed: the pairs are found again, for the indentation of the guides.
+    pub(crate) fn brackets_indentation_changed(&mut self) {
+        self.brackets.stale = self.syntax.is_some();
     }
 
     /// The text changed everywhere, or the language changed: the pairs are found again.

@@ -2,6 +2,7 @@
 //! `src/vs/editor/common/config/fontInfo.ts` and `editorOptions.ts`. The `settings` crate
 //! reads them from `settings.json`.
 
+use crate::bracket_guides::BracketGuides;
 use crate::wrap::WrappingIndent;
 
 const DEFAULT_FAMILIES: [&str; 2] = ["Consolas", "Courier New"];
@@ -96,6 +97,17 @@ pub struct EditorOptions {
     pub highlight_active_indentation: HighlightActiveIndentation,
     /// `editor.matchBrackets`.
     pub match_brackets: MatchBrackets,
+    /// `editor.bracketPairColorization.enabled`.
+    pub bracket_pair_colorization: bool,
+    /// `editor.bracketPairColorization.independentColorPoolPerBracketType`: each kind of bracket
+    /// counts its own levels.
+    pub independent_color_pool: bool,
+    /// `editor.guides.bracketPairs`.
+    pub bracket_pair_guides: BracketGuides,
+    /// `editor.guides.bracketPairsHorizontal`.
+    pub bracket_pair_guides_horizontal: BracketGuides,
+    /// `editor.guides.highlightActiveBracketPair`.
+    pub highlight_active_bracket_pair: bool,
 }
 
 impl Default for EditorOptions {
@@ -131,6 +143,11 @@ impl Default for EditorOptions {
             indent_guides: true,
             highlight_active_indentation: HighlightActiveIndentation::On,
             match_brackets: MatchBrackets::Always,
+            bracket_pair_colorization: true,
+            independent_color_pool: false,
+            bracket_pair_guides: BracketGuides::Off,
+            bracket_pair_guides_horizontal: BracketGuides::Active,
+            highlight_active_bracket_pair: true,
         }
     }
 }

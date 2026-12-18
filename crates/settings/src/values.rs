@@ -4,8 +4,8 @@
 
 use buffer::Eol;
 use editor::{
-    AutoFindInSelection, EditorOptions, FoldingStrategy, HighlightActiveIndentation, LineNumbers,
-    MatchBrackets, SeedSearchString, ShowFoldingControls, WordWrap, WrappingIndent,
+    AutoFindInSelection, BracketGuides, EditorOptions, FoldingStrategy, HighlightActiveIndentation,
+    LineNumbers, MatchBrackets, SeedSearchString, ShowFoldingControls, WordWrap, WrappingIndent,
     WrappingStrategy,
 };
 use serde_json::{Map, Value};
@@ -320,8 +320,31 @@ impl Settings {
                 };
                 set(&mut editor.match_brackets, mode);
             }
+            "editor.bracketPairColorization.enabled" => {
+                set(&mut editor.bracket_pair_colorization, flag(value));
+            }
+            "editor.bracketPairColorization.independentColorPoolPerBracketType" => {
+                set(&mut editor.independent_color_pool, flag(value));
+            }
+            "editor.guides.bracketPairs" => set(&mut editor.bracket_pair_guides, guides(value)),
+            "editor.guides.bracketPairsHorizontal" => {
+                set(&mut editor.bracket_pair_guides_horizontal, guides(value));
+            }
+            "editor.guides.highlightActiveBracketPair" => {
+                set(&mut editor.highlight_active_bracket_pair, flag(value));
+            }
             _ => {}
         }
+    }
+}
+
+/// `true`, `"active"` or `false`.
+fn guides(value: &Value) -> Option<BracketGuides> {
+    match value {
+        Value::Bool(true) => Some(BracketGuides::On),
+        Value::Bool(false) => Some(BracketGuides::Off),
+        Value::String(text) if text == "active" => Some(BracketGuides::Active),
+        _ => None,
     }
 }
 
@@ -423,6 +446,11 @@ mod tests {
             "editor.guides.indentation": false,
             "editor.guides.highlightActiveIndentation": "always",
             "editor.matchBrackets": "near",
+            "editor.bracketPairColorization.enabled": false,
+            "editor.bracketPairColorization.independentColorPoolPerBracketType": true,
+            "editor.guides.bracketPairs": "active",
+            "editor.guides.bracketPairsHorizontal": false,
+            "editor.guides.highlightActiveBracketPair": false,
             "files.eol": "\n",
             "files.autoSave": "afterDelay",
             "files.autoSaveDelay": 500,
@@ -475,6 +503,11 @@ mod tests {
                 indent_guides: false,
                 highlight_active_indentation: HighlightActiveIndentation::Always,
                 match_brackets: MatchBrackets::Near,
+                bracket_pair_colorization: false,
+                independent_color_pool: true,
+                bracket_pair_guides: BracketGuides::Active,
+                bracket_pair_guides_horizontal: BracketGuides::Off,
+                highlight_active_bracket_pair: false,
             },
             eol: Eol::Lf,
             files: FileOptions {

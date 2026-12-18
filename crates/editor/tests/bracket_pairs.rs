@@ -45,7 +45,7 @@ impl Annotated {
 fn parse(text: &str) -> BracketPairs {
     let brackets = Brackets::new(&[("<", ">")], Some(&[("{", "}"), ("[", "]"), ("(", ")")]));
     let buffer = TextBuffer::new(text, Eol::Lf);
-    BracketPairs::parse(&brackets.tokens(&buffer), &buffer)
+    BracketPairs::parse(&brackets.tokens(&buffer), &buffer, 4)
 }
 
 fn show(range: Range) -> String {
