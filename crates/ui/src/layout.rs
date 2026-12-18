@@ -275,7 +275,9 @@ impl LayoutInput {
             }
         }
 
-        // The gap before each column: none between the activity bar and the side bar.
+        // The gap before each column: none between the activity bar and the side bar. A gap
+        // before the activity bar on the right belongs to the column before it, so that its card
+        // is as wide on either side.
         let gap_before = |index: usize| -> f32 {
             if index == 0 {
                 return GAP;
@@ -285,10 +287,20 @@ impl LayoutInput {
                 (Column::ActivityBar, Column::SideBar) | (Column::SideBar, Column::ActivityBar) => {
                     0.0
                 }
+                (_, Column::ActivityBar) => 0.0,
                 _ => GAP,
             }
         };
-        let gap_after = |index: usize| if index + 1 == columns.len() { GAP } else { 0.0 };
+        let gap_after = |index: usize| {
+            if index + 1 == columns.len() {
+                return GAP;
+            }
+            match (columns[index], columns[index + 1]) {
+                (Column::SideBar, Column::ActivityBar) => 0.0,
+                (_, Column::ActivityBar) => GAP,
+                _ => 0.0,
+            }
+        };
 
         // Widths: the activity bar is fixed; the editor takes what is left and gives way first,
         // then the panel, then the side bar, down to their least.
@@ -373,10 +385,12 @@ impl LayoutInput {
                 left: gap_before(index),
             };
             // A sash in the gap before this column resizes the side bar or the panel next to it.
+            // The gap at the activity bar is the hidden side bar's.
             if index > 0 {
                 let before = columns[index - 1];
                 let target = match (before, column) {
                     (Column::SideBar, _) | (_, Column::SideBar) => Some(SashTarget::SideBar),
+                    (Column::ActivityBar, _) | (_, Column::ActivityBar) => None,
                     (Column::Panel, _) | (_, Column::Panel) => Some(SashTarget::Panel),
                     _ => None,
                 };
@@ -745,6 +759,67 @@ mod tests {
             Rect::new(52.0, 35.0, 1144.0, 733.0)
         );
         assert_eq!(parts.sashes[0].bounds, Rect::new(48.0, 35.0, 4.0, 733.0));
+    }
+
+    #[test]
+    fn on_the_right_a_hidden_side_bar_leaves_the_activity_bar_as_wide() {
+        let mut input = window(1200.0, 800.0);
+        input.side_bar_side = Side::Right;
+        input.side_bar = None;
+        let parts = input.layout();
+        assert_eq!(
+            parts.activity_bar.unwrap().bounds,
+            Rect::new(1152.0, 35.0, 44.0, 733.0)
+        );
+        assert_eq!(
+            parts.editor.unwrap().bounds,
+            Rect::new(4.0, 35.0, 1144.0, 733.0)
+        );
+        // The hidden side bar's sash, in the gap between them.
+        assert_eq!(parts.sashes.len(), 1);
+        assert_eq!(parts.sashes[0].bounds, Rect::new(1148.0, 35.0, 4.0, 733.0));
+    }
+
+    #[test]
+    fn no_panel_sash_lies_beside_the_activity_bar() {
+        let panel = |position| {
+            Some(PanelInput {
+                position,
+                size: 300.0,
+                maximized: false,
+            })
+        };
+        for (side, position, gap) in [
+            (Side::Left, PanelLocation::Left, 48.0),
+            (Side::Right, PanelLocation::Right, 1148.0),
+        ] {
+            let mut input = window(1200.0, 800.0);
+            input.side_bar_side = side;
+            input.side_bar = None;
+            input.panel = panel(position);
+            let parts = input.layout();
+            // The gap at the activity bar is the hidden side bar's; the panel's sash is the
+            // one at the editor.
+            let at_gap: Vec<_> = parts
+                .sashes
+                .iter()
+                .filter(|sash| sash.bounds.x == gap)
+                .map(|sash| sash.target)
+                .collect();
+            assert_eq!(at_gap, [SashTarget::SideBar], "{side:?}");
+            let panel_sashes: Vec<_> = parts
+                .sashes
+                .iter()
+                .filter(|sash| sash.target == SashTarget::Panel)
+                .collect();
+            assert_eq!(panel_sashes.len(), 1, "{side:?}");
+            let expected = match side {
+                Side::Left => GrowDirection::Forward,
+                Side::Right => GrowDirection::Back,
+            };
+            // The panel's sash is at the editor: dragging into the editor grows it.
+            assert_eq!(panel_sashes[0].grows_toward, expected, "{side:?}");
+        }
     }
 
     #[test]
