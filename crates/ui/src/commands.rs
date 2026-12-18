@@ -362,6 +362,15 @@ const COMMANDS: &[(&str, Command)] = &[
         "workbench.action.toggleActivityBarVisibility",
         Command::Window(Shell::toggle_activity_bar),
     ),
+    // `status_pickers.rs`.
+    (
+        "workbench.action.editor.changeEOL",
+        Command::Window(Shell::change_eol),
+    ),
+    (
+        "changeEditorIndentation",
+        Command::Window(Shell::change_indentation),
+    ),
     // `goto_line.rs`.
     (
         "workbench.action.gotoLine",

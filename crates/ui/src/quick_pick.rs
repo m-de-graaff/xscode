@@ -34,11 +34,13 @@ const RADIUS: f32 = 8.0;
 pub const OPEN_DURATION: Duration = Duration::from_millis(250);
 pub const CLOSE_DURATION: Duration = Duration::from_millis(150);
 
-/// A row to choose. The description follows the label, dimmer.
+/// A row to choose. The description follows the label, dimmer. A separator starts a group
+/// with this item: a line above it, and its label at the right.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickItem {
     pub label: String,
     pub description: Option<String>,
+    pub separator: Option<String>,
 }
 
 impl QuickItem {
@@ -46,15 +48,26 @@ impl QuickItem {
         Self {
             label: label.into(),
             description: None,
+            separator: None,
         }
+    }
+
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn with_separator(mut self, separator: impl Into<String>) -> Self {
+        self.separator = Some(separator.into());
+        self
     }
 }
 
 pub enum QuickEvent {
     /// The text in the box changed.
     Changed(String),
-    /// Enter, or a click on a row.
-    Accepted,
+    /// Enter or a click, on this item of the list given; `None` when no row is shown.
+    Accepted(Option<usize>),
     /// Escape, or the keyboard went elsewhere.
     Hidden,
 }
@@ -148,8 +161,15 @@ impl QuickPick {
             .collect()
     }
 
+    /// Puts the keyboard on this item, such as the one in use.
+    pub fn set_active_item(&mut self, index: usize) {
+        if let Some(row) = self.shown.iter().position(|shown| shown.index == index) {
+            self.active = row;
+            self.scroll_to_active();
+        }
+    }
+
     /// The item with the keyboard, in the list given.
-    #[cfg(test)]
     pub fn active_item(&self) -> Option<usize> {
         self.shown.get(self.active).map(|shown| shown.index)
     }
@@ -189,6 +209,11 @@ impl QuickPick {
         self.scroll = 0;
     }
 
+    /// Whether the rows are in the order given: nothing filters them.
+    fn grouped(&self) -> bool {
+        self.shown.iter().all(|shown| shown.highlights.is_empty())
+    }
+
     fn rows_in_view(&self) -> usize {
         self.shown.len().min(MAX_ROWS)
     }
@@ -221,7 +246,7 @@ impl QuickPick {
             "quickInput.first" => 0,
             "quickInput.last" => last,
             "quickInput.accept" => {
-                cx.emit(QuickEvent::Accepted);
+                cx.emit(QuickEvent::Accepted(self.active_item()));
                 return true;
             }
             "quickInput.hide" => {
@@ -269,6 +294,13 @@ impl QuickPick {
         let shown = &self.shown[row];
         let item = &self.items[shown.index];
         let active = row == self.active;
+        // The groups show only in the order given, as VS Code's do.
+        let separator = if self.grouped() {
+            item.separator.clone()
+        } else {
+            None
+        };
+        let line = separator.is_some() && row > 0;
         let (bg, fg) = if active {
             (colors.quick_input_focus_bg, colors.quick_input_focus_fg)
         } else {
@@ -294,9 +326,17 @@ impl QuickPick {
                     .text_color(rgba(colors.description_fg))
                     .child(description)
             }))
+            .children(separator.map(|label| {
+                div()
+                    .ml_auto()
+                    .text_size(px(11.0))
+                    .text_color(rgba(colors.picker_group_fg))
+                    .child(label)
+            }))
+            .when_line(line, colors.picker_group_border)
             .on_click(cx.listener(move |pick, _, _, cx| {
                 pick.active = row;
-                cx.emit(QuickEvent::Accepted);
+                cx.emit(QuickEvent::Accepted(pick.active_item()));
             }))
     }
 }
@@ -431,6 +471,21 @@ impl Render for QuickPick {
                 ),
             )
             .children(list)
+    }
+}
+
+/// The line above a group that is not the first.
+trait LineWhen: Styled + Sized {
+    fn when_line(self, line: bool, color: u32) -> Self;
+}
+
+impl<E: Styled> LineWhen for E {
+    fn when_line(self, line: bool, color: u32) -> Self {
+        if line {
+            self.border_t_1().border_color(rgba(color))
+        } else {
+            self
+        }
     }
 }
 

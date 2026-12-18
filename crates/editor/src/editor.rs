@@ -154,7 +154,42 @@ impl Editor {
         if restick {
             self.sticky_reset();
         }
-        if self.options.tab_size != tab_size {
+        self.tab_size_changed(tab_size);
+    }
+
+    /// The settings as configured, before the text's own indentation.
+    pub fn settings(&self) -> &EditorOptions {
+        &self.settings
+    }
+
+    /// `model.updateOptions` of the indentation pickers: a tab size for this text, and with
+    /// `insert_spaces` also whether to indent with spaces, one tab wide. It lasts until the
+    /// settings for indentation change.
+    pub fn set_indentation(&mut self, tab_size: usize, insert_spaces: Option<bool>) {
+        let before = self.options.tab_size;
+        self.options.tab_size = tab_size;
+        if let Some(insert_spaces) = insert_spaces {
+            self.options.indent_size = Some(tab_size);
+            self.options.insert_spaces = insert_spaces;
+        }
+        self.tab_size_changed(before);
+    }
+
+    /// `editor.action.detectIndentation`: the indentation of the text, the settings where it
+    /// tells nothing.
+    pub fn detect_indentation(&mut self) {
+        let before = self.options.tab_size;
+        (self.options.tab_size, self.options.insert_spaces) = guess_indentation(
+            self.buffer(),
+            self.settings.tab_size,
+            self.settings.insert_spaces,
+        );
+        self.options.indent_size = None;
+        self.tab_size_changed(before);
+    }
+
+    fn tab_size_changed(&mut self, before: usize) {
+        if self.options.tab_size != before {
             // The indentation's scopes are measured in tabs.
             self.sticky_tab_size_changed();
             // The guides measure indentation in tabs.

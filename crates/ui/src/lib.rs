@@ -29,6 +29,7 @@ mod sashes;
 mod scroll_test;
 mod shell;
 mod status_bar;
+mod status_pickers;
 mod tab_bar;
 mod text_field;
 mod title_bar;

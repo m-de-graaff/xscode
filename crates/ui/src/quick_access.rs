@@ -13,6 +13,12 @@ use crate::shell::Shell;
 pub enum Purpose {
     /// Go to Line, and the view to give back on Escape.
     GoToLine(ViewState),
+    /// The end of line item.
+    Eol,
+    /// The indentation item, and the tab size it asks next: with spaces, tabs, or the display
+    /// size alone.
+    Indentation,
+    TabSize(Option<bool>),
 }
 
 pub struct QuickInput {
@@ -69,7 +75,12 @@ impl Shell {
                 let text = text.clone();
                 self.go_to_line_changed(&text, cx);
             }
-            (QuickEvent::Accepted, Purpose::GoToLine(_)) => self.go_to_line_accepted(window, cx),
+            (QuickEvent::Accepted(_), Purpose::GoToLine(_)) => self.go_to_line_accepted(window, cx),
+            (QuickEvent::Accepted(Some(index)), _) => {
+                let index = *index;
+                self.status_pick_accepted(index, window, cx);
+            }
+            (QuickEvent::Accepted(None) | QuickEvent::Changed(_), _) => {}
             (QuickEvent::Hidden, _) => self.close_quick_pick(true, window, cx),
         }
     }
