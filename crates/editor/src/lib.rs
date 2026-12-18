@@ -11,6 +11,7 @@ mod edit;
 mod editor;
 mod find;
 mod guess;
+mod highlighting;
 mod indent;
 mod layout;
 mod motion;
