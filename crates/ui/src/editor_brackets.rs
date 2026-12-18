@@ -234,11 +234,73 @@ mod tests {
     fn brackets_at_the_cursor_are_boxed_only_with_the_focus(cx: &mut TestAppContext) {
         let (view, cx) = rust("a(b)", cx);
         cx.simulate_keystrokes("right");
-        let matching =
-            |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).matching_brackets().len());
-        assert_eq!(matching(cx), 1);
+        let boxes =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).bracket_boxes().len());
+        assert_eq!(boxes(cx), 2);
         cx.deactivate_window();
-        assert_eq!(matching(cx), 0);
+        assert_eq!(boxes(cx), 0);
+    }
+
+    /// A bracket on a line hidden by a fold gets no box, as VS Code draws no decoration there; its
+    /// match keeps one.
+    #[gpui::test]
+    fn brackets_on_hidden_lines_are_not_boxed(cx: &mut TestAppContext) {
+        let (view, cx) = rust("fn f() { g(\n    1)\n    ;\n}", cx);
+        view.update(cx, |view, cx| {
+            let at = buffer::Position::new(1, 11);
+            view.editor
+                .set_selections(&[buffer::Selection::new(at, at)]);
+            view.editor.refresh_folds();
+            view.editor.toggle_folds_at(&[1]);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let (hidden, boxes) = cx.update(|_, cx| {
+            let view = view.read(cx);
+            (view.editor.hidden_ranges(), view.bracket_boxes())
+        });
+        // The `)` of `g(` is on the hidden line 2.
+        assert_eq!(hidden, [(2, 3)]);
+        assert_eq!(boxes, [buffer::Range::new(1, 11, 1, 12)]);
+    }
+
+    /// Each language of the comparison with VS Code, with the palette: no panic, brackets colored
+    /// in each, and none unexpected in text that is valid.
+    #[gpui::test]
+    fn every_language_colors_its_brackets(cx: &mut TestAppContext) {
+        let samples = [
+            (
+                Language::Rust,
+                include_str!("../../editor/src/bracket_pairs.rs"),
+            ),
+            (
+                Language::TypeScript,
+                "export function f<T>(a: T[]): Map<string, T> {\n    return new Map([[`${a}`, a[0]]]);\n}\n",
+            ),
+            (
+                Language::Tsx,
+                "const e = <div title=\"(x)\">{items.map((i) => <b key={i}>{i}</b>)}</div>;\n",
+            ),
+            (
+                Language::JavaScript,
+                "const { a } = require('./b');\nconst t = `${[1, 2]}`; // }\n",
+            ),
+            (Language::Json, "{\"a\": [1, {\"b\": \"]\"}], \"c\": {}}\n"),
+        ];
+        let colors = Colors::palette();
+        for (language, text) in samples {
+            let (view, cx) = open(text, cx);
+            view.update(cx, |view, cx| view.set_language(Some(language), cx));
+            cx.run_until_parked();
+            let lines = text.lines().count();
+            let colored = cx.update(|_, cx| view.read(cx).bracket_colors(1..lines + 1, &colors));
+            let all: Vec<u32> = colored.iter().flatten().map(|(_, color)| *color).collect();
+            assert!(!all.is_empty(), "{language:?}: no brackets colored");
+            assert!(
+                !all.contains(&EDITOR_BRACKET_UNEXPECTED),
+                "{language:?}: an unexpected bracket"
+            );
+        }
     }
 
     #[test]

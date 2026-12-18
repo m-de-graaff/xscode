@@ -360,11 +360,7 @@ impl EditorView {
                 .map(|range| (range, colors.range_highlight)),
         );
         let bracket_colors = self.bracket_colors(lines_in_view.clone(), &colors);
-        let bracket_boxes: Vec<_> = self
-            .matching_brackets()
-            .iter()
-            .flat_map(|(open, close)| [to_rows(open), to_rows(close)])
-            .collect();
+        let bracket_boxes: Vec<_> = self.bracket_boxes().iter().map(to_rows).collect();
         let options = self.editor.options();
         let bracket_guides = if options.bracket_pair_guides == BracketGuides::Off {
             Vec::new()
@@ -685,13 +681,17 @@ impl EditorView {
     }
 
     /// The brackets to box: those at the cursors and their matches, while the editor or its find
-    /// widget has the focus.
-    pub(crate) fn matching_brackets(&self) -> Vec<(Range, Range)> {
-        if self.widget_focused {
-            self.editor.matching_brackets()
-        } else {
-            Vec::new()
+    /// widget has the focus. None on a line a fold hides, as VS Code draws no decoration there.
+    pub(crate) fn bracket_boxes(&self) -> Vec<Range> {
+        if !self.widget_focused {
+            return Vec::new();
         }
+        self.editor
+            .matching_brackets()
+            .into_iter()
+            .flat_map(|(open, close)| [open, close])
+            .filter(|bracket| !self.editor.is_hidden(bracket.start.line))
+            .collect()
     }
 
     /// How far a place in the rows is from the start of its row, and the width of that row.
