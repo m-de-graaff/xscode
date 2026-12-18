@@ -307,7 +307,7 @@ impl EditorView {
         };
         // The matches change with the text; search again before they are drawn.
         self.editor.refresh_find();
-        let colored = self.editor.syntax_highlights(lines_in_view.clone());
+        let colored = self.editor.shown_syntax_highlights(lines_in_view.clone());
         // A range from the row it starts in to the row it ends in.
         let to_rows = |range: &Range| {
             let start = self.editor.to_view(range.start, Affinity::Right);
@@ -1118,6 +1118,8 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
 
     let (target, pressable) = (view.clone(), bars.clone());
     let down_targets = fold_targets.clone();
+    // A fold target counts only where this editor is under the mouse, not something over it.
+    let (gutter, gutter_up, text_up) = (margin.clone(), margin.clone(), text.clone());
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         let left = event.button == MouseButton::Left;
         if phase != DispatchPhase::Bubble || !(left || event.button == MouseButton::Middle) {
@@ -1130,7 +1132,8 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
             Some(bar) if left => view.start_drag(bar, event.position, cx),
             Some(_) => {}
             // A chevron takes the click; the "⋯" is text too.
-            None if view.press_fold(&targets, event.position) => {}
+            None if (gutter.is_hovered(window) || text.is_hovered(window))
+                && view.press_fold(&targets, event.position) => {}
             None if on_numbers || text.is_hovered(window) => {
                 view.press(event, on_numbers, window, cx);
             }
@@ -1166,16 +1169,21 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
     });
 
     let target = view.clone();
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase == DispatchPhase::Bubble {
+            let over = gutter_up.is_hovered(window) || text_up.is_hovered(window);
             target.update(cx, |view, cx| {
-                view.release_fold(
-                    &fold_targets,
-                    event.position,
-                    event.button,
-                    event.modifiers,
-                    cx,
-                );
+                if over {
+                    view.release_fold(
+                        &fold_targets,
+                        event.position,
+                        event.button,
+                        event.modifiers,
+                        cx,
+                    );
+                } else {
+                    view.fold_press = None;
+                }
                 view.release(event.button);
                 if event.button == MouseButton::Left {
                     view.end_drag(cx);
