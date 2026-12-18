@@ -283,3 +283,60 @@ fn json_properties_and_items() {
         ]
     );
 }
+
+/// A comment before the value, as at the top of `keybindings.json`, is not the value.
+#[test]
+fn json_after_a_leading_comment() {
+    let found = outline(
+        Language::Json,
+        &[
+            "// Place your key bindings in this file",
+            "[",
+            "  {",
+            "    \"key\": \"f1\"",
+            "  }",
+            "]",
+        ],
+    );
+    assert_eq!(found, ["3: { (3-5)", "  4: \"key\": \"f1\" (4-4)"]);
+}
+
+/// A tree far deeper than any written by hand, as a generated bundle's long `a + b + ...` chain
+/// or a macro's nesting, is walked without running out of stack: the symbols below a depth no
+/// written code reaches are left out. The stack is std's default, which GPUI's background threads get.
+#[test]
+fn a_very_deep_tree_does_not_overflow_the_stack() {
+    let terms = vec!["a"; 20_000].join(" + ");
+    let cases = [
+        (
+            Language::JavaScript,
+            format!("const x = {terms};\nfunction f() {{\n}}"),
+        ),
+        (
+            Language::Rust,
+            format!("fn x() {{ {terms}; }}\nfn f() {{\n}}"),
+        ),
+        (
+            Language::Json,
+            format!(
+                "[{}1{},\n{{\n\"f\": 1}}]",
+                "[".repeat(20_000),
+                "]".repeat(20_000)
+            ),
+        ),
+    ];
+    for (language, text) in cases {
+        let found = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || outline(language, &text.lines().collect::<Vec<_>>()))
+            .expect("a thread")
+            .join()
+            .expect("no stack overflow");
+        assert!(
+            found
+                .iter()
+                .any(|s| s.starts_with("2: ") && s.ends_with("(2-3)")),
+            "{language:?}: {found:?}"
+        );
+    }
+}

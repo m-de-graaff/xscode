@@ -11,6 +11,8 @@
 //! - JSON as vscode-json-languageservice's `findDocumentSymbols2` (MIT, Copyright (c) Microsoft
 //!   Corporation).
 
+use std::cell::Cell;
+
 use buffer::TextBuffer;
 use tree_sitter::Node;
 
@@ -32,24 +34,34 @@ pub struct Symbol {
 /// The most symbols of a JSON text: the `json.maxItemsComputed` default.
 const MAX_JSON_SYMBOLS: usize = 5000;
 
+/// How deep the walks go into the tree. Each level is a call, so a tree as deep as a generated
+/// bundle's long `a + b + ...` chain would overflow the stack of the thread the outline is found
+/// on; no code written by hand nests this deep, and what is below is left out.
+const MAX_DEPTH: usize = 256;
+
 impl Snapshot {
     /// The symbols of the text the tree was parsed from.
     pub fn outline(&self, buffer: &TextBuffer) -> Vec<Symbol> {
         let root = self.tree.root_node();
         let mut symbols = Vec::new();
         match self.language {
-            Language::Rust => rust_children(root, buffer, &mut symbols),
+            Language::Rust => rust_children(root, buffer, &mut symbols, 0),
             Language::TypeScript | Language::Tsx | Language::JavaScript => {
                 let mut items = Vec::new();
-                Navtree { buffer }.children(root, &mut items);
+                Navtree {
+                    buffer,
+                    depth: Cell::new(0),
+                }
+                .children(root, &mut items);
                 for item in items {
                     item.into_symbols(&mut symbols);
                 }
             }
             Language::Json => {
                 let mut left = MAX_JSON_SYMBOLS;
-                if let Some(value) = root.named_child(0) {
-                    json_children(value, &mut symbols, &mut left);
+                // Comments around the value are named children of the root too.
+                if let Some(value) = named_children(root).find(|node| node.kind() != "comment") {
+                    json_children(value, &mut symbols, &mut left, 0);
                 }
             }
         }
@@ -101,22 +113,28 @@ fn rust_name<'tree>(node: Node<'tree>, buffer: &TextBuffer) -> Option<Node<'tree
     }
 }
 
-fn rust_children(node: Node, buffer: &TextBuffer, out: &mut Vec<Symbol>) {
+fn rust_children(node: Node, buffer: &TextBuffer, out: &mut Vec<Symbol>, depth: usize) {
+    if depth == MAX_DEPTH {
+        return;
+    }
     for child in named_children(node) {
         match rust_name(child, buffer) {
             Some(name) => {
                 let mut children = Vec::new();
-                rust_children(child, buffer, &mut children);
+                rust_children(child, buffer, &mut children, depth + 1);
                 out.push(symbol(child, name, children));
             }
-            None => rust_children(child, buffer, out),
+            None => rust_children(child, buffer, out, depth + 1),
         }
     }
 }
 
 // JSON: `findDocumentSymbols2`.
 
-fn json_children(value: Node, out: &mut Vec<Symbol>, left: &mut usize) {
+fn json_children(value: Node, out: &mut Vec<Symbol>, left: &mut usize, depth: usize) {
+    if depth == MAX_DEPTH {
+        return;
+    }
     let entries: Vec<(Node, Node, Option<Node>)> = match value.kind() {
         // Each item, named by its index.
         "array" => named_children(value)
@@ -141,7 +159,7 @@ fn json_children(value: Node, out: &mut Vec<Symbol>, left: &mut usize) {
         *left -= 1;
         let mut children = Vec::new();
         if let Some(value) = value {
-            json_children(value, &mut children, left);
+            json_children(value, &mut children, left, depth + 1);
         }
         out.push(symbol(node, name, children));
     }
@@ -204,6 +222,8 @@ fn first_line(node: Node) -> usize {
 
 struct Navtree<'a> {
     buffer: &'a TextBuffer,
+    /// How deep `add` is: up to `MAX_DEPTH`.
+    depth: Cell<usize>,
 }
 
 /// The nodes TypeScript makes a `FunctionExpression`, `ArrowFunction` or `ClassExpression` of.
@@ -345,6 +365,16 @@ impl<'a> Navtree<'a> {
     }
 
     fn add(&self, node: Node<'a>, out: &mut Vec<Item<'a>>) {
+        let depth = self.depth.get();
+        if depth == MAX_DEPTH {
+            return;
+        }
+        self.depth.set(depth + 1);
+        self.add_node(node, out);
+        self.depth.set(depth);
+    }
+
+    fn add_node(&self, node: Node<'a>, out: &mut Vec<Item<'a>>) {
         let name = node.child_by_field_name("name");
         match node.kind() {
             "comment" => {}
