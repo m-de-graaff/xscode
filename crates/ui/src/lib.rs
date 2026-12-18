@@ -30,6 +30,7 @@ mod title_bar;
 mod user_files;
 mod window_icon;
 mod window_state;
+mod workbench_layout;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

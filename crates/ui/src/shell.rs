@@ -17,10 +17,12 @@ use crate::activity_bar::{self, ActivityItem};
 use crate::cards::{self, CardColors};
 use crate::explorer::{Explorer, OpenFile};
 use crate::files::Document;
+use crate::icons;
 use crate::keymap::{self, RunCommand};
 use crate::layout::{LayoutInput, PanelInput, Side, default_panel_size, default_side_bar_width};
 use crate::panel::{self, PanelAction};
 use crate::tab_bar::{self, TabInfo};
+use crate::title_bar;
 use crate::user_files::UserFiles;
 use crate::{WINDOW_TITLE, window_state};
 
@@ -53,7 +55,7 @@ pub struct Shell {
     /// Where unsaved text is backed up. `None` without a user data folder of this app's own.
     pub backups: Option<Backups>,
     /// Has the focus when no editor is open, so that keys work.
-    focus: FocusHandle,
+    pub focus: FocusHandle,
     /// The folder of the open file, in the side bar.
     pub explorer: Entity<Explorer>,
     /// What is shown, where and how big.
@@ -97,6 +99,7 @@ impl Shell {
         });
         // Windows ends the session with the window open.
         cx.on_app_quit(|shell, cx| {
+            shell.save_layout();
             shell.back_up_now(cx);
             async {}
         })
@@ -108,10 +111,20 @@ impl Shell {
             shell.open_existing(path.clone(), window, cx);
         })
         .detach();
+        let layout = store
+            .as_ref()
+            .map(|store| {
+                store.load_layout().unwrap_or_else(|err| {
+                    eprintln!("could not read the layout: {err}");
+                    LayoutState::default()
+                })
+            })
+            .unwrap_or_default();
         Self {
             explorer,
-            layout: LayoutState::default(),
-            panel_maximized: false,
+            // A panel that was maximized when it was last shown opens so again.
+            panel_maximized: !layout.panel_hidden && layout.panel_was_last_maximized,
+            layout,
             backend,
             settings: Settings::default(),
             user_files: None,
@@ -131,6 +144,7 @@ impl Shell {
         if let Some(store) = &self.store {
             window_state::save(window, cx, store);
         }
+        self.save_layout();
     }
 }
 
@@ -194,11 +208,33 @@ impl Render for Shell {
         } else {
             colors.shell_inactive_bg
         };
-        let title_bar = crate::title_bar::title_bar(self.title.clone(), &colors, window);
+        let side_bar_icon = match (self.settings.workbench.side_bar_location, parts.side_bar) {
+            (SideBarLocation::Left, Some(_)) => icons::PANEL_LEFT,
+            (SideBarLocation::Left, None) => icons::PANEL_LEFT_OFF,
+            (SideBarLocation::Right, Some(_)) => icons::PANEL_RIGHT,
+            (SideBarLocation::Right, None) => icons::PANEL_RIGHT_OFF,
+        };
+        let panel_icon = if parts.panel.is_some() {
+            icons::PANEL_BOTTOM
+        } else {
+            icons::PANEL_BOTTOM_OFF
+        };
+        let controls = vec![
+            title_bar::layout_control("layout-toggle-side-bar", side_bar_icon, &colors, window)
+                .on_click(cx.listener(|shell, _, window, cx| shell.toggle_side_bar(window, cx))),
+            title_bar::layout_control("layout-toggle-panel", panel_icon, &colors, window)
+                .on_click(cx.listener(|shell, _, window, cx| shell.toggle_panel(window, cx))),
+        ];
+        let title_bar = title_bar::title_bar(self.title.clone(), controls, &colors, window);
         let activity_bar = parts.activity_bar.map(|bounds| {
             let explorer =
-                activity_bar::item(ActivityItem::Explorer, parts.side_bar.is_some(), &colors);
-            let manage = activity_bar::item(ActivityItem::Manage, false, &colors);
+                activity_bar::item(ActivityItem::Explorer, parts.side_bar.is_some(), &colors)
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.click_explorer_item(window, cx);
+                    }));
+            // VS Code's Manage opens a menu; here it opens the settings.
+            let manage = activity_bar::item(ActivityItem::Manage, false, &colors)
+                .on_click(cx.listener(|shell, _, window, cx| shell.open_settings(window, cx)));
             let card_bg = if window.is_window_active() {
                 colors.activity_bar_bg
             } else {
@@ -263,8 +299,11 @@ impl Render for Shell {
         let panel = parts.panel.map(|bounds| {
             let maximized = self.panel_maximized;
             let buttons = vec![
-                panel::button(PanelAction::Maximize, maximized, &colors),
-                panel::button(PanelAction::Close, maximized, &colors),
+                panel::button(PanelAction::Maximize, maximized, &colors).on_click(
+                    cx.listener(|shell, _, window, cx| shell.toggle_maximized_panel(window, cx)),
+                ),
+                panel::button(PanelAction::Close, maximized, &colors)
+                    .on_click(cx.listener(|shell, _, window, cx| shell.close_panel(window, cx))),
             ];
             cards::card(
                 &bounds,
@@ -418,7 +457,8 @@ mod tests {
             assert_eq!(bounds(cx, name).size.width, px(46.0), "{name}");
         }
         assert_eq!(bounds(cx, "title-drag").origin.x, px(0.0));
-        assert_eq!(bounds(cx, "title-drag").size.width, px(1062.0));
+        // Less the two layout controls, 22 px each, 4 px apart and 4 px before the buttons.
+        assert_eq!(bounds(cx, "title-drag").size.width, px(1010.0));
         assert_eq!(bounds(cx, "title-bar"), rect(0.0, 0.0, 1200.0, 35.0));
     }
 

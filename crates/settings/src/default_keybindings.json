@@ -129,5 +129,9 @@
     { "key": "ctrl+s", "command": "workbench.action.files.save" },
     { "key": "ctrl+shift+s", "command": "workbench.action.files.saveAs" },
     { "key": "ctrl+k ctrl+s", "command": "workbench.action.openGlobalKeybindings" },
-    { "key": "ctrl+,", "command": "workbench.action.openSettings" }
+    { "key": "ctrl+,", "command": "workbench.action.openSettings" },
+    { "key": "ctrl+b", "command": "workbench.action.toggleSidebarVisibility" },
+    { "key": "ctrl+shift+e", "command": "workbench.view.explorer" },
+    { "key": "ctrl+0", "command": "workbench.action.focusSideBar" },
+    { "key": "ctrl+j", "command": "workbench.action.togglePanel" }
 ]

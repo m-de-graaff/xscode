@@ -160,6 +160,8 @@ impl Shell {
         if auto_save_on {
             self.auto_save(window, cx);
         }
+        // The layout follows some of them.
+        cx.notify();
     }
 
     /// `editor.action.toggleStickyScroll`: turns sticky scroll on or off in the user's settings.
