@@ -23,6 +23,9 @@ pub(crate) struct Folding {
     running: Option<u64>,
     /// The imports were folded once, with `editor.foldingImportsByDefault`.
     imports_folded: bool,
+    /// Goes up when the language or the folding options change: the ranges of a job started
+    /// before are not taken.
+    generation: u64,
 }
 
 /// Finds the foldable ranges of a snapshot of the text. Runs on any thread.
@@ -34,12 +37,14 @@ pub struct FoldJob {
     tab_size: usize,
     markers: Option<FoldMarkers>,
     limit: usize,
+    generation: u64,
 }
 
 /// The ranges a [`FoldJob`] found, for [`Editor::folds_found`].
 #[derive(Debug)]
 pub struct FoundFolds {
     version: u64,
+    generation: u64,
     ranges: Vec<FoldRange>,
 }
 
@@ -80,6 +85,7 @@ impl FoldJob {
         };
         FoundFolds {
             version: self.version,
+            generation: self.generation,
             ranges,
         }
     }
@@ -180,6 +186,7 @@ impl Editor {
             tab_size: self.tab_size(),
             markers: markers_of(self.language()),
             limit: self.options().folding_maximum_regions,
+            generation: self.folding.generation,
         })
     }
 
@@ -195,6 +202,10 @@ impl Editor {
     /// cursor starts inside one that changed. When the text changed meanwhile, they are found
     /// again.
     pub fn folds_found(&mut self, found: FoundFolds) {
+        if found.generation != self.folding.generation {
+            // Found with the options or the language from before; another job may be running.
+            return;
+        }
         self.folding.running = None;
         if found.version != self.version() || !self.folding_on() {
             return;
@@ -224,6 +235,7 @@ impl Editor {
         let line_count = self.buffer().line_count();
         let merged = FoldRegions::sanitize_and_merge(&ranges, &kept, line_count, &starts);
         self.set_fold_regions(FoldRegions::new(merged));
+        self.adjust_hidden_selections();
     }
 
     /// The text changed: the ranges move with it until they are found again.
@@ -251,7 +263,14 @@ impl Editor {
                 })
             })
             .collect();
-        let merged = FoldRegions::sanitize_and_merge(&[], &ranges, line_count, &[]);
+        // The merge drops ranges that no longer nest; it marks folded ranges of the provider as
+        // recovered, which these are not: they keep where they came from.
+        let mut merged = FoldRegions::sanitize_and_merge(&[], &ranges, line_count, &[]);
+        for range in &mut merged {
+            if let Some(before) = ranges.iter().find(|before| before.start == range.start) {
+                range.source = before.source;
+            }
+        }
         self.set_fold_regions(FoldRegions::new(merged));
     }
 
@@ -265,6 +284,7 @@ impl Editor {
     pub(crate) fn folding_options_changed(&mut self) {
         self.folding = Folding {
             stale: self.folding_on(),
+            generation: self.folding.generation + 1,
             ..Folding::default()
         };
         self.update_hidden();
@@ -289,11 +309,11 @@ impl Editor {
         self.view.set_hidden(&hidden);
     }
 
-    /// The line each selection starts on: the anchor's, as `selectionStartLineNumber`.
+    /// The first line of each selection, whichever way it was made, as `toSelectedLines`.
     fn selection_start_lines(&self) -> Vec<usize> {
         self.selections()
             .iter()
-            .map(|selection| selection.anchor.line)
+            .map(|selection| selection.range().start.line)
             .collect()
     }
 
@@ -355,7 +375,9 @@ impl Editor {
             return false;
         }
         let mut toggle = Vec::new();
-        for line in self.selection_start_lines() {
+        // `selectionStartLineNumber`: the anchor's line.
+        let anchors: Vec<usize> = self.selections().iter().map(|s| s.anchor.line).collect();
+        for line in anchors {
             if self.is_hidden(line) {
                 toggle
                     .extend(self.ranges_at(line, |range, _| range.collapsed && line > range.start));
@@ -803,6 +825,7 @@ impl Editor {
     /// Replaces the ranges, as they are: `updatePost`.
     pub fn set_fold_ranges(&mut self, ranges: Vec<FoldRange>) {
         self.set_fold_regions(FoldRegions::new(ranges));
+        self.adjust_hidden_selections();
     }
 
     /// `toggleCollapseState` of the innermost range at each line.

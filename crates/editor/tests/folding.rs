@@ -837,3 +837,102 @@ fn create_and_remove_a_range_from_a_selection() {
     editor.refresh_folds();
     assert_eq!(editor.fold_range_at(2).unwrap().end, 5);
 }
+
+#[test]
+fn ranges_found_before_the_strategy_changed_are_dropped() {
+    let mut editor = open_rust(REGIONS);
+    editor.edit(&[Edit::new(Range::new(9, 2, 9, 2), "\n")]);
+    while let Some(job) = editor.parse_job() {
+        editor.parsed(job.run());
+    }
+    let job = editor.fold_job().expect("a job for the edit");
+    let mut options = editor.options().clone();
+    options.folding_strategy = FoldingStrategy::Indentation;
+    editor.set_options(options);
+    editor.folds_found(job.run());
+    // The ranges by syntax are not taken, and those by indentation are found.
+    assert!(editor.folds_stale());
+    editor.refresh_folds();
+    assert_ranges(&editor, &[r(1, 4), r(5, 6), r(7, 8)]);
+}
+
+#[test]
+fn ranges_that_get_folded_when_found_move_the_cursors_out() {
+    // `onHiddenRangesChanges` adjusts the selections whatever hid the lines.
+    let options = EditorOptions {
+        folding_imports_by_default: true,
+        ..EditorOptions::default()
+    };
+    let mut editor = open_with(
+        &["use a::b;", "use c::d;", "use e::f;", "fn g() {}"],
+        options,
+    );
+    editor.set_language(Some(Language::Rust));
+    editor.set_selections(&[cur(3, 2)]);
+    while let Some(job) = editor.parse_job() {
+        editor.parsed(job.run());
+    }
+    editor.refresh_folds();
+    assert_eq!(editor.hidden_ranges(), [(2, 3)]);
+    assert_eq!(editor.selections(), [cur(1, 10)]);
+}
+
+#[test]
+fn cursor_undo_into_folded_lines_unfolds_them() {
+    let mut editor = open(SEVEN);
+    editor.set_selections(&[cur(4, 3)]);
+    editor.move_cursors(Motion::Up, false);
+    editor.move_cursors(Motion::Up, false);
+    editor.toggle_folds_at(&[2]);
+    assert_eq!(editor.hidden_ranges(), [(3, 5)]);
+    editor.cursor_undo();
+    assert_eq!(editor.selections(), [cur(3, 3)]);
+    assert_eq!(editor.hidden_ranges(), []);
+}
+
+#[test]
+fn a_selection_that_starts_in_a_folded_range_opens_it_when_found_again() {
+    // `toSelectedLines` takes the first line of each selection, whichever way it was made.
+    let mut editor = open(SEVEN);
+    editor.toggle_folds_at(&[2]);
+    editor.set_selections(&[common::sel(7, 2, 3, 1)]);
+    assert_eq!(editor.hidden_ranges(), [(3, 5)]);
+    editor.edit(&[Edit::new(Range::new(7, 2, 7, 2), " ")]);
+    editor.refresh_folds();
+    assert_eq!(editor.hidden_ranges(), []);
+}
+
+#[test]
+fn down_from_the_last_row_stays_out_of_a_fold_at_the_end() {
+    let mut editor = open(&["a", "b", "  c", "  d"]);
+    editor.toggle_folds_at(&[2]);
+    assert_eq!(editor.hidden_ranges(), [(3, 4)]);
+    editor.set_selections(&[cur(2, 1)]);
+    editor.move_cursors(Motion::Down, false);
+    assert_eq!(editor.selections(), [cur(2, 2)]);
+    assert_eq!(editor.hidden_ranges(), [(3, 4)]);
+}
+
+#[test]
+fn edits_keep_where_a_range_came_from() {
+    let mut editor = open(SEVEN);
+    editor.toggle_folds_at(&[3]);
+    editor.edit(&[Edit::new(Range::new(1, 1, 1, 1), "// one\n")]);
+    assert_eq!(
+        editor.fold_range_at(4).unwrap().source,
+        FoldSource::Provider
+    );
+    // So it is no manual range to remove.
+    editor.remove_manual_folds_in(&[empty(4, 1)]);
+    assert_eq!(editor.hidden_ranges(), [(5, 5)]);
+}
+
+#[test]
+fn hidden_lines_are_not_highlighted() {
+    let mut editor = open_rust(&["fn f() {", "    let a = 1;", "    let b = 2;", "}"]);
+    editor.toggle_folds_at(&[1]);
+    let colors = editor.shown_syntax_highlights(1..5);
+    assert_eq!(colors.len(), 4);
+    assert!(!colors[0].is_empty());
+    assert!(colors[1].is_empty() && colors[2].is_empty());
+}

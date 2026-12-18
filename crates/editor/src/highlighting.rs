@@ -51,6 +51,31 @@ impl Editor {
         }
     }
 
+    /// The colors of `lines` as [`Editor::syntax_highlights`], but none for lines that folding
+    /// hides: those are not drawn, and a folded range can hold most of the text.
+    pub fn shown_syntax_highlights(&self, lines: Range<usize>) -> Vec<Vec<Span>> {
+        let mut colors = vec![Vec::new(); lines.len()];
+        let mut line = lines.start;
+        while line < lines.end {
+            match self.view.hidden_range(line) {
+                Some((_, end)) => line = end + 1,
+                None => {
+                    // To the next hidden line, or the end.
+                    let mut shown_end = line + 1;
+                    while shown_end < lines.end && self.view.hidden_range(shown_end).is_none() {
+                        shown_end += 1;
+                    }
+                    let found = self.syntax_highlights(line..shown_end);
+                    for (offset, spans) in found.into_iter().enumerate() {
+                        colors[line - lines.start + offset] = spans;
+                    }
+                    line = shown_end;
+                }
+            }
+        }
+        colors
+    }
+
     /// The text changed by `edits`.
     pub(crate) fn syntax_edited(&mut self, edits: &[AppliedEdit]) {
         if let Some(syntax) = &mut self.syntax {

@@ -167,9 +167,10 @@ impl Editor {
         } else {
             here.row.checked_sub(count).filter(|row| *row >= 1)
         };
-        let last = buffer.line_count();
+        // The end of the last row: the last line may be hidden.
         let edge = if down {
-            Position::new(last, buffer.line_max_column(last))
+            let last = self.view_row(rows);
+            Position::new(last.line, last.column(last.max_column()))
         } else {
             Position::new(1, 1)
         };

@@ -234,6 +234,8 @@ impl Editor {
         if let Some(cursors) = self.cursor_history.pop() {
             self.cursors.set(cursors);
             self.column_select = None;
+            // As after any move: a cursor in folded lines unfolds them.
+            self.reveal_folded_cursors();
         }
     }
 
