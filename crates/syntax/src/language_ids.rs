@@ -36,6 +36,9 @@ pub struct LanguageIds {
 /// The language id of a file that matches nothing.
 pub const UNKNOWN_LANGUAGE_ID: &str = "unknown";
 
+/// The language id of plain text, and of a new file (`modesRegistry.ts` `PLAINTEXT_LANGUAGE_ID`).
+pub const PLAINTEXT_LANGUAGE_ID: &str = "plaintext";
+
 impl LanguageIds {
     /// VS Code's own: Plain Text, then the `contributes.languages` of the extensions in its
     /// `extensions` folder, by the name of the folder.

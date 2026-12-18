@@ -257,11 +257,7 @@ impl Shell {
     ) -> Entity<EditorView> {
         let options = self.settings.editor.clone();
         let language = path.as_deref().and_then(Language::for_path);
-        // VS Code reads at most the first 1000 chars of it.
-        let first_line = (loaded.buffer.line_len(1) <= FIRST_LINE_CHARS)
-            .then(|| loaded.buffer.line(1).into_owned());
-        let named = path.clone().unwrap_or_else(|| PathBuf::from(UNTITLED));
-        let language_id = file_icons::language_id(&named, first_line.as_deref());
+        let language_id = language_id(path.as_deref(), &loaded.buffer);
         let view = cx.new(|cx| {
             let mut view = EditorView::new(loaded.buffer, options, cx);
             view.set_language(language, cx);
@@ -511,6 +507,16 @@ async fn choose_path(
     chosen.ok()?.await.ok()?.ok()?
 }
 
+/// VS Code's language of a file, from its name and first line, of which VS Code reads at most the
+/// first 1000 chars. A new file is plain text, as `files.defaultLanguage` is not set.
+fn language_id(path: Option<&Path>, buffer: &TextBuffer) -> &'static str {
+    let Some(path) = path else {
+        return syntax::PLAINTEXT_LANGUAGE_ID;
+    };
+    let first_line = (buffer.line_len(1) <= FIRST_LINE_CHARS).then(|| buffer.line(1));
+    file_icons::language_id(path, first_line.as_deref())
+}
+
 /// Writes the text as it is now. `Ok` says whether it is still the text in the editor afterwards.
 /// `None` when the window is gone.
 async fn write(
@@ -560,6 +566,11 @@ async fn write(
     };
     let saved = shell.update_in(cx, |shell, window, cx| {
         let doc = shell.document.as_mut()?;
+        let renamed = doc.path.as_deref() != Some(path);
+        if renamed {
+            // As when the file is opened under its new name.
+            doc.language_id = language_id(Some(path), doc.view.read(cx).editor.buffer());
+        }
         doc.path = Some(path.to_owned());
         doc.encoding = encoding;
         doc.on_disk = Expected::Same(stat);
@@ -567,6 +578,11 @@ async fn write(
         doc.saved_version = version;
         doc.save_failed = false;
         let saved = !doc.is_dirty(cx);
+        if renamed {
+            shell
+                .explorer
+                .update(cx, |explorer, cx| explorer.show_file(Some(path), cx));
+        }
         shell.update_title(window, cx);
         shell.text_changed(window, cx);
         shell.saved(path, window, cx);

@@ -107,6 +107,28 @@ fn a_new_file_asks_for_a_name(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_saved_under_a_name_takes_its_language_and_shows_in_the_explorer(cx: &mut TestAppContext) {
+    let (dir, _, shell, cx) = open(cx, Some(b"one"));
+    cx.simulate_keystrokes("ctrl-n");
+    cx.simulate_input("x");
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.document.as_ref().unwrap().language_id, "plaintext");
+    });
+    cx.simulate_keystrokes("ctrl-s");
+    let path = dir.path().join("build.sh");
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    cx.run_until_parked();
+    shows(&shell, cx, "build.sh", "x");
+    let explorer = shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.document.as_ref().unwrap().language_id, "shellscript");
+        shell.explorer.clone()
+    });
+    explorer.read_with(cx, |explorer, _| {
+        assert_eq!(explorer.selected(), Some(path.as_path()));
+    });
+}
+
+#[gpui::test]
 fn saving_under_another_name_leaves_the_first_file(cx: &mut TestAppContext) {
     let (dir, path, shell, cx) = open(cx, Some(b"one"));
     cx.simulate_input("x");
