@@ -147,6 +147,10 @@ const COMMANDS: &[(&str, Command)] = &[
         ),
     ),
     ("editor.action.selectHighlights", View(select_highlights)),
+    (
+        "editor.action.toggleWordWrap",
+        Edit(Editor::toggle_word_wrap, Reveal::Nothing),
+    ),
     ("editor.action.changeAll", View(select_highlights)),
     (
         "workbench.action.files.newUntitledFile",

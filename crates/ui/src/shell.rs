@@ -21,7 +21,11 @@ use crate::{WINDOW_TITLE, window_state};
 
 /// The commands that work in the open editor with the keyboard anywhere in the window: the ones
 /// whose keys have `editorIsOpen` in their when-clause.
-const OPEN_EDITOR_COMMANDS: &[&str] = &["actions.find", "editor.action.startFindReplaceAction"];
+const OPEN_EDITOR_COMMANDS: &[&str] = &[
+    "actions.find",
+    "editor.action.startFindReplaceAction",
+    "editor.action.toggleWordWrap",
+];
 
 pub struct Shell {
     pub backend: Arc<dyn Backend>,
