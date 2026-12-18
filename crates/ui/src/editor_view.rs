@@ -2,6 +2,7 @@
 //! `src/vs/editor/browser/viewParts/{viewLines,lineNumbers}` and
 //! `src/vs/editor/common/viewLayout/viewLayout.ts`.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use buffer::{Position, Range, Selection, TextBuffer};
@@ -97,6 +98,8 @@ pub struct EditorView {
     pub scroll: Scroll,
     /// The widest line drawn so far. Measuring every line of a large file would take too long.
     max_line_width: f64,
+    /// The theme the text was last drawn in, so clicks find the text where it was drawn.
+    theme: Option<Rc<Theme>>,
     drag: Option<Drag>,
     pub selecting: Option<Selecting>,
     /// Until it is done, clicks and commands do nothing: GPUI cannot tell an input method to stop,
@@ -149,6 +152,7 @@ impl EditorView {
             text_area: None,
             scroll: Scroll::default(),
             max_line_width: 0.0,
+            theme: None,
             drag: None,
             selecting: None,
             composing: None,
@@ -172,7 +176,13 @@ impl EditorView {
         cx.notify();
     }
 
-    fn prepaint(&mut self, bounds: Bounds<Pixels>, theme: &Theme, window: &mut Window) -> Frame {
+    fn prepaint(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        theme: &Rc<Theme>,
+        window: &mut Window,
+    ) -> Frame {
+        self.theme = Some(theme.clone());
         let colors = theme.colors;
         let options = self.editor.options();
         let font = self
@@ -312,7 +322,9 @@ impl EditorView {
             let spans = colored
                 .get(line.wrapping_sub(lines_in_view.start))
                 .map_or(&[][..], Vec::as_slice);
-            let Some((text, shaped)) = self.shape_row(&view_row, spans, Some(theme), window) else {
+            let Some((text, shaped)) =
+                self.shape_row(&view_row, spans, Some(theme.as_ref()), window)
+            else {
                 continue;
             };
             width = width.max(f64::from(shaped.width().as_f32()));
@@ -447,8 +459,8 @@ impl EditorView {
     }
 
     /// A row as it is drawn, and the part of its text that is: the indentation of a wrapped row
-    /// as spaces, and the part of the line in the row. `spans` color the line; the colors do not
-    /// change where things are.
+    /// as spaces, and the part of the line in the row. `spans` style the line in `theme`: a bold or
+    /// italic face can move what follows.
     pub fn shape_row(
         &self,
         row: &ViewRow,
@@ -464,8 +476,8 @@ impl EditorView {
         let language = self.editor.language();
         let style = |scope: Option<Scope>| match (theme, language, scope) {
             (Some(theme), Some(language), Some(scope)) => theme.style(language, scope),
-            (Some(theme), ..) => theme.plain(),
-            // Only where things are matters.
+            (Some(theme), language, _) => theme.plain(language),
+            // Not drawn yet.
             (None, ..) => TokenStyle::default(),
         };
         let runs = editor_syntax::runs(row, &text, display.len(), spans, tab_size, font, &style);
@@ -473,10 +485,16 @@ impl EditorView {
         Some((text, shaped))
     }
 
+    /// A row as it was drawn: a bold or italic face can be wider than the regular one.
+    pub fn shape_drawn_row(&self, row: &ViewRow, window: &Window) -> Option<(String, ShapedLine)> {
+        let spans = self.editor.syntax_highlights(row.line..row.line + 1);
+        self.shape_row(row, &spans[0], self.theme.as_deref(), window)
+    }
+
     /// How far a place in the rows is from the start of its row, and the width of that row.
     fn x_at(&self, at: ViewPosition, window: &Window) -> (f64, f64) {
         let row = self.editor.view_row(at.row);
-        let Some((text, shaped)) = self.shape_row(&row, &[], None, window) else {
+        let Some((text, shaped)) = self.shape_drawn_row(&row, window) else {
             return (0.0, 0.0);
         };
         let tab_size = self.editor.options().tab_size;

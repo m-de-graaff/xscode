@@ -84,7 +84,11 @@ impl Colors {
             title_bar_bg,
             title_bar_fg: color("titleBar.activeForeground"),
             title_bar_inactive_bg: color("titleBar.inactiveBackground"),
-            title_bar_inactive_fg: color("titleBar.inactiveForeground"),
+            // High contrast dark leaves it unset: VS Code's title then has the workbench's color.
+            title_bar_inactive_fg: theme
+                .color("titleBar.inactiveForeground")
+                .or_else(|| theme.color("foreground"))
+                .map_or(0, |color| color.0),
             title_bar_border: color("titleBar.border"),
             caption_hover_bg: if is_light(title_bar_bg) {
                 0x0000001a
@@ -144,4 +148,27 @@ impl Colors {
 fn is_light(color: u32) -> bool {
     let [r, g, b, _] = color.to_be_bytes().map(u32::from);
     (r * 299 + g * 587 + b * 114) / 1000 >= 128
+}
+
+#[cfg(test)]
+mod tests {
+    use theme::{built_in_themes, find};
+
+    use super::Colors;
+
+    #[test]
+    fn an_unset_inactive_title_is_drawn_in_the_workbench_foreground() {
+        // Dark High Contrast leaves `titleBar.inactiveForeground` unset, and VS Code's title then
+        // has the color of the workbench text.
+        let theme = find(&built_in_themes(), "Default High Contrast")
+            .unwrap()
+            .load()
+            .unwrap();
+        assert!(theme.color("titleBar.inactiveForeground").is_none());
+        let colors = Colors::new(&theme);
+        assert_eq!(
+            colors.title_bar_inactive_fg,
+            theme.color("foreground").unwrap().0
+        );
+    }
 }

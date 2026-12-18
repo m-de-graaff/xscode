@@ -79,7 +79,7 @@ impl EditorView {
     /// The view column nearest to a distance from the start of a row.
     fn column_at(&self, row: &ViewRow, x: Pixels, window: &Window) -> usize {
         let tab_size = self.editor.options().tab_size;
-        let Some((text, shaped)) = self.shape_row(row, &[], None, window) else {
+        let Some((text, shaped)) = self.shape_drawn_row(row, window) else {
             return row.min_column();
         };
         if x <= px(0.0) {

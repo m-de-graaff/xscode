@@ -126,3 +126,15 @@ fn a_long_row_with_many_parts_is_colored_quickly() {
     assert_eq!(runs.len(), 10_000);
     assert_eq!(runs.iter().map(|(len, _)| len).sum::<usize>(), text.len());
 }
+
+#[test]
+fn text_without_a_scope_has_the_style_of_the_files_root_scope() {
+    let rules = r##"{ "tokenColors": [{ "scope": "source.rust", "settings": { "foreground": "#abcdef" } }] }"##;
+    let read = |_: &str| Ok(rules.to_owned());
+    let theme =
+        theme::ColorTheme::load("Test", "Test", theme::ThemeKind::Dark, "t.json", &read).unwrap();
+    let theme = active_theme::Theme::new(&theme);
+    assert_eq!(theme.plain(Some(Language::Rust)).color, 0xabcdefff);
+    // A text without a language is not Rust.
+    assert_ne!(theme.plain(None).color, 0xabcdefff);
+}

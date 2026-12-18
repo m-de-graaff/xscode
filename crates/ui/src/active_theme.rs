@@ -44,9 +44,13 @@ impl Theme {
         }
     }
 
-    /// Text without a scope.
-    pub fn plain(&self) -> TokenStyle {
-        self.style_of(&[])
+    /// Text without a scope: in a file of a language, it still has the language's root scope,
+    /// such as `source.rust`.
+    pub fn plain(&self, language: Option<Language>) -> TokenStyle {
+        match language {
+            Some(language) => self.style(language, Scope::default()),
+            None => self.style_of(&[]),
+        }
     }
 
     /// A part of the text of a language.
