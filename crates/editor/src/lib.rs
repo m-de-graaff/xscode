@@ -1,6 +1,7 @@
 //! Editor rules that need no window: cursors, selections, typing, settings, layout, scrolling and
 //! how a line is shown. Later also find and replace, and word wrap.
 
+mod bracket_matching;
 mod bracket_pairs;
 mod clipboard;
 mod column_select;
@@ -54,8 +55,8 @@ pub use layout::{EditorLayout, LayoutInput};
 pub use motion::Motion;
 pub use options::{
     AutoFindInSelection, EditorOptions, FindOptions, FoldingStrategy, FontOptions,
-    HighlightActiveIndentation, LineNumbers, SeedSearchString, ShowFoldingControls, WordWrap,
-    WrappingStrategy,
+    HighlightActiveIndentation, LineNumbers, MatchBrackets, SeedSearchString, ShowFoldingControls,
+    WordWrap, WrappingStrategy,
 };
 pub use replace::{ReplacePattern, ReplacePiece, with_case_preserved};
 pub use scroll::{

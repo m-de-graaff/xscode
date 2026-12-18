@@ -94,6 +94,8 @@ pub struct EditorOptions {
     pub indent_guides: bool,
     /// `editor.guides.highlightActiveIndentation`.
     pub highlight_active_indentation: HighlightActiveIndentation,
+    /// `editor.matchBrackets`.
+    pub match_brackets: MatchBrackets,
 }
 
 impl Default for EditorOptions {
@@ -128,6 +130,7 @@ impl Default for EditorOptions {
             unfold_on_click_after_end_of_line: false,
             indent_guides: true,
             highlight_active_indentation: HighlightActiveIndentation::On,
+            match_brackets: MatchBrackets::Always,
         }
     }
 }
@@ -156,6 +159,16 @@ pub enum HighlightActiveIndentation {
     Off,
     On,
     /// Also where bracket pair guides are highlighted (P17).
+    Always,
+}
+
+/// `editor.matchBrackets`: which brackets are highlighted at a cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatchBrackets {
+    Never,
+    /// The pair of a bracket next to the cursor.
+    Near,
+    /// That, or else the pair around the cursor.
     Always,
 }
 

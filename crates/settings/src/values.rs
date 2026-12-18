@@ -5,7 +5,8 @@
 use buffer::Eol;
 use editor::{
     AutoFindInSelection, EditorOptions, FoldingStrategy, HighlightActiveIndentation, LineNumbers,
-    SeedSearchString, ShowFoldingControls, WordWrap, WrappingIndent, WrappingStrategy,
+    MatchBrackets, SeedSearchString, ShowFoldingControls, WordWrap, WrappingIndent,
+    WrappingStrategy,
 };
 use serde_json::{Map, Value};
 
@@ -310,6 +311,15 @@ impl Settings {
                 };
                 set(&mut editor.highlight_active_indentation, highlight);
             }
+            "editor.matchBrackets" => {
+                let mode = match value.as_str() {
+                    Some("always") => Some(MatchBrackets::Always),
+                    Some("near") => Some(MatchBrackets::Near),
+                    Some("never") => Some(MatchBrackets::Never),
+                    _ => None,
+                };
+                set(&mut editor.match_brackets, mode);
+            }
             _ => {}
         }
     }
@@ -412,6 +422,7 @@ mod tests {
             "editor.unfoldOnClickAfterEndOfLine": true,
             "editor.guides.indentation": false,
             "editor.guides.highlightActiveIndentation": "always",
+            "editor.matchBrackets": "near",
             "files.eol": "\n",
             "files.autoSave": "afterDelay",
             "files.autoSaveDelay": 500,
@@ -463,6 +474,7 @@ mod tests {
                 unfold_on_click_after_end_of_line: true,
                 indent_guides: false,
                 highlight_active_indentation: HighlightActiveIndentation::Always,
+                match_brackets: MatchBrackets::Near,
             },
             eol: Eol::Lf,
             files: FileOptions {
