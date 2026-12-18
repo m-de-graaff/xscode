@@ -12,5 +12,5 @@ pub use chord::{Chord, parse_chords};
 pub use keybindings::{Rule, default_rules, user_rules};
 pub use resolver::{Resolution, Resolver};
 pub use serde_json::Value;
-pub use values::Settings;
+pub use values::{AutoSave, FileOptions, HotExit, Settings};
 pub use when::{Context, When};
