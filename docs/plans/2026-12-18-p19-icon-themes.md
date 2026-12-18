@@ -4240,7 +4240,14 @@ Open the PR with `gh pr create`, using the `writing-commits-and-prs` skill: what
 
 ## Changes made while building
 
-(Filled in while executing.)
+- **How Tasks 1–5 got onto the branch.** They were already built and tested on `wip/p19-plan`, the commits this plan's blocks came from. At the user's choice they were cherry-picked onto `feat/p19-icon-themes` and checked again (fmt, clippy, 1027 tests), instead of being rebuilt step by step.
+- **Review (Step 1), three findings, each fixed with a test that failed first:**
+  - The Lucide theme showed the plain grey icon for almost every file in light themes: its `light` section set only `file`, which is as specific as a top-level `languageIds` rule (3) and comes later in VS Code's CSS, so it won. `scripts/lucide-icon-theme.ps1` now repeats `languageIds`, `fileExtensions` and `fileNames` in `light`, as Seti does.
+  - Save As kept the language id of the old name (an Untitled file stayed without a language), and the explorer did not move to the new file. Both now follow the new name. A new file is also `plaintext` now, as in VS Code, where it was `unknown`.
+  - A folder that could not be listed stayed empty for good: it is now listed again the next time it is opened. `LocalBackend::list` leaves out an entry it cannot read, as `diskFileSystemProvider.ts` does, rather than failing the whole folder. This last change has no test that fails first: a `read_dir` entry that fails cannot be made on purpose.
+- **Comparison with VS Code (Step 2).** VS Code 1.150.0 turns on its Modern UI experiment (`workbench.experimental.modernUI`), which restyles the side bar, the headers and the tabs. The sizes in this plan are those of the classic CSS, so VS Code was compared with `"workbench.experimental.modernUI": false`. Its profile also had `workbench.welcomePage.experimentalOnboarding: false`, `chat.disableAIFeatures: true`, the secondary side bar hidden and an editor limit of 1, so that only `lib.rs` had a tab. With vscode-icons, every icon, the row height, the indent, the header and the tab's height and positions matched VS Code to the pixel, apart from the twistie: VS Code draws it 3 px to the right (`tree.css`, `transform: translateX(3px)`). That was fixed with a test. With `null`, neither app shows icons or leaves room for them. Lucide in Dark Modern and Light Modern gives every Rust file in the sample its orange code icon. Remaining differences are decisions above: VS Code's close button on the tab, its breadcrumbs, the header's collapse chevron and the explorer's actions.
+- **No measurements (Step 3).** The user decided that benchmarks run once per milestone, not in every phase, and stopped this one. So the design document has no P19 row, and the README's performance table still shows P18's numbers.
+- **Seen, not fixed:** in captures made with `PrintWindow` after `SetWindowPos`, xscode's editor paints only the top part of the window. P18's captures show the same, so it is older than this phase.
 
 ## Self-review (2026-12-18)
 
