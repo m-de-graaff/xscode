@@ -8,8 +8,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
-    Window, div, prelude::*, px, rgba,
+    AnyElement, Context, CursorStyle, Focusable, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Pixels, Point, Window, div, prelude::*, px, rgba,
 };
 
 use crate::colors::Colors;
@@ -80,6 +80,11 @@ impl Shell {
         let Some(drag) = self.sash_drag else {
             return;
         };
+        // The button went up where the window did not see it.
+        if !event.dragging() {
+            self.end_sash_drag(cx);
+            return;
+        }
         let moved = along(event.position, drag.sash.vertical) - drag.start;
         let grown = match drag.sash.grows_toward {
             GrowDirection::Forward => moved,
@@ -88,7 +93,13 @@ impl Shell {
         let size = drag.start_size + grown;
         match drag.sash.target {
             SashTarget::SideBar => match snapped(size, SIDE_BAR_MIN_WIDTH) {
-                None => self.layout.side_bar_hidden = true,
+                None => {
+                    // The keyboard leaves it for the editor, as with Ctrl+B.
+                    if self.explorer.focus_handle(cx).contains_focused(window, cx) {
+                        self.focus_editor(window, cx);
+                    }
+                    self.layout.side_bar_hidden = true;
+                }
                 Some(width) => {
                     self.layout.side_bar_hidden = false;
                     self.layout.side_bar_width = Some(width);
@@ -120,6 +131,14 @@ impl Shell {
         cx.notify();
     }
 
+    /// The button is up: the size the part was dragged to is kept.
+    fn end_sash_drag(&mut self, cx: &mut Context<Self>) {
+        if self.sash_drag.take().is_some() {
+            self.save_layout();
+        }
+        cx.notify();
+    }
+
     fn set_panel_size(&mut self, size: f32, beside: bool) {
         if beside {
             self.layout.panel_width = Some(size);
@@ -147,6 +166,7 @@ impl Shell {
                 );
             }
         }
+        self.save_layout();
     }
 
     /// The mouse came onto a sash or left it: after a while on it, it shows.
@@ -201,10 +221,7 @@ impl Shell {
                     }))
                     .on_mouse_up(
                         MouseButton::Left,
-                        cx.listener(|shell, _, _, cx| {
-                            shell.sash_drag = None;
-                            cx.notify();
-                        }),
+                        cx.listener(|shell, _, _, cx| shell.end_sash_drag(cx)),
                     )
                     .into_any_element(),
             );
@@ -295,9 +312,11 @@ fn cursor(vertical: bool) -> CursorStyle {
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
     use std::sync::Arc;
 
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, size};
+    use state::StateStore;
 
     use super::*;
 
@@ -388,6 +407,79 @@ mod tests {
         cx.run_until_parked();
         let kept = shell.read_with(cx, |shell, _| shell.layout.panel_height);
         assert_eq!(kept, Some(320.0));
+    }
+
+    #[gpui::test]
+    fn a_drag_ends_when_the_button_is_up_elsewhere(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        let sash = cx.debug_bounds("sash-side-bar").unwrap();
+        cx.simulate_mouse_down(sash.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(
+            sash.center() + point(px(50.0), px(0.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(width(cx, "side-bar"), Some(350.0));
+        // The button went up outside the window; the mouse comes back with no button down.
+        cx.simulate_mouse_move(
+            sash.center() + point(px(150.0), px(0.0)),
+            None,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(width(cx, "side-bar"), Some(350.0));
+        assert!(shell.read_with(cx, |shell, _| shell.sash_drag.is_none()));
+        assert!(cx.debug_bounds("sash-drag").is_none());
+    }
+
+    #[gpui::test]
+    fn a_side_bar_dragged_shut_gives_the_keyboard_to_the_editor(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show_explorer(window, cx)));
+        cx.run_until_parked();
+        let sash = cx.debug_bounds("sash-side-bar").unwrap();
+        drag(cx, sash.center(), sash.center() - point(px(300.0), px(0.0)));
+        assert_eq!(width(cx, "side-bar"), None);
+        let in_explorer = cx.update(|window, cx| {
+            let explorer = shell.read(cx).explorer.focus_handle(cx);
+            explorer.contains_focused(window, cx)
+        });
+        assert!(!in_explorer);
+        let in_shell = cx.update(|window, cx| shell.read(cx).focus.is_focused(window));
+        assert!(in_shell);
+    }
+
+    #[gpui::test]
+    fn a_drag_and_a_reset_are_kept_at_once(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Rc::new(StateStore::open(dir.path()).unwrap());
+        let (_shell, cx) = cx.add_window_view(|window, cx| {
+            Shell::new(
+                Arc::new(backend::LocalBackend),
+                Some(store.clone()),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        cx.run_until_parked();
+        let sash = cx.debug_bounds("sash-side-bar").unwrap();
+        drag(cx, sash.center(), sash.center() + point(px(100.0), px(0.0)));
+        assert_eq!(store.load_layout().unwrap().side_bar_width, Some(400.0));
+        let sash = cx.debug_bounds("sash-side-bar").unwrap();
+        cx.simulate_event(MouseDownEvent {
+            position: sash.center(),
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            store.load_layout().unwrap().side_bar_width,
+            Some(SIDE_BAR_RESET_WIDTH)
+        );
     }
 
     #[gpui::test]

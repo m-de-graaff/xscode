@@ -20,6 +20,7 @@ impl Shell {
                 self.focus_editor(window, cx);
             }
             self.layout.side_bar_hidden = true;
+            self.save_layout();
             cx.notify();
         }
     }
@@ -37,6 +38,7 @@ impl Shell {
     /// has only the explorer, and puts the keyboard in it.
     pub fn show_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.layout.side_bar_hidden = false;
+        self.save_layout();
         let focus = self.explorer.focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
@@ -67,6 +69,7 @@ impl Shell {
         self.layout.panel_hidden = false;
         self.panel_maximized = maximized;
         self.layout.panel_was_last_maximized = maximized;
+        self.save_layout();
         cx.notify();
     }
 
@@ -78,6 +81,7 @@ impl Shell {
             OpensMaximized::Never => false,
             OpensMaximized::Preserve => self.layout.panel_was_last_maximized,
         };
+        self.save_layout();
         cx.notify();
     }
 
@@ -87,6 +91,7 @@ impl Shell {
         }
         self.layout.panel_hidden = true;
         self.panel_maximized = false;
+        self.save_layout();
         cx.notify();
     }
 
@@ -96,6 +101,7 @@ impl Shell {
         if self.layout.panel_hidden {
             self.show_panel(cx);
         }
+        self.save_layout();
         cx.notify();
     }
 
@@ -149,7 +155,8 @@ impl Shell {
         self.set_user_setting("workbench.activityBar.location", value, window, cx);
     }
 
-    /// Keeps what is shown and how big for the next start.
+    /// Keeps what is shown and how big for the next start: after every change, as the app may
+    /// not get to save it on the way out.
     pub fn save_layout(&self) {
         if let Some(store) = &self.store
             && let Err(err) = store.save_layout(&self.layout)
@@ -330,6 +337,29 @@ mod tests {
         assert_eq!(x("side-bar", cx), None);
         assert_eq!(cx.debug_bounds("editor-area"), None);
         assert!(cx.debug_bounds("panel").is_some());
+    }
+
+    #[gpui::test]
+    fn every_change_is_kept_at_once(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Rc::new(StateStore::open(dir.path()).unwrap());
+        let (shell, cx) = start(cx, Some(store.clone()));
+        // Nothing saves it on the way out: the app may be killed.
+        run(&shell, "workbench.action.toggleSidebarVisibility", cx);
+        assert!(store.load_layout().unwrap().side_bar_hidden);
+        run(&shell, "workbench.action.togglePanel", cx);
+        assert!(!store.load_layout().unwrap().panel_hidden);
+        run(&shell, "workbench.action.positionPanelRight", cx);
+        assert_eq!(
+            store.load_layout().unwrap().panel_position,
+            Some(PanelPosition::Right)
+        );
+        run(&shell, "workbench.action.toggleMaximizedPanel", cx);
+        assert!(store.load_layout().unwrap().panel_was_last_maximized);
+        run(&shell, "workbench.action.closePanel", cx);
+        assert!(store.load_layout().unwrap().panel_hidden);
+        run(&shell, "workbench.view.explorer", cx);
+        assert!(!store.load_layout().unwrap().side_bar_hidden);
     }
 
     #[gpui::test]
