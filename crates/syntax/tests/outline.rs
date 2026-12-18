@@ -1,0 +1,285 @@
+//! The outline of each language with a grammar: the symbols VS Code's language extensions report,
+//! whose names sticky scroll pins.
+
+use buffer::{Eol, TextBuffer};
+use syntax::{Language, Symbol, Syntax};
+
+/// The symbols of a text, one per line, indented by depth: the line of the name, its text, and
+/// the lines of the whole symbol.
+fn outline(language: Language, lines: &[&str]) -> Vec<String> {
+    let buffer = TextBuffer::new(&lines.join("\n"), Eol::Lf);
+    let mut syntax = Syntax::new(language);
+    let job = syntax.parse_job(&buffer).expect("a parse to run");
+    syntax.parsed(job.run());
+    let snapshot = syntax.snapshot().expect("a tree that matches the text");
+    let mut described = Vec::new();
+    describe(&snapshot.outline(&buffer), lines, 0, &mut described);
+    described
+}
+
+fn describe(symbols: &[Symbol], lines: &[&str], depth: usize, out: &mut Vec<String>) {
+    for symbol in symbols {
+        out.push(format!(
+            "{}{}: {} ({}-{})",
+            "  ".repeat(depth),
+            symbol.name,
+            lines[symbol.name - 1].trim(),
+            symbol.start,
+            symbol.end
+        ));
+        describe(&symbol.children, lines, depth + 1, out);
+    }
+}
+
+/// rust-analyzer's items, fields and variants, nested; items in function bodies too, but no
+/// locals, no `const _` and no `extern` block without an ABI.
+#[test]
+fn rust_items() {
+    let found = outline(
+        Language::Rust,
+        &[
+            "use std::fmt;",
+            "",
+            "/// A point.",
+            "#[derive(Debug)]",
+            "pub struct Point {",
+            "    x: i32,",
+            "    y: i32,",
+            "}",
+            "",
+            "impl fmt::Display for Point {",
+            "    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {",
+            "        let inner = |x: i32| {",
+            "            fn helper() {}",
+            "            x",
+            "        };",
+            "        write!(f, \"{}\", inner(self.x))",
+            "    }",
+            "}",
+            "",
+            "mod tests {",
+            "    enum Shape {",
+            "        Circle {",
+            "            radius: f64,",
+            "        },",
+            "        Square(f64),",
+            "    }",
+            "    extern \"C\" {",
+            "        fn abs(x: i32) -> i32;",
+            "    }",
+            "    extern {",
+            "    }",
+            "    const _: () = ();",
+            "    const LIMIT: [u8; 2] = [",
+            "        1, 2,",
+            "    ];",
+            "    macro_rules! twice {",
+            "        ($e:expr) => { $e; $e };",
+            "    }",
+            "    trait Area {",
+            "        fn area(&self) -> f64;",
+            "    }",
+            "}",
+        ],
+    );
+    assert_eq!(
+        found,
+        [
+            "5: pub struct Point { (5-8)",
+            "  6: x: i32, (6-6)",
+            "  7: y: i32, (7-7)",
+            "10: impl fmt::Display for Point { (10-18)",
+            "  11: fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { (11-17)",
+            "    13: fn helper() {} (13-13)",
+            "20: mod tests { (20-42)",
+            "  21: enum Shape { (21-26)",
+            "    22: Circle { (22-24)",
+            "      23: radius: f64, (23-23)",
+            "    25: Square(f64), (25-25)",
+            "  27: extern \"C\" { (27-29)",
+            "    28: fn abs(x: i32) -> i32; (28-28)",
+            "  33: const LIMIT: [u8; 2] = [ (33-35)",
+            "  36: macro_rules! twice { (36-38)",
+            "  39: trait Area { (39-41)",
+            "    40: fn area(&self) -> f64; (40-40)",
+        ]
+    );
+}
+
+/// TypeScript's navigation tree: declarations at any depth, members, parameter properties,
+/// callbacks named by their call, and `export default`; imports and anonymous functions without
+/// symbols inside are left out. A declaration starts at its decorators and `export`.
+#[test]
+fn typescript_navtree() {
+    let found = outline(
+        Language::TypeScript,
+        &[
+            "import { a } from './a';",
+            "",
+            "export interface Options {",
+            "  name: string;",
+            "  nested: {",
+            "    deep: number;",
+            "  };",
+            "}",
+            "",
+            "@decorator",
+            "export class Widget {",
+            "  constructor(private readonly host: Host) {}",
+            "",
+            "  handle = (event: Event) => {",
+            "    const local = {",
+            "      key: 1,",
+            "    };",
+            "  };",
+            "",
+            "  render(): void {",
+            "    items.forEach((item) => {",
+            "      console.log(item);",
+            "    });",
+            "    [1].map(function () {",
+            "      return 1;",
+            "    });",
+            "    setTimeout(() => {",
+            "      const inner = 1;",
+            "    });",
+            "    (() => {",
+            "      run();",
+            "    })();",
+            "  }",
+            "}",
+            "",
+            "namespace Shapes.Round {",
+            "  export enum Kind {",
+            "    Circle,",
+            "    Oval = 2,",
+            "  }",
+            "}",
+            "",
+            "export default {",
+            "  start() {",
+            "    return 0;",
+            "  },",
+            "};",
+        ],
+    );
+    assert_eq!(
+        found,
+        [
+            "3: export interface Options { (3-8)",
+            "  4: name: string; (4-4)",
+            "  5: nested: { (5-7)",
+            "11: export class Widget { (10-34)",
+            "  12: constructor(private readonly host: Host) {} (12-12)",
+            "  12: constructor(private readonly host: Host) {} (12-12)",
+            "  14: handle = (event: Event) => { (14-18)",
+            "    15: const local = { (15-17)",
+            "      16: key: 1, (16-16)",
+            "  20: render(): void { (20-33)",
+            "    21: items.forEach((item) => { (21-23)",
+            "    24: [1].map(function () { (24-26)",
+            "    27: setTimeout(() => { (27-29)",
+            "      28: const inner = 1; (28-28)",
+            "36: namespace Shapes.Round { (36-41)",
+            "  37: export enum Kind { (37-40)",
+            "    38: Circle, (38-38)",
+            "    39: Oval = 2, (39-39)",
+            "43: export default { (43-47)",
+            "  44: start() { (44-46)",
+        ]
+    );
+}
+
+/// An anonymous function shows only for the symbols in it, as VS Code keeps `<function>` only
+/// then. `export default function` is named `default`; `declare global` is a module.
+#[test]
+fn typescript_anonymous_functions() {
+    let found = outline(
+        Language::TypeScript,
+        &[
+            "const pick = flag ? () => {",
+            "  const chosen = 1;",
+            "} : null;",
+            "const skip = flag ? () => {",
+            "  run();",
+            "} : null;",
+            "export default function () {",
+            "  return 1;",
+            "}",
+            "declare global {",
+            "  interface Window {",
+            "    app: App;",
+            "  }",
+            "}",
+        ],
+    );
+    assert_eq!(
+        found,
+        [
+            "1: const pick = flag ? () => { (1-3)",
+            "  1: const pick = flag ? () => { (1-3)",
+            "    2: const chosen = 1; (2-2)",
+            "4: const skip = flag ? () => { (4-6)",
+            "7: export default function () { (7-9)",
+            "10: declare global { (10-14)",
+            "  11: interface Window { (11-13)",
+            "    12: app: App; (12-12)",
+        ]
+    );
+}
+
+/// TSX and JavaScript use the same tree: a component and the callbacks in it.
+#[test]
+fn tsx_and_javascript() {
+    let lines = [
+        "export function App() {",
+        "  const rows = items.map((item) => {",
+        "    return <Row key={item.id} />;",
+        "  });",
+        "  return <div onClick={() => {",
+        "    go();",
+        "  }}>{rows}</div>;",
+        "}",
+    ];
+    let expected = [
+        "1: export function App() { (1-8)",
+        "  2: const rows = items.map((item) => { (2-4)",
+        "    2: const rows = items.map((item) => { (2-4)",
+    ];
+    assert_eq!(outline(Language::Tsx, &lines), expected);
+    assert_eq!(outline(Language::JavaScript, &lines), expected);
+}
+
+/// Each property with its key, each item of an array with its index, nested.
+#[test]
+fn json_properties_and_items() {
+    let found = outline(
+        Language::Json,
+        &[
+            "{",
+            "  \"name\": \"x\",",
+            "  \"scripts\": {",
+            "    \"build\": \"tsc\"",
+            "  },",
+            "  \"list\": [",
+            "    1,",
+            "    {",
+            "      \"a\": true",
+            "    }",
+            "  ]",
+            "}",
+        ],
+    );
+    assert_eq!(
+        found,
+        [
+            "2: \"name\": \"x\", (2-2)",
+            "3: \"scripts\": { (3-5)",
+            "  4: \"build\": \"tsc\" (4-4)",
+            "6: \"list\": [ (6-11)",
+            "  7: 1, (7-7)",
+            "  8: { (8-10)",
+            "    9: \"a\": true (9-9)",
+        ]
+    );
+}

@@ -107,7 +107,7 @@ const PAIR_ENDS: &[u8] = b"}])`>";
 
 /// The first and last line of a node, from 1. A node that ends at the start of a line, such as a
 /// line comment with its line break, ends on the line before.
-fn lines_of(node: &Node) -> (usize, usize) {
+pub(crate) fn lines_of(node: &Node) -> (usize, usize) {
     let (start, end) = (node.start_position(), node.end_position());
     let last = if end.column == 0 && end.row > start.row {
         end.row - 1
