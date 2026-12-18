@@ -75,6 +75,9 @@ const RUST_BEFORE: &str = r#"
 "#;
 
 const RUST_AFTER: &str = r#"
+((identifier) @tm.constant.other.caps
+ (#match? @tm.constant.other.caps "^[A-Z]{2}[A-Z0-9_]*$"))
+(const_item "const" @tm.storage.type name: (identifier) @tm.constant.other.caps)
 (function_signature_item name: (identifier) @tm.entity.name.function)
 (scoped_identifier path: (identifier) @tm.entity.name.namespace)
 (scoped_type_identifier path: (identifier) @tm.entity.name.namespace)

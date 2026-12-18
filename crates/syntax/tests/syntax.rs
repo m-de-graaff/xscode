@@ -202,6 +202,26 @@ fn keywords_get_scopes_by_their_text() {
 }
 
 #[test]
+fn rust_constants_are_scoped_as_vs_codes_grammar_does() {
+    let buffer = TextBuffer::new("const MAX: u8 = A1;\nconst fn f() {}", Eol::Lf);
+    let syntax = parsed(Language::Rust, &buffer);
+    assert_eq!(
+        looks(&buffer, &syntax, 1),
+        [
+            "const:storage.type",
+            "MAX:constant.other.caps",
+            "::keyword.operator.key-value",
+            "u8:storage.type.numeric",
+            "=:keyword.operator.assignment.equal",
+            // One capital is a type name: VS Code's caps take `[A-Z]{2}[A-Z0-9_]*`.
+            "A1:entity.name.type",
+            ";:punctuation.semi",
+        ]
+    );
+    assert_eq!(looks(&buffer, &syntax, 2)[0], "const:storage.modifier");
+}
+
+#[test]
 fn json_keys_are_property_names() {
     let buffer = TextBuffer::new("{\"a\": 1, \"b\": \"c\"}", Eol::Lf);
     let syntax = parsed(Language::Json, &buffer);
