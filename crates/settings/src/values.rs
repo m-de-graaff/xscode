@@ -16,7 +16,8 @@ pub struct Settings {
     /// `files.eol`: for new files, and for files without a line break.
     pub eol: Eol,
     pub files: FileOptions,
-    /// `workbench.colorTheme`: the label or id of a color theme.
+    /// `workbench.colorTheme`: the label or id of a VS Code color theme, or `XSCode` for the app's
+    /// own colors.
     pub color_theme: String,
 }
 
@@ -26,7 +27,7 @@ impl Default for Settings {
             editor: EditorOptions::default(),
             eol: if cfg!(windows) { Eol::CrLf } else { Eol::Lf },
             files: FileOptions::default(),
-            color_theme: "Dark 2026".to_owned(),
+            color_theme: "XSCode".to_owned(),
         }
     }
 }

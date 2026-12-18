@@ -266,6 +266,23 @@ pub struct TokenTheme {
 
 impl TokenTheme {
     /// `parseTheme` and `resolveParsedThemeRules`, from the rules of a theme's `tokenColors`.
+    /// A theme of foreground colors only: the default text and background, then a color for
+    /// each group of scopes.
+    pub fn from_colors(
+        foreground: Color,
+        background: Color,
+        rules: &[(&[&str], Color)],
+    ) -> TokenTheme {
+        let hex = |color: Color| format!("#{:08x}", color.0);
+        let mut values = vec![serde_json::json!({
+            "settings": { "foreground": hex(foreground), "background": hex(background) }
+        })];
+        values.extend(rules.iter().map(|(scopes, color)| {
+            serde_json::json!({ "scope": scopes, "settings": { "foreground": hex(*color) } })
+        }));
+        TokenTheme::new(&values)
+    }
+
     pub fn new(rules: &[Value]) -> TokenTheme {
         let mut parsed = parse_rules(rules);
         parsed.sort_by(|a, b| {

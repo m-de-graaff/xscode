@@ -183,10 +183,12 @@ fn the_color_theme_follows_the_setting(cx: &mut TestAppContext) {
     );
     come_back(cx);
     assert_eq!(theme_id(cx), "Dark+");
-    // A theme that is not there is the default one, as in VS Code.
+    // A theme that is not there is the default, XSCode's palette, as VS Code falls back to its own.
     write(&dir, SETTINGS, r#"{ "workbench.colorTheme": "Monokai" }"#);
     come_back(cx);
-    assert_eq!(theme_id(cx), "Dark 2026");
+    assert_eq!(theme_id(cx), "XSCode");
+    let editor_bg = cx.update(|_, cx| crate::active_theme::colors(cx).editor_bg);
+    assert_eq!(editor_bg, 0x0d0d12ff);
     assert!(!cx.has_pending_prompt());
 }
 

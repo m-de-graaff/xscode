@@ -1,5 +1,6 @@
-//! The color theme of the app: `workbench.colorTheme`, from VS Code's own themes or from the
-//! `.vsix` files and extension folders in the `extensions` folder next to `User`.
+//! The colors of the app: XSCode's palette (`colors.rs`), or the VS Code color theme that
+//! `workbench.colorTheme` names, from VS Code's own themes or from the `.vsix` files and extension
+//! folders in the `extensions` folder next to `User`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -8,11 +9,12 @@ use std::rc::Rc;
 
 use gpui::{App, Global};
 use syntax::{Language, Scope};
-use theme::{
-    ColorTheme, DEFAULT_THEME, ThemeEntry, TokenTheme, built_in_themes, extension_themes, find,
-};
+use theme::{ColorTheme, TokenTheme, built_in_themes, extension_themes, find};
 
-use crate::colors::Colors;
+use crate::colors::{self, Colors};
+
+/// `workbench.colorTheme`'s default, and its value for XSCode's own palette.
+pub const PALETTE_THEME: &str = "XSCode";
 
 /// How a part of the text looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -35,6 +37,17 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// XSCode's own colors.
+    pub fn palette() -> Theme {
+        Theme {
+            settings_id: PALETTE_THEME.to_owned(),
+            colors: Colors::palette(),
+            tokens: colors::syntax_tokens(),
+            styles: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// A VS Code theme.
     pub fn new(theme: &ColorTheme) -> Theme {
         Theme {
             settings_id: theme.settings_id.clone(),
@@ -82,13 +95,8 @@ struct ActiveTheme(Rc<Theme>);
 impl Global for ActiveTheme {}
 
 thread_local! {
-    /// The default theme, read once.
-    static DEFAULT: Rc<Theme> = {
-        let theme = find(&built_in_themes(), DEFAULT_THEME)
-            .and_then(|entry| entry.load().ok())
-            .expect("the built-in default theme loads");
-        Rc::new(Theme::new(&theme))
-    };
+    /// The default: XSCode's palette.
+    static DEFAULT: Rc<Theme> = Rc::new(Theme::palette());
 }
 
 /// The theme in use: the default one until another is set.
@@ -110,8 +118,8 @@ pub fn install(cx: &mut App) {
 }
 
 /// Uses the theme `workbench.colorTheme` names, from the built-in themes and those in
-/// `extensions`. A theme that is not there is the default one, as in VS Code. The error is for
-/// the user: the theme in use stays then.
+/// `extensions`. A theme that is not there is the palette, as VS Code falls back to its default.
+/// The error is for the user: the theme in use stays then.
 pub fn use_theme(setting: &str, extensions: Option<&Path>, cx: &mut App) -> Result<(), String> {
     if active(cx).settings_id == setting {
         return Ok(());
@@ -120,9 +128,12 @@ pub fn use_theme(setting: &str, extensions: Option<&Path>, cx: &mut App) -> Resu
     if let Some(folder) = extensions {
         themes.extend(extension_themes(folder));
     }
-    let entry: &ThemeEntry = match find(&themes, setting) {
-        Some(entry) => entry,
-        None => find(&themes, DEFAULT_THEME).expect("the default theme is built in"),
+    let Some(entry) = find(&themes, setting) else {
+        if active(cx).settings_id != PALETTE_THEME {
+            cx.set_global(ActiveTheme(DEFAULT.with(Rc::clone)));
+            cx.refresh_windows();
+        }
+        return Ok(());
     };
     if active(cx).settings_id == entry.settings_id {
         return Ok(());

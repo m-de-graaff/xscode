@@ -88,13 +88,13 @@ fn a_rust_file_is_colored_and_stays_colored_while_typing(cx: &mut TestAppContext
     cx.simulate_input("// a note\n");
     cx.run_until_parked();
     assert_eq!(first(cx, 2), Some("comment.line.double-slash"));
-    // Dark 2026 colors comments #8b949e.
+    // The palette's comments: SYNTAX_COMMENT.
     let comment = Scope {
         context: None,
         name: Some("comment.line.double-slash"),
     };
     let style = cx.update(|_, cx| active_theme::active(cx).style(Language::Rust, comment));
-    assert_eq!(style.color, 0x8b949eff);
+    assert_eq!(style.color, crate::colors::SYNTAX_COMMENT << 8 | 0xff);
 }
 
 #[gpui::test]

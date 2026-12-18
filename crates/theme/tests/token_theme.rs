@@ -220,3 +220,34 @@ fn a_child_combinator_needs_the_direct_parent() {
     assert_eq!(foreground(&theme, &["a", "b"]), hex("#200000"));
     assert_eq!(foreground(&theme, &["a", "c", "b"]), None);
 }
+
+#[test]
+fn a_theme_can_be_made_from_colors() {
+    let theme = TokenTheme::from_colors(
+        Color(0x111111ff),
+        Color(0x222222ff),
+        &[
+            (&["keyword"], Color(0xd8a0aeff)),
+            (&["keyword.operator", "punctuation"], Color(0xa1a1aaff)),
+        ],
+    );
+    assert_eq!(theme.defaults().foreground, Color(0x111111ff));
+    assert_eq!(theme.defaults().background, Color(0x222222ff));
+    let style = |path: &[&str]| theme.style(path).foreground;
+    assert_eq!(
+        style(&["source.rust", "keyword.control.rust"]),
+        Color(0xd8a0aeff)
+    );
+    assert_eq!(
+        style(&["source.rust", "keyword.operator.math.rust"]),
+        Color(0xa1a1aaff)
+    );
+    assert_eq!(
+        style(&["source.rust", "punctuation.semi.rust"]),
+        Color(0xa1a1aaff)
+    );
+    assert_eq!(
+        style(&["source.rust", "variable.other.rust"]),
+        Color(0x111111ff)
+    );
+}

@@ -396,8 +396,7 @@ impl Render for TextField {
                                 window.paint_quad(fill(underline, rgba(colors.input_fg)));
                             }
                             if focused {
-                                // An input's caret has the color of its text.
-                                window.paint_quad(fill(frame.cursor, rgba(colors.input_fg)));
+                                window.paint_quad(fill(frame.cursor, rgba(colors.input_cursor)));
                             }
                         });
                         window.handle_input(&focus, ElementInputHandler::new(bounds, painted), cx);

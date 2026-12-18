@@ -9,7 +9,7 @@
 
 use gpui::{SharedString, Window, WindowControlArea, div, prelude::*, px, rgba, svg};
 
-use crate::colors::{CAPTION_CLOSE_HOVER_BG, CAPTION_CLOSE_HOVER_FG, Colors};
+use crate::colors::Colors;
 use crate::layout::TITLE_BAR_HEIGHT;
 
 const CAPTION_BUTTON_WIDTH: f32 = 46.0;
@@ -111,6 +111,7 @@ pub fn title_bar(title: SharedString, colors: &Colors, window: &Window) -> impl 
             "caption-min",
             Icon::Minimize,
             WindowControlArea::Min,
+            fg,
             (fg, colors.caption_hover_bg),
             scale,
             false,
@@ -119,6 +120,7 @@ pub fn title_bar(title: SharedString, colors: &Colors, window: &Window) -> impl 
             "caption-max",
             maximize,
             WindowControlArea::Max,
+            fg,
             (fg, colors.caption_hover_bg),
             scale,
             false,
@@ -127,7 +129,8 @@ pub fn title_bar(title: SharedString, colors: &Colors, window: &Window) -> impl 
             "caption-close",
             Icon::Close,
             WindowControlArea::Close,
-            (fg, colors.caption_hover_bg),
+            fg,
+            (colors.caption_close_hover_fg, colors.caption_close_hover_bg),
             scale,
             true,
         ))
@@ -137,7 +140,8 @@ fn caption_button(
     id: &'static str,
     icon: Icon,
     area: WindowControlArea,
-    (fg, hover): (u32, u32),
+    fg: u32,
+    (hover_fg, hover_bg): (u32, u32),
     scale: f32,
     close: bool,
 ) -> impl IntoElement {
@@ -153,13 +157,7 @@ fn caption_button(
         .justify_center()
         .w(px(CAPTION_BUTTON_WIDTH))
         .h_full()
-        .hover(move |style| {
-            if close {
-                style.bg(rgba(CAPTION_CLOSE_HOVER_BG))
-            } else {
-                style.bg(rgba(hover))
-            }
-        })
+        .hover(move |style| style.bg(rgba(hover_bg)))
         .child(
             svg()
                 .data(icon.as_bytes())
@@ -167,7 +165,7 @@ fn caption_button(
                 // An svg does not take over the colour of the element around it.
                 .text_color(rgba(fg))
                 .when(close, |icon| {
-                    icon.group_hover(id, |style| style.text_color(rgba(CAPTION_CLOSE_HOVER_FG)))
+                    icon.group_hover(id, move |style| style.text_color(rgba(hover_fg)))
                 }),
         )
 }
