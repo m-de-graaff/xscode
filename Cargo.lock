@@ -5531,6 +5531,7 @@ dependencies = [
  "raw-window-handle",
  "settings",
  "state",
+ "syntax",
  "tempfile",
  "windows-sys 0.101.0",
 ]
