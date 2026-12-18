@@ -49,6 +49,7 @@ impl Document {
             }),
             size: stat.map(|stat| stat.size),
             encoding: Some(self.encoding.id()),
+            lossy: !self.exact,
             ..Meta::default()
         }
     }
@@ -119,6 +120,7 @@ impl Shell {
             meta,
             text,
         } = backup;
+        let exact = !meta.lossy;
         let (path, encoding, on_disk) = match &resource {
             Resource::File(path) => {
                 let encoding = meta.encoding.as_deref().and_then(Encoding::from_id);
@@ -140,7 +142,7 @@ impl Shell {
         let loaded = Loaded {
             buffer: TextBuffer::exact(&text, self.settings.eol),
             encoding,
-            exact: true,
+            exact,
             on_disk,
         };
         let view = self.show(path, loaded, window, cx);
@@ -163,11 +165,9 @@ impl Shell {
             return;
         };
         if !doc.is_dirty(cx) {
-            doc.auto_save = None;
-            doc.backup = None;
-            if let Some((resource, _)) = doc.backed_up.take() {
-                self.discard_backup(resource, cx);
-            }
+            // Also when no backup was recorded: a write the next change dropped may have
+            // finished.
+            self.throw_away_backup(cx);
             return;
         }
         let version = doc.view.read(cx).editor.alternative_version();
@@ -179,7 +179,12 @@ impl Shell {
             let delay = Duration::from_millis(files.auto_save_delay);
             doc.auto_save = Some(cx.spawn_in(window, async move |shell, cx| {
                 cx.background_executor().timer(delay).await;
-                let _ = shell.update_in(cx, |shell, window, cx| shell.auto_save(window, cx));
+                let _ = shell.update_in(cx, |shell, window, cx| {
+                    // Unless auto-save was turned off meanwhile.
+                    if shell.settings.files.auto_save == AutoSave::AfterDelay {
+                        shell.auto_save(window, cx);
+                    }
+                });
             }));
         }
         if can_back_up {
@@ -197,10 +202,26 @@ impl Shell {
         }
     }
 
+    /// The unsaved text is thrown away: stops the timers and deletes its backup.
+    pub(super) fn throw_away_backup(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = &mut self.document else {
+            return;
+        };
+        doc.auto_save = None;
+        doc.backup = None;
+        let resource = doc.resource();
+        if let Some((old, _)) = doc.backed_up.take().filter(|(old, _)| *old != resource) {
+            self.discard_backup(old, cx);
+        }
+        self.discard_backup(resource, cx);
+    }
+
+    /// Deletes a backup, and any write of it that started before.
     fn discard_backup(&self, resource: Resource, cx: &mut Context<Self>) {
         if let Some(backups) = self.backups.clone() {
+            let ticket = backups.ticket();
             cx.background_spawn(async move {
-                if let Err(err) = backups.discard(&resource) {
+                if let Err(err) = backups.discard_in_turn(ticket, &resource) {
                     eprintln!("could not delete the backup: {err}");
                 }
             })
@@ -252,8 +273,10 @@ impl Shell {
             return;
         }
         let resource = doc.resource();
-        match backups.write(&resource, &doc.meta(), editor.buffer().chunks()) {
-            Ok(()) => doc.backed_up = Some((resource, version)),
+        let ticket = backups.ticket();
+        match backups.write_in_turn(ticket, &resource, &doc.meta(), editor.buffer().chunks()) {
+            Ok(true) => doc.backed_up = Some((resource, version)),
+            Ok(false) => {}
             Err(err) => eprintln!("could not back up the unsaved text: {err}"),
         }
     }
@@ -272,6 +295,7 @@ async fn back_up(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> std:
             return None;
         }
         Some((
+            backups.ticket(),
             backups,
             doc.resource(),
             doc.meta(),
@@ -279,13 +303,20 @@ async fn back_up(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> std:
             version,
         ))
     });
-    let Ok(Some((backups, resource, meta, buffer, version))) = job else {
+    let Ok(Some((ticket, backups, resource, meta, buffer, version))) = job else {
         return Ok(());
     };
     let written = resource.clone();
     let keep = backups.clone();
-    cx.background_spawn(async move { keep.write(&written, &meta, buffer.chunks()) })
+    let wrote = cx
+        .background_spawn(
+            async move { keep.write_in_turn(ticket, &written, &meta, buffer.chunks()) },
+        )
         .await?;
+    // A later write or delete came first: this text is old.
+    if !wrote {
+        return Ok(());
+    }
     let stale = shell.update(cx, |shell, cx| {
         // The window is gone: the backup stays.
         let doc = shell.document.as_mut()?;
@@ -352,5 +383,6 @@ pub(super) async fn back_up_for_exit(
         "{name}\nTry saving or reverting the editors with unsaved changes first and then try \
          again.\n\n{err}"
     );
-    ask(cx, message, Some(&detail), &["OK", "Quit Anyway"]).await == 1
+    // "OK" last: closing the question keeps the window, as VS Code's.
+    ask(cx, message, Some(&detail), &["Quit Anyway", "OK"]).await == 0
 }

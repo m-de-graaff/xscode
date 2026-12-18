@@ -341,3 +341,89 @@ fn the_backup_of_another_file_stays(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(backups(&dir).list().len(), 1);
 }
+
+#[gpui::test]
+fn text_that_was_thrown_away_does_not_come_back(cx: &mut TestAppContext) {
+    let dir = tempdir().unwrap();
+    let path = file(&dir, b"one");
+    let files = options(AutoSave::Off, HotExit::Off);
+    let (_shell, cx) = window(cx, dir.path(), Some(path), files);
+    cx.simulate_input("x");
+    wait(cx, BACKUP_DELAY);
+    assert_eq!(backups(&dir).list().len(), 1);
+    cx.simulate_close();
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Don't Save");
+    cx.run_until_parked();
+    assert!(backups(&dir).list().is_empty());
+}
+
+#[gpui::test]
+fn saving_deletes_a_backup_that_was_not_recorded(cx: &mut TestAppContext) {
+    let dir = tempdir().unwrap();
+    let path = file(&dir, b"one");
+    let (_shell, cx) = window(cx, dir.path(), Some(path.clone()), FileOptions::default());
+    // As a backup whose write finished after the next keystroke dropped its task.
+    let resource = Resource::File(path);
+    backups(&dir)
+        .write(&resource, &state::Meta::default(), ["xone"])
+        .unwrap();
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    wait(cx, BACKUP_DELAY);
+    assert!(backups(&dir).list().is_empty());
+}
+
+#[gpui::test]
+fn a_backup_of_bytes_that_are_not_text_is_not_saved_by_itself(cx: &mut TestAppContext) {
+    let dir = tempdir().unwrap();
+    // The mark makes it UTF-8, where \xFF is not text.
+    let path = file(&dir, b"\xEF\xBB\xBFa\xFF");
+    let (_shell, window_cx) = window(cx, dir.path(), Some(path.clone()), FileOptions::default());
+    window_cx.simulate_input("x");
+    window_cx.simulate_close();
+    window_cx.run_until_parked();
+
+    let files = options(AutoSave::AfterDelay, HotExit::OnExit);
+    let (_shell, cx) = window(cx, dir.path(), Some(path.clone()), files);
+    cx.simulate_input("y");
+    wait(cx, Duration::from_millis(files.auto_save_delay));
+    assert_eq!(fs::read(&path).unwrap(), b"\xEF\xBB\xBFa\xFF");
+}
+
+#[gpui::test]
+fn turning_auto_save_off_stops_a_waiting_save(cx: &mut TestAppContext) {
+    let dir = tempdir().unwrap();
+    let path = file(&dir, b"one");
+    let files = options(AutoSave::AfterDelay, HotExit::OnExit);
+    let (shell, cx) = window(cx, dir.path(), Some(path.clone()), files);
+    cx.simulate_input("x");
+    shell.update(cx, |shell, _| {
+        shell.settings.files.auto_save = AutoSave::Off
+    });
+    wait(cx, Duration::from_millis(files.auto_save_delay));
+    assert_eq!(fs::read(&path).unwrap(), b"one");
+}
+
+#[gpui::test]
+fn a_backup_that_fails_keeps_the_window_unless_told_otherwise(cx: &mut TestAppContext) {
+    let dir = tempdir().unwrap();
+    let path = file(&dir, b"one");
+    // The backups folder cannot be made.
+    fs::create_dir_all(dir.path().join("user")).unwrap();
+    fs::write(dir.path().join("user").join("Backups"), b"").unwrap();
+    let (shell, cx) = window(cx, dir.path(), Some(path), FileOptions::default());
+    cx.simulate_input("x");
+    cx.simulate_close();
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("OK");
+    cx.run_until_parked();
+    assert!(!shell.read_with(cx, |shell, _| shell.closed));
+    cx.simulate_close();
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Quit Anyway");
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.closed));
+}

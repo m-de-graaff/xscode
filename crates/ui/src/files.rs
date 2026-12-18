@@ -362,7 +362,11 @@ async fn may_discard(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> 
     let buttons = ["Save", "Don't Save", "Cancel"];
     match ask(cx, &message, Some(detail), &buttons).await {
         0 => save(shell, false, cx).await,
-        1 => true,
+        1 => {
+            // Thrown away: the backup goes too, so the text does not come back at the next start.
+            let _ = shell.update(cx, |shell, cx| shell.throw_away_backup(cx));
+            true
+        }
         _ => false,
     }
 }
