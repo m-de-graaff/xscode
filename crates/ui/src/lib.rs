@@ -2,7 +2,6 @@
 
 mod active_theme;
 mod activity_bar;
-mod cards;
 mod colors;
 mod commands;
 mod editor_brackets;
@@ -23,6 +22,7 @@ mod icons;
 mod keymap;
 mod layout;
 mod panel;
+mod parts;
 mod quick_access;
 mod quick_pick;
 mod sashes;

@@ -1,21 +1,18 @@
 //! The activity bar's items: Explorer at the top, Manage at the bottom. Sizes from VS Code
-//! 1.150.0 with Modern UI (`activitybarPart.ts`, `contrib/modernUI/browser/media/activityBar.css`):
-//! 36 px items with 24 px icons, 8 px apart and 3 px in from the card's border; the active item,
-//! and the one under the mouse, on a 32 px pill with 4 px corners, 2 px in from the item's left.
+//! 1.150.0 without Modern UI (`activitybarPart.ts`, `parts/activitybar/media/activityaction.css`):
+//! 48 px items with 24 px icons, edge to edge; the active item with a 2 px line on the window's
+//! side of it, in `activityBar.activeBorder`. Its icon, and the one under the mouse, in
+//! `activityBar.foreground`, the others in `activityBar.inactiveForeground`.
 
 use gpui::{Div, ParentElement, SharedString, Styled, div, prelude::*, px, rgba, svg};
 
 use crate::colors::Colors;
 use crate::icons;
+use crate::layout::{ACTIVITY_BAR_WIDTH, Side};
 
-pub const ITEM_SIZE: f32 = 36.0;
+pub const ITEM_SIZE: f32 = ACTIVITY_BAR_WIDTH;
 const ICON_SIZE: f32 = 24.0;
-const ITEM_GAP: f32 = 8.0;
-/// Between the card's border and the first and last items.
-const PADDING: f32 = 3.0;
-const PILL_SIZE: f32 = 32.0;
-const PILL_INSET: f32 = 2.0;
-const PILL_RADIUS: f32 = 4.0;
+const INDICATOR_WIDTH: f32 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivityItem {
@@ -39,32 +36,33 @@ impl ActivityItem {
     }
 }
 
-/// One item; `active` while its view is open.
-pub fn item(activity: ActivityItem, active: bool, colors: &Colors) -> gpui::Stateful<Div> {
+/// One item; `active` while its view is open. The bar is on `side` of the window.
+pub fn item(
+    activity: ActivityItem,
+    active: bool,
+    side: Side,
+    colors: &Colors,
+) -> gpui::Stateful<Div> {
     let name = activity.name();
     let group: SharedString = format!("{name}-group").into();
-    let (pill_bg, icon_fg) = if active {
-        (
-            colors.activity_item_active_bg,
-            colors.activity_item_active_fg,
-        )
+    let icon_fg = if active {
+        colors.activity_item_active_fg
     } else {
-        (0, colors.activity_bar_fg)
+        colors.activity_bar_fg
     };
-    let hover_bg = colors.activity_item_hover_bg;
-    let hover_fg = colors.activity_item_hover_fg;
-    let pill_name: SharedString = format!("{name}-pill").into();
-    let pill = div()
-        .debug_selector(move || pill_name.to_string())
+    let hover_fg = colors.activity_item_active_fg;
+    let indicator_name: SharedString = format!("{name}-indicator").into();
+    let indicator = div()
+        .debug_selector(move || indicator_name.to_string())
         .absolute()
         .top_0()
-        .left(px(PILL_INSET))
-        .size(px(PILL_SIZE))
-        .rounded(px(PILL_RADIUS))
-        .bg(rgba(pill_bg))
-        .when(!active, |pill| {
-            pill.group_hover(group.clone(), move |style| style.bg(rgba(hover_bg)))
-        });
+        .h_full()
+        .w(px(INDICATOR_WIDTH))
+        .map(|indicator| match side {
+            Side::Left => indicator.left_0(),
+            Side::Right => indicator.right_0(),
+        })
+        .bg(rgba(colors.activity_item_active_border));
     let icon = svg()
         .relative()
         .data(activity.icon().as_bytes())
@@ -83,27 +81,21 @@ pub fn item(activity: ActivityItem, active: bool, colors: &Colors) -> gpui::Stat
         .flex()
         .items_center()
         .justify_center()
-        .child(pill)
+        .when(active, |item| {
+            item.bg(rgba(colors.activity_item_active_bg))
+                .child(indicator)
+        })
         .child(icon)
 }
 
-/// The column of items, inside the card: `top` at the top, `bottom` at the bottom.
+/// The column of items: `top` at the top, `bottom` at the bottom.
 pub fn items(top: Vec<gpui::Stateful<Div>>, bottom: Vec<gpui::Stateful<Div>>) -> Div {
-    let column = |items: Vec<_>| {
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(ITEM_GAP))
-            .children(items)
-    };
+    let column = |items: Vec<_>| div().flex().flex_col().children(items);
     div()
         .size_full()
-        .py(px(PADDING))
         .flex()
         .flex_col()
         .justify_between()
-        .items_center()
         .child(column(top))
         .child(column(bottom))
 }

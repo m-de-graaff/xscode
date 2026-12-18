@@ -1,14 +1,14 @@
 //! The panel's content: no views yet, so only its title area with its two actions, Maximize
-//! Panel (Restore Panel while maximized) and Hide Panel. Sizes from VS Code 1.150.0 with Modern UI
-//! (`contrib/modernUI/browser/media/padding.css`, `actionbar.css`): a 32 px title, 4 px in from
-//! the sides; 22 px buttons with 4 px corners and 16 px icons, 4 px apart.
+//! Panel (Restore Panel while maximized) and Hide Panel. Sizes from VS Code 1.150.0 without
+//! Modern UI (`part.ts`' `TITLE_HEIGHT`, `paneCompositePart.css`, `actionbar.css`): a 35 px
+//! title; 22 px buttons with 4 px corners and 16 px icons, each with 4 px after it.
 
 use gpui::{Div, ParentElement, Stateful, Styled, div, prelude::*, px, rgba, svg};
 
 use crate::colors::Colors;
 use crate::icons;
 
-pub const TITLE_HEIGHT: f32 = 32.0;
+pub const TITLE_HEIGHT: f32 = 35.0;
 const TITLE_PADDING: f32 = 4.0;
 pub const BUTTON_SIZE: f32 = 22.0;
 const BUTTON_ICON: f32 = 16.0;

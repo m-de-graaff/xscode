@@ -2,11 +2,10 @@
 //! (`workbench/browser/parts/editor/editorStatus.ts`): on the right the cursor and selection, the
 //! indentation, the encoding, the line endings and the language, each a click away from changing;
 //! on the left what the keys wait for (`abstractKeybindingService.ts`) and why a save without
-//! asking failed, until a save works. Sizes from `statusbarpart.css` with Modern UI's
-//! `statusBar.css` and `floatingPanels.css`: 12 px in from the window's sides, 2 px above and below
-//! the items (none above and 4 below when the bar has the shell's color); items with 3 px around
-//! them and 5 px inside, 6 px for the first and the last, 4 px corners, in 12 px text. With
-//! floating panels the bar has no line at its top.
+//! asking failed, until a save works. Sizes from `statusbarpart.css`, without Modern UI: 2 px in
+//! from the window's sides, items as high as the bar with 3 px beside them and 5 px inside, square,
+//! in 12 px text; an item with a color of its own touches its neighbours and has 8 px inside. The
+//! bar's border, when the theme sets one, is a line along its top.
 
 use buffer::Eol;
 use editor::Editor;
@@ -17,15 +16,12 @@ use crate::keymap;
 use crate::layout::Rect;
 use crate::shell::Shell;
 
-const PADDING_SIDE: f32 = 12.0;
-const PADDING_TOP: f32 = 2.0;
-const PADDING_BOTTOM: f32 = 2.0;
+const PADDING_SIDE: f32 = 2.0;
 const ITEM_MARGIN: f32 = 3.0;
 const ITEM_PADDING: f32 = 5.0;
-const EDGE_ITEM_PADDING: f32 = 6.0;
-/// Between an item with a color of its own and the next.
-const COLORED_ITEM_MARGIN: f32 = 4.0;
-const ITEM_RADIUS: f32 = 4.0;
+/// Inside an item with a color of its own, which has no margin.
+const COLORED_ITEM_PADDING: f32 = 8.0;
+const BORDER: f32 = 1.0;
 const FONT_SIZE: f32 = 12.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,33 +181,28 @@ impl Shell {
     pub fn render_status_bar(
         &self,
         bounds: Rect,
-        shell_bg: u32,
         colors: &Colors,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let items = self.status_items(cx);
-        // Merged with the gap above it, its items are centered in both.
-        let (top, bottom) = if colors.status_bar_bg == shell_bg {
-            (0.0, PADDING_TOP + PADDING_BOTTOM)
-        } else {
-            (PADDING_TOP, PADDING_BOTTOM)
-        };
         let side = |side: Side, cx: &mut Context<Self>| {
-            let mine: Vec<&StatusItem> = items.iter().filter(|item| item.side == side).collect();
-            let count = mine.len();
-            let elements: Vec<AnyElement> = mine
-                .into_iter()
-                .enumerate()
-                .map(|(index, item)| {
-                    let edge = match side {
-                        Side::Left => index == 0,
-                        Side::Right => index + 1 == count,
-                    };
-                    status_item(item, edge, colors, cx)
-                })
+            let elements: Vec<AnyElement> = items
+                .iter()
+                .filter(|item| item.side == side)
+                .map(|item| status_item(item, colors, cx))
                 .collect();
             div().h_full().flex().flex_row().children(elements)
         };
+        let border = (colors.status_bar_border & 0xff != 0).then(|| {
+            div()
+                .debug_selector(|| "status-bar-border".into())
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(px(BORDER))
+                .bg(rgba(colors.status_bar_border))
+        });
         let left = side(Side::Left, cx);
         let right = side(Side::Right, cx);
         div()
@@ -222,8 +213,6 @@ impl Shell {
             .w(px(bounds.width))
             .h(px(bounds.height))
             .px(px(PADDING_SIDE))
-            .pt(px(top))
-            .pb(px(bottom))
             .flex()
             .flex_row()
             .justify_between()
@@ -232,20 +221,16 @@ impl Shell {
             .text_size(px(FONT_SIZE))
             .child(left)
             .child(right)
+            .children(border)
     }
 }
 
-fn status_item(
-    item: &StatusItem,
-    edge: bool,
-    colors: &Colors,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
+fn status_item(item: &StatusItem, colors: &Colors, cx: &mut Context<Shell>) -> AnyElement {
     let name = item.name;
-    let padding = if edge {
-        EDGE_ITEM_PADDING
+    let (margin, padding) = if item.error {
+        (0.0, COLORED_ITEM_PADDING)
     } else {
-        ITEM_PADDING
+        (ITEM_MARGIN, ITEM_PADDING)
     };
     let (bg, fg) = if item.error {
         (colors.status_item_error_bg, colors.status_item_error_fg)
@@ -264,15 +249,10 @@ fn status_item(
         .debug_selector(move || name.into())
         .flex_none()
         .h_full()
-        .mx(px(if item.error {
-            COLORED_ITEM_MARGIN
-        } else {
-            ITEM_MARGIN
-        }))
+        .mx(px(margin))
         .px(px(padding))
         .flex()
         .items_center()
-        .rounded(px(ITEM_RADIUS))
         .whitespace_nowrap()
         .bg(rgba(bg))
         .text_color(rgba(fg))
@@ -377,14 +357,15 @@ mod tests {
         cx.simulate_keystrokes("end");
         cx.run_until_parked();
         assert_eq!(texts(&shell, cx)[0], "Ln 1, Col 6");
-        // The last item 6 px inside its edge, 12 px from the window's.
+        // The last item 3 px inside its edge, 2 px from the window's, as high as the bar.
         let language = cx.debug_bounds("status-language").unwrap();
         assert_eq!(
             language.origin.x + language.size.width,
-            px(1200.0 - 12.0 - 3.0)
+            px(1200.0 - 2.0 - 3.0)
         );
         let bar = cx.debug_bounds("status-bar").unwrap();
-        assert_eq!(language.size.height, bar.size.height - px(4.0));
+        assert_eq!(bar.size.height, px(22.0));
+        assert_eq!(language.size.height, bar.size.height);
     }
 
     #[gpui::test]
