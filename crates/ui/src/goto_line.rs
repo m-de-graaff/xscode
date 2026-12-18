@@ -99,9 +99,23 @@ impl EditorView {
 
     pub fn restore_view_state(&mut self, state: &ViewState, cx: &mut Context<Self>) {
         self.preview_line = None;
+        self.center_line = None;
         self.editor.set_selections(&state.selections);
         self.scroll.scroll_to(state.left, state.top);
         self.changed(Reveal::Nothing, cx);
+    }
+
+    /// Go to Line closed without taking the view back: `editorNavigationQuickAccess.ts` keeps the
+    /// view state up to date as the cursor moves, so a cursor moved since, as by a click in the
+    /// editor, stays where it is. Otherwise the view is given back.
+    pub fn end_preview(&mut self, state: &ViewState, cx: &mut Context<Self>) {
+        if self.editor.selections() == state.selections {
+            self.restore_view_state(state, cx);
+        } else {
+            self.preview_line = None;
+            self.center_line = None;
+            cx.notify();
+        }
     }
 
     /// Highlights this line and brings it into the middle of the view; `None` takes the highlight
@@ -133,7 +147,11 @@ impl Shell {
             return;
         };
         let view = doc.view.read(cx);
-        let restore = view.view_state();
+        // Go to Line again: the view to give back is still the one before the first.
+        let restore = match self.quick_input.as_ref().map(|input| &input.purpose) {
+            Some(Purpose::GoToLine(state)) => state.clone(),
+            _ => view.view_state(),
+        };
         let target = parse(&view.editor, "");
         let items = vec![QuickItem::new(target.label)];
         let pick = self.open_quick_pick("", items, Purpose::GoToLine(restore), window, cx);
@@ -166,6 +184,7 @@ impl Shell {
         self.close_quick_pick(false, window, cx);
         view.update(cx, |view, cx| {
             view.preview_line = None;
+            view.center_line = None;
             view.editor.set_selections(&[Selection::cursor(position)]);
             view.changed(Reveal::LastInCenter, cx);
         });
@@ -179,7 +198,7 @@ mod tests {
 
     use buffer::{Eol, TextBuffer};
     use editor::EditorOptions;
-    use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 
     use super::*;
     use crate::keymap;
@@ -332,5 +351,77 @@ mod tests {
         cx.simulate_keystrokes("down");
         cx.run_until_parked();
         assert_eq!(cursor(&shell, cx), Position::new(2, 1));
+    }
+
+    fn previewed(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<usize> {
+        shell.read_with(cx, |shell, cx| {
+            shell.document.as_ref().unwrap().view.read(cx).preview_line
+        })
+    }
+
+    #[gpui::test]
+    fn escape_before_the_preview_is_painted_still_gives_the_view_back(cx: &mut TestAppContext) {
+        let (shell, cx) = start(&lines(500), cx);
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.go_to_line(window, cx);
+                shell.go_to_line_changed("400", cx);
+                shell.close_quick_pick(true, window, cx);
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(top(&shell, cx), 0.0);
+        assert_eq!(previewed(&shell, cx), None);
+    }
+
+    #[gpui::test]
+    fn a_click_in_the_editor_is_not_taken_back(cx: &mut TestAppContext) {
+        let (shell, cx) = start(&lines(500), cx);
+        // Focus moves only in an active window.
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_keystrokes("ctrl-g");
+        cx.simulate_input("300");
+        cx.run_until_parked();
+        let previewed_top = top(&shell, cx);
+        assert!(previewed_top > 0.0);
+        // A click in the middle of the view, where line 300 is.
+        let editor = cx.debug_bounds("editor-area").unwrap();
+        cx.simulate_click(editor.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(shell.read_with(cx, |shell, _| shell.quick_input.is_none()));
+        assert_eq!(top(&shell, cx), previewed_top);
+        let line = cursor(&shell, cx).line;
+        assert!((290..=310).contains(&line), "{line}");
+        assert_eq!(previewed(&shell, cx), None);
+    }
+
+    #[gpui::test]
+    fn another_pick_in_its_place_gives_the_view_back(cx: &mut TestAppContext) {
+        let (shell, cx) = start(&lines(500), cx);
+        cx.simulate_keystrokes("ctrl-g");
+        cx.simulate_input("400");
+        cx.run_until_parked();
+        assert!(top(&shell, cx) > 0.0);
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.change_language(window, cx)));
+        cx.run_until_parked();
+        assert_eq!(top(&shell, cx), 0.0);
+        assert_eq!(previewed(&shell, cx), None);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(top(&shell, cx), 0.0);
+    }
+
+    #[gpui::test]
+    fn ctrl_g_again_keeps_the_view_to_give_back(cx: &mut TestAppContext) {
+        let (shell, cx) = start(&lines(500), cx);
+        cx.simulate_keystrokes("ctrl-g");
+        cx.simulate_input("400");
+        cx.run_until_parked();
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.go_to_line(window, cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(top(&shell, cx), 0.0);
+        assert_eq!(cursor(&shell, cx), Position::new(1, 1));
     }
 }

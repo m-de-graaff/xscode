@@ -54,7 +54,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Entity<QuickPick> {
         let return_focus = match self.quick_input.take() {
-            Some(input) => input.return_focus,
+            Some(input) => {
+                // The pick it replaces is cancelled: what it showed is taken back.
+                self.take_back_preview(&input, cx);
+                input.return_focus
+            }
             None => window.focused(cx),
         };
         self.quick_opened += 1;
@@ -115,12 +119,8 @@ impl Shell {
         let Some(input) = self.quick_input.take() else {
             return;
         };
-        if cancelled
-            && let Purpose::GoToLine(state) = &input.purpose
-            && let Some(doc) = &self.document
-        {
-            doc.view
-                .update(cx, |view, cx| view.restore_view_state(state, cx));
+        if cancelled {
+            self.take_back_preview(&input, cx);
         }
         let had_focus = input.pick.read(cx).field.read(cx).is_focused(window);
         if had_focus && let Some(focus) = &input.return_focus {
@@ -138,6 +138,15 @@ impl Shell {
             _done: done,
         });
         cx.notify();
+    }
+
+    /// What a cancelled pick showed in the editor goes away.
+    fn take_back_preview(&self, input: &QuickInput, cx: &mut Context<Self>) {
+        if let Purpose::GoToLine(state) = &input.purpose
+            && let Some(doc) = &self.document
+        {
+            doc.view.update(cx, |view, cx| view.end_preview(state, cx));
+        }
     }
 
     /// The open pick, and the one that fades out.
