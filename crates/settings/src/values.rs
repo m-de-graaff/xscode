@@ -177,7 +177,7 @@ fn ligatures(value: &Value) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use editor::{FindOptions, FontOptions};
+    use editor::{FindOptions, FontOptions, WordWrap, WrappingIndent};
 
     use super::*;
 
@@ -229,6 +229,9 @@ mod tests {
                 empty_selection_clipboard: false,
                 spread_paste: false,
                 scroll_beyond_last_line: false,
+                word_wrap: WordWrap::Off,
+                word_wrap_column: 80,
+                wrapping_indent: WrappingIndent::Same,
                 find: FindOptions {
                     cursor_move_on_type: false,
                     find_on_type: false,

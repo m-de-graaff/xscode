@@ -25,6 +25,9 @@ pub(crate) struct Cursor {
     pub(crate) leftover: isize,
     /// The same for `start`, when a cursor is added above or below.
     pub(crate) start_leftover: isize,
+    /// Where a wrapped line breaks at `head`, the cursor shows at the end of the row before
+    /// instead of the start of the next.
+    pub(crate) row_end: bool,
 }
 
 impl Cursor {
@@ -39,6 +42,7 @@ impl Cursor {
             head: selection.head,
             leftover: 0,
             start_leftover: 0,
+            row_end: false,
         }
     }
 
@@ -63,6 +67,7 @@ impl Cursor {
             return Self {
                 head,
                 leftover,
+                row_end: false,
                 ..self
             };
         }

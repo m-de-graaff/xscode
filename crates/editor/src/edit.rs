@@ -190,6 +190,7 @@ impl Editor {
         if let Ok(pushed) = pushed {
             self.auto_whitespace.clear();
             self.set_cursors_after_edit(after);
+            self.view.text_changed(self.model.buffer(), &pushed.edits);
             self.find_text_changed(&old, &pushed.edits);
         }
     }
@@ -266,6 +267,7 @@ impl Editor {
         let selections = outcome.selections.unwrap_or_else(|| self.selections());
         self.set_cursors_after_edit(&selections);
         if !outcome.eol_changed {
+            self.view.text_changed(self.model.buffer(), &outcome.edits);
             self.find_text_changed(old, &outcome.edits);
         }
     }
