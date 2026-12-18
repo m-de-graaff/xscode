@@ -399,7 +399,11 @@ impl BracketPairs {
             }
             pair.open = move_range(pair.open);
             pair.close = pair.close.map(move_range);
-            pair.end = moved(pair.end, edits, false);
+            // A closed pair ends with its closing bracket: text typed after it is not inside.
+            pair.end = match pair.close {
+                Some(close) => close.end,
+                None => moved(pair.end, edits, false),
+            };
         }
         for item in &mut self.items {
             if let Item::Unexpected { range, gone, .. } = item {
@@ -507,14 +511,20 @@ impl Editor {
             return;
         }
         self.brackets.stale = true;
-        if let Some(pairs) = &mut self.brackets.pairs {
+        if self.buffer().len_chars() > MAX_BRACKET_CHARS {
+            // As VS Code drops its tree; they are found again when the text is small enough.
+            self.brackets.pairs = None;
+        } else if let Some(pairs) = &mut self.brackets.pairs {
             pairs.edited(edits);
         }
     }
 
     /// The width of a tab changed: the pairs are found again, for the indentation of the guides.
+    /// A job started before measures with the old width: its pairs are not taken.
     pub(crate) fn brackets_indentation_changed(&mut self) {
         self.brackets.stale = self.syntax.is_some();
+        self.brackets.running = None;
+        self.brackets.generation += 1;
     }
 
     /// The text changed everywhere, or the language changed: the pairs are found again.

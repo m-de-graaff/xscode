@@ -6,7 +6,7 @@ mod common;
 
 use buffer::{Eol, Position, Range, TextBuffer};
 use common::open;
-use editor::{BracketInfo, BracketPair, BracketPairs, Editor};
+use editor::{BracketInfo, BracketPair, BracketPairs, Editor, EditorOptions, MAX_BRACKET_CHARS};
 use syntax::{Brackets, Language};
 
 /// Text with `¹` and `²` (and the other superscript digits) at the places that matter, as
@@ -337,4 +337,65 @@ fn brackets_move_with_edits() {
             "[2,4 -> 2,5]!"
         ]
     );
+}
+
+/// Text typed right after a closing bracket is not inside its pair until the pairs are found again.
+#[test]
+fn text_after_a_closing_bracket_is_outside_its_pair() {
+    let mut editor = open(&["f(a)"]);
+    editor.set_language(Some(Language::Rust));
+    parse_editor(&mut editor);
+    editor.set_selections(&[common::cur(1, 5)]);
+    editor.type_text("xyz");
+    let pairs = editor.bracket_pairs().expect("brackets found");
+    assert_eq!(pairs.enclosing(Position::new(1, 6)), None);
+    assert_eq!(
+        pairs.pairs_in(Range::new(1, 3, 1, 3))[0].range,
+        Range::new(1, 2, 1, 5)
+    );
+}
+
+/// Text that grows past `MAX_BRACKET_CHARS` has no pairs, as VS Code drops its tree
+/// (`updateBracketPairsTree` in `bracketPairsImpl.ts`); they come back when it shrinks.
+#[test]
+fn text_grown_too_large_has_no_pairs() {
+    let filler = " ".repeat(MAX_BRACKET_CHARS - 10);
+    let mut editor = open(&["[1]", &filler]);
+    editor.set_language(Some(Language::Json));
+    parse_editor(&mut editor);
+    assert!(editor.bracket_pairs().is_some());
+    editor.set_selections(&[common::cur(1, 1)]);
+    editor.type_text("[2] [3] [4]");
+    assert!(editor.bracket_pairs().is_none());
+    parse_editor(&mut editor);
+    assert!(editor.bracket_pairs().is_none());
+    // Typing is undone a word at a time.
+    while editor.buffer().len_chars() > MAX_BRACKET_CHARS {
+        editor.undo();
+    }
+    parse_editor(&mut editor);
+    assert!(editor.bracket_pairs().is_some());
+}
+
+/// A change of the tab size while the pairs are being found: they are found again, as the guides
+/// measure indentation in tabs.
+#[test]
+fn a_tab_size_change_while_finding_finds_the_pairs_again() {
+    let mut editor = open(&["fn f() {", "\tg();", "}"]);
+    editor.set_language(Some(Language::Rust));
+    while let Some(job) = editor.parse_job() {
+        let parsed = job.run();
+        editor.parsed(parsed);
+    }
+    let job = editor.bracket_job().expect("a job to run");
+    let tab_size = editor.options().tab_size;
+    editor.set_options(EditorOptions {
+        tab_size: tab_size * 2,
+        ..editor.options().clone()
+    });
+    assert_eq!(editor.options().tab_size, tab_size * 2);
+    editor.brackets_found(job.run());
+    assert!(editor.brackets_stale());
+    editor.refresh_brackets();
+    assert!(!editor.brackets_stale());
 }
