@@ -25,6 +25,7 @@ mod panel;
 mod sashes;
 mod scroll_test;
 mod shell;
+mod status_bar;
 mod tab_bar;
 mod text_field;
 mod title_bar;

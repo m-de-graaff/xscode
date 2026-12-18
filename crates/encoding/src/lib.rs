@@ -3,10 +3,14 @@
 //! UTF-16 without a mark. Unlike there, a file that is not valid UTF-8 is not shown as UTF-8 with
 //! replacement characters: its encoding is guessed, and the guess has to give the same bytes back.
 
+mod supported;
+
 use std::fmt;
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{EncoderResult, WINDOWS_1252};
+
+pub use supported::{Supported, supported};
 
 /// How many bytes decide whether a file is binary.
 const ZERO_BYTE_SAMPLE: usize = 512;

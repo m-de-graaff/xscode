@@ -408,6 +408,11 @@ pub struct Colors {
     pub status_bar_bg: u32,
     pub status_bar_border: u32,
     pub status_bar_fg: u32,
+    /// An item under the mouse, and one that tells of an error.
+    pub status_item_hover_bg: u32,
+    pub status_item_hover_fg: u32,
+    pub status_item_error_bg: u32,
+    pub status_item_error_fg: u32,
     /// The text of the side bar, its title, and the header of its sections.
     pub side_bar_fg: u32,
     pub side_bar_title_fg: u32,
@@ -536,6 +541,10 @@ impl Colors {
             status_bar_bg: opaque(STATUS_BAR_BG),
             status_bar_border: opaque(BORDER),
             status_bar_fg: opaque(TEXT_SECONDARY),
+            status_item_hover_bg: opaque(SURFACE_HOVER),
+            status_item_hover_fg: opaque(TEXT_PRIMARY),
+            status_item_error_bg: opaque(ERROR_BG),
+            status_item_error_fg: opaque(ERROR),
             side_bar_fg: opaque(TEXT_SECONDARY),
             side_bar_title_fg: opaque(TEXT_MUTED),
             side_bar_section_bg: 0,
@@ -685,6 +694,10 @@ impl Colors {
             status_bar_bg: color("statusBar.noFolderBackground"),
             status_bar_border: color("statusBar.noFolderBorder"),
             status_bar_fg: color("statusBar.noFolderForeground"),
+            status_item_hover_bg: color("statusBarItem.hoverBackground"),
+            status_item_hover_fg: color("statusBarItem.hoverForeground"),
+            status_item_error_bg: color("statusBarItem.errorBackground"),
+            status_item_error_fg: color("statusBarItem.errorForeground"),
             // Unset, the side bar has the workbench's text color.
             side_bar_fg: theme
                 .color("sideBar.foreground")

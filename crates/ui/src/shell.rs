@@ -327,21 +327,9 @@ impl Render for Shell {
                 panel::panel(buttons),
             )
         });
-        let status_bar = parts.status_bar.map(|bounds| {
-            div()
-                .debug_selector(|| "status-bar".into())
-                .absolute()
-                .left(px(bounds.x))
-                .top(px(bounds.y))
-                .w(px(bounds.width))
-                .h(px(bounds.height))
-                .bg(rgba(colors.status_bar_bg))
-                .text_color(rgba(colors.status_bar_fg))
-                .when(colors.status_bar_border & 0xff != 0, |bar| {
-                    bar.border_t_1()
-                        .border_color(rgba(colors.status_bar_border))
-                })
-        });
+        let status_bar = parts
+            .status_bar
+            .map(|bounds| self.render_status_bar(bounds, shell_bg, &colors, cx));
 
         let sashes = self.render_sashes(&parts.sashes, &colors, cx);
 

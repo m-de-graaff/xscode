@@ -427,3 +427,44 @@ fn a_backup_that_fails_keeps_the_window_unless_told_otherwise(cx: &mut TestAppCo
     cx.run_until_parked();
     assert!(shell.read_with(cx, |shell, _| shell.closed));
 }
+
+#[gpui::test]
+fn a_failed_auto_save_stays_in_the_status_bar_until_a_save_works(cx: &mut TestAppContext) {
+    let dir = tempdir().unwrap();
+    let path = file(&dir, b"one");
+    let files = FileOptions {
+        auto_save: AutoSave::AfterDelay,
+        auto_save_delay: 1000,
+        ..FileOptions::default()
+    };
+    let (shell, cx) = window(cx, dir.path(), Some(path.clone()), files);
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions.clone()).unwrap();
+    cx.simulate_input("x");
+    wait(cx, Duration::from_millis(1000));
+    let error = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, cx| {
+            shell
+                .status_items(cx)
+                .into_iter()
+                .find(|item| item.error)
+                .map(|item| item.text)
+        })
+    };
+    assert_eq!(
+        error(&shell, cx).as_deref(),
+        Some("Failed to save 'a.txt': The file is read-only.")
+    );
+    // More typing does not take it away; a save that works does.
+    cx.simulate_input("y");
+    wait(cx, Duration::from_millis(1000));
+    assert!(error(&shell, cx).is_some());
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(&path, permissions).unwrap();
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert_eq!(error(&shell, cx), None);
+    assert_eq!(fs::read(&path).unwrap(), b"xyone");
+}

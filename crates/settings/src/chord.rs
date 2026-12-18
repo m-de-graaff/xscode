@@ -104,9 +104,56 @@ fn key_name(name: &str) -> Option<String> {
 
 /// Ported from VS Code 1.150.0 (MIT, Copyright (c) Microsoft Corporation):
 /// `src/vs/workbench/services/keybinding/test/browser/keybindingIO.test.ts`.
+impl Chord {
+    /// How VS Code shows the key on Windows, such as `Ctrl+K` or `Ctrl+Shift+UpArrow`
+    /// (`keybindingLabels.ts` `UILabelProvider`, `keyCodes.ts` `uiLabel`).
+    pub fn label(&self) -> String {
+        let mut label = String::new();
+        for (on, name) in [
+            (self.ctrl, "Ctrl+"),
+            (self.shift, "Shift+"),
+            (self.alt, "Alt+"),
+            (self.win, "Windows+"),
+        ] {
+            if on {
+                label.push_str(name);
+            }
+        }
+        let key = match self.key.as_str() {
+            "left" => "LeftArrow".to_owned(),
+            "up" => "UpArrow".to_owned(),
+            "right" => "RightArrow".to_owned(),
+            "down" => "DownArrow".to_owned(),
+            "pageup" => "PageUp".to_owned(),
+            "pagedown" => "PageDown".to_owned(),
+            "contextmenu" => "ContextMenu".to_owned(),
+            "browserback" => "BrowserBack".to_owned(),
+            "browserforward" => "BrowserForward".to_owned(),
+            key => {
+                let mut chars = key.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(chars).collect()
+                })
+            }
+        };
+        label.push_str(&key);
+        label
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_are_labeled_as_vs_code_shows_them() {
+        let label = |text: &str| parse_chords(text).unwrap()[0].label();
+        assert_eq!(label("ctrl+k"), "Ctrl+K");
+        assert_eq!(label("ctrl+shift+alt+up"), "Ctrl+Shift+Alt+UpArrow");
+        assert_eq!(label("f12"), "F12");
+        assert_eq!(label("ctrl+/"), "Ctrl+/");
+        assert_eq!(label("escape"), "Escape");
+    }
 
     /// `modifiers` has a letter for each: c, s, a and w.
     fn chord(modifiers: &str, key: &str) -> Chord {

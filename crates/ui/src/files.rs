@@ -45,9 +45,9 @@ pub struct Document {
     on_disk: Expected,
     /// `Editor::alternative_version` when the text was the same as the file.
     saved_version: u64,
-    /// The last save without asking failed: no more of them until a save the user asked for
-    /// works. VS Code's error mode.
-    save_failed: bool,
+    /// Why the last save without asking failed: no more of them until a save the user asked for
+    /// works. VS Code's error mode. The status bar shows it.
+    save_failed: Option<String>,
     /// What the backup is of, and the version it has.
     backed_up: Option<(Resource, u64)>,
     /// The version the timers of auto-save and of the backup were started for.
@@ -84,7 +84,25 @@ enum SaveError {
     Encoding(Unmappable),
 }
 
+impl SaveError {
+    fn message(&self) -> String {
+        match self {
+            SaveError::File(error) => error.to_string(),
+            SaveError::Encoding(error) => format!("{error}."),
+        }
+    }
+}
+
 impl Document {
+    /// Why the last save without asking failed, as VS Code's notification says it.
+    pub fn save_failure(&self) -> Option<&str> {
+        self.save_failed.as_deref()
+    }
+
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
     pub fn is_dirty(&self, cx: &App) -> bool {
         self.on_disk == Expected::Anything
             || self.view.read(cx).editor.alternative_version() != self.saved_version
@@ -275,7 +293,7 @@ impl Shell {
             exact: loaded.exact,
             on_disk: loaded.on_disk,
             saved_version: version,
-            save_failed: false,
+            save_failed: None,
             backed_up: None,
             seen_version: version,
             auto_save: None,
@@ -579,7 +597,7 @@ async fn write(
         doc.on_disk = Expected::Same(stat);
         doc.exact = true;
         doc.saved_version = version;
-        doc.save_failed = false;
+        doc.save_failed = None;
         let saved = !doc.is_dirty(cx);
         if renamed {
             shell
