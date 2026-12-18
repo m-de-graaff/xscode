@@ -271,31 +271,55 @@ fn xscode_icons_are_lucide_in_the_color_of_each_kind_of_file() {
     assert_eq!(entry.label, "XSCode Icons (Lucide)");
     let theme = entry.load().unwrap();
     let dark = ThemeKind::Dark;
-    for (item, expected) in [
-        (file("main.rs", Some("rust")), "file-code-orange.svg"),
-        (file("index.ts", Some("typescript")), "file-code-blue.svg"),
-        (file("package.json", Some("json")), "file-braces-yellow.svg"),
-        (file("Cargo.toml", Some("unknown")), "file-cog-grey.svg"),
-        (file("Cargo.lock", Some("unknown")), "file-lock-grey.svg"),
-        (file("LICENSE", Some("unknown")), "file-badge-yellow.svg"),
-        (file("logo.png", Some("unknown")), "file-image-purple.svg"),
-        (file("notes", Some("unknown")), "file-plain.svg"),
-        (folder("crates", false), "folder-folder.svg"),
-        (folder("crates", true), "folder-open-folder.svg"),
-        (folder("src", true), "folder-code-folder.svg"),
-    ] {
-        assert_eq!(
-            image(&theme, &item, dark).unwrap(),
-            expected,
-            "{}",
-            item.name
-        );
+    // The same icons in light themes, but for plain files, which are a darker grey there.
+    for kind in [dark, ThemeKind::Light] {
+        let plain = |name: &'static str| match kind {
+            ThemeKind::Light => name.replace(".svg", "light.svg"),
+            _ => name.to_owned(),
+        };
+        for (item, expected) in [
+            (file("main.rs", Some("rust")), "file-code-orange.svg".into()),
+            (
+                file("index.ts", Some("typescript")),
+                "file-code-blue.svg".into(),
+            ),
+            (
+                file("package.json", Some("json")),
+                "file-braces-yellow.svg".into(),
+            ),
+            (
+                file("Cargo.toml", Some("unknown")),
+                "file-cog-grey.svg".into(),
+            ),
+            (
+                file("Cargo.lock", Some("unknown")),
+                "file-lock-grey.svg".into(),
+            ),
+            (
+                file("LICENSE", Some("unknown")),
+                "file-badge-yellow.svg".into(),
+            ),
+            (
+                file("logo.png", Some("unknown")),
+                "file-image-purple.svg".into(),
+            ),
+            (file("notes", Some("unknown")), plain("file-plain.svg")),
+            (
+                file("notes.txt", Some("plaintext")),
+                plain("file-text-plain.svg"),
+            ),
+            (folder("crates", false), "folder-folder.svg".into()),
+            (folder("crates", true), "folder-open-folder.svg".into()),
+            (folder("src", true), "folder-code-folder.svg".into()),
+        ] {
+            assert_eq!(
+                image(&theme, &item, kind).unwrap(),
+                expected,
+                "{} in {kind:?}",
+                item.name
+            );
+        }
     }
-    let plain = file("notes", Some("unknown"));
-    assert_eq!(
-        image(&theme, &plain, ThemeKind::Light).unwrap(),
-        "file-plainlight.svg"
-    );
     // Every icon is in the app, and is an SVG with Lucide's shape in a color.
     let icon = theme.icon(&file("main.rs", Some("rust")), dark).unwrap();
     let IconImage::File(path) = theme.image(icon) else {

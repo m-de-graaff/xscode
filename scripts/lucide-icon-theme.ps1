@@ -141,10 +141,16 @@ $theme['folderNamesExpanded'] = $folders
 $theme['languageIds'] = Get-Map $languages
 $theme['fileExtensions'] = Get-Map $extensions
 $theme['fileNames'] = Get-Map $fileNames
-# Light themes: plain files in a darker grey.
+# Light themes: plain files in a darker grey. The light `file` rule is as specific as a top-level
+# `languageIds` rule and comes later in VS Code's CSS, so it would win over every language: the
+# file maps are repeated here, each a step more specific than its top-level rule, as Seti does.
+$lightLanguages = Get-Map $languages
+$lightLanguages['plaintext'] = Get-Icon 'file-text plainlight'
 $theme['light'] = [ordered]@{
     file = Get-Icon 'file plainlight'
-    languageIds = [ordered]@{ plaintext = Get-Icon 'file-text plainlight' }
+    languageIds = $lightLanguages
+    fileExtensions = $theme['fileExtensions']
+    fileNames = $theme['fileNames']
 }
 $theme['hidesExplorerArrows'] = $false
 $document = [ordered]@{ iconDefinitions = $definitions }
