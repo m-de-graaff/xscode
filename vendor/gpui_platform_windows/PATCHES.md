@@ -1,4 +1,4 @@
-# Local patch to gpui_platform_windows 0.3.0
+# Local patches to gpui_platform_windows 0.3.0
 
 Upstream: crates.io `gpui_platform_windows` 0.3.0 (zed-industries/zed, commit
 `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9`, `crates/gpui_platform_windows`), Apache-2.0

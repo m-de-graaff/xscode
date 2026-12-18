@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="crates/app/icons/xscode-dark.svg">
-  <img src="crates/app/icons/xscode.svg" alt="" width="96">
-</picture>
+<img src="docs/images/logo.svg" alt="" width="96">
 
 # XSCode
 
@@ -13,7 +10,7 @@ A native code editor for Windows, written from scratch in Rust, that looks and b
 
 [Status](#status) · [Build and run](#build-and-run) · [Performance](#performance) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Development](#development)
 
-<img src="docs/images/editor.png" alt="The XSCode window with a Rust file and its line numbers in the editor area. The activity bar, side bar, panel and status bar are still empty." width="900">
+<img src="docs/images/editor.png" alt="The XSCode window with a Rust file in its syntax colors. The activity bar, side bar, panel and status bar are still empty." width="900">
 
 </div>
 
@@ -92,7 +89,7 @@ has the results for all three test projects.
 
 ## Architecture
 
-This is the design. Today the app only has the window, the editor view, the text buffer, local files, settings and find.
+This is the design. Today the app only has the window, the editor view, the text buffer, local files, settings, find, syntax colors and color themes.
 
 ```mermaid
 flowchart LR
@@ -130,12 +127,15 @@ flowchart LR
 | [`backend`](crates/backend) | Reading and writing files; later everything that touches a project, local or remote | Local files |
 | [`settings`](crates/settings) | `settings.json`, `keybindings.json` and VS Code's default keys | Working |
 | [`state`](crates/state) | What is kept between runs, such as the window's place | Working |
+| [`syntax`](crates/syntax) | tree-sitter parsing and highlighting, and TextMate scopes for each token | Rust, TypeScript, JavaScript, JSON |
+| [`theme`](crates/theme) | VS Code color themes from the built-in set, `.vsix` files and extension folders, and their token colors | Working |
 | [`bench`](crates/bench) | Measures startup, memory and CPU of XSCode and VS Code | Working |
 | [`agent`](crates/agent) | The Linux program that will run inside WSL | Builds and prints its version |
-| `workbench`, `syntax`, `theme`, `search`, `git`, `lsp`, `terminal`, `fuzzy`, `exthost`, `ai` | See the [design document](docs/design/XSCode%20design%20document.md#crates) | Empty |
+| `workbench`, `search`, `git`, `lsp`, `terminal`, `fuzzy`, `exthost`, `ai` | See the [design document](docs/design/XSCode%20design%20document.md#crates) | Empty |
 
-[`vendor/gpui_platform_windows`](vendor/gpui_platform_windows) is GPUI's Windows backend with one
-patch: it stops redrawing idle windows on every screen refresh. [PATCHES.md](vendor/gpui_platform_windows/PATCHES.md)
+[`vendor/gpui_platform_windows`](vendor/gpui_platform_windows) is GPUI's Windows backend with two
+patches: it stops redrawing idle windows on every screen refresh, and a window reopened on a
+screen with another scale keeps its size. [PATCHES.md](vendor/gpui_platform_windows/PATCHES.md)
 has the details.
 
 ## Roadmap
