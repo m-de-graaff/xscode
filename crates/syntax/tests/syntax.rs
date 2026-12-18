@@ -259,3 +259,23 @@ fn after_a_reset_the_next_parse_starts_over() {
     parse(&mut syntax, &buffer);
     assert_same_as_fresh(&syntax, &buffer);
 }
+
+#[test]
+fn a_minified_file_is_highlighted_quickly() {
+    // One line of 600,000 numbers: only the first 20,000 chars are colored.
+    let text = format!("[{}1]", "1,".repeat(300_000));
+    let buffer = TextBuffer::new(&text, Eol::Lf);
+    let syntax = parsed(Language::Json, &buffer);
+    let start = std::time::Instant::now();
+    let spans = &syntax.highlights(&buffer, 1..2)[0];
+    assert!(
+        start.elapsed() < std::time::Duration::from_millis(500),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(spans.last().unwrap().chars.end, MAX_LINE_CHARS);
+    // Drawn again, the same lines cost nothing.
+    let start = std::time::Instant::now();
+    assert_eq!(&syntax.highlights(&buffer, 1..2)[0], spans);
+    assert!(start.elapsed() < std::time::Duration::from_millis(5));
+}

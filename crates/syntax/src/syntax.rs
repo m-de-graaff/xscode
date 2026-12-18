@@ -2,6 +2,7 @@
 //! snapshot of the text ([`ParseJob`]); until it is done, the old tree, moved by the edits,
 //! colors the text.
 
+use std::cell::RefCell;
 use std::ops::Range;
 
 use buffer::{TextBuffer, TextChange};
@@ -23,7 +24,13 @@ pub struct Syntax {
     /// The edits since the running parse took its snapshot, for its tree. `None` when the text
     /// changed in a way that needs a whole new parse.
     since: Option<Vec<InputEdit>>,
+    /// The last highlights, of these lines, while the tree did not change: a view draws the same
+    /// lines many times.
+    cache: RefCell<Option<Cached>>,
 }
+
+/// Lines, and their highlights.
+type Cached = (Range<usize>, Vec<Vec<Span>>);
 
 /// A parse of a snapshot of the text. Runs on any thread.
 #[derive(Debug)]
@@ -48,6 +55,7 @@ impl Syntax {
             stale: true,
             running: false,
             since: Some(Vec::new()),
+            cache: RefCell::new(None),
         }
     }
 
@@ -65,6 +73,7 @@ impl Syntax {
     pub fn edited(&mut self, after: &TextBuffer, changes: &[TextChange]) {
         let mut changes: Vec<&TextChange> = changes.iter().collect();
         changes.sort_by_key(|change| change.new_position);
+        self.cache.replace(None);
         for change in changes {
             let edit = input_edit(after, change);
             if let Some(tree) = &mut self.tree {
@@ -81,6 +90,7 @@ impl Syntax {
 
     /// The text changed everywhere, as when its line endings change: the next parse starts over.
     pub fn reset(&mut self) {
+        self.cache.replace(None);
         self.tree = None;
         self.stale = true;
         if self.running {
@@ -118,15 +128,25 @@ impl Syntax {
             tree.edit(edit);
         }
         self.tree = Some(tree);
+        self.cache.replace(None);
     }
 
     /// The highlights of `lines` (from 1, the end not included), one list per line. Empty lists
     /// before the first parse.
+    ///
+    /// `buffer` must be the text the tree was last told of.
     pub fn highlights(&self, buffer: &TextBuffer, lines: Range<usize>) -> Vec<Vec<Span>> {
-        match &self.tree {
-            Some(tree) => highlights(tree, self.language, buffer, lines),
-            None => vec![Vec::new(); lines.len()],
+        let Some(tree) = &self.tree else {
+            return vec![Vec::new(); lines.len()];
+        };
+        if let Some((cached, spans)) = &*self.cache.borrow()
+            && *cached == lines
+        {
+            return spans.clone();
         }
+        let spans = highlights(tree, self.language, buffer, lines.clone());
+        self.cache.replace(Some((lines, spans.clone())));
+        spans
     }
 
     /// The tree as an S-expression, for tests.

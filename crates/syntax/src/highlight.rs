@@ -99,20 +99,36 @@ pub(crate) fn highlights(
     if lines.is_empty() {
         return Vec::new();
     }
-    let start = buffer.line_to_byte(lines.start);
-    let end = buffer.line_to_byte(lines.end);
     let query = language.highlights();
     let names = query.capture_names();
-    let mut cursor = QueryCursor::new();
-    cursor.set_byte_range(start..end);
-    // (start, end, pattern, highlight) of each capture of a node.
+    // The colored part of each line: up to MAX_LINE_CHARS, the rest is not looked at.
+    let parts: Vec<Range<usize>> = lines
+        .clone()
+        .map(|line| {
+            let start = buffer.line_to_byte(line);
+            let len = buffer.line_prefix(line, MAX_LINE_CHARS).len();
+            start..start + len
+        })
+        .collect();
+    // (start, end, pattern, highlight) of each capture of a node. Lines in a row go in one query,
+    // up to the end of a line that is cut off: a minified file is one very long line.
     let mut captures = Vec::new();
-    let mut found = cursor.captures(query, tree.root_node(), Text(buffer));
-    while let Some((found, index)) = found.next() {
-        let capture = found.captures()[*index];
-        let range = capture.node.byte_range();
-        let highlight = Highlight::from_capture(names[capture.index as usize]);
-        captures.push((range.start, range.end, found.pattern_index, highlight));
+    let mut cursor = QueryCursor::new();
+    let mut from = 0;
+    for (index, part) in parts.iter().enumerate() {
+        let cut = buffer.line_len(lines.start + index) > MAX_LINE_CHARS;
+        if !cut && index + 1 < parts.len() {
+            continue;
+        }
+        cursor.set_byte_range(parts[from].start..part.end.max(parts[from].start + 1));
+        let mut found = cursor.captures(query, tree.root_node(), Text(buffer));
+        while let Some((found, index)) = found.next() {
+            let capture = found.captures()[*index];
+            let range = capture.node.byte_range();
+            let highlight = Highlight::from_capture(names[capture.index as usize]);
+            captures.push((range.start, range.end, found.pattern_index, highlight));
+        }
+        from = index + 1;
     }
     // Outer nodes first, so inner ones are painted over them. For one node the last pattern
     // wins, as in tree-sitter's own highlighter.
@@ -125,23 +141,29 @@ pub(crate) fn highlights(
         same
     });
 
-    let mut result = Vec::with_capacity(lines.len());
-    for line in lines {
-        let line_start = buffer.line_to_byte(line);
-        let text = buffer.line_prefix(line, MAX_LINE_CHARS);
-        let line_end = line_start + text.len();
-        let mut paint: Vec<Option<Highlight>> = vec![None; text.len()];
-        for &(start, end, _, highlight) in &captures {
-            if end <= line_start || start >= line_end {
+    let mut paint: Vec<Vec<Option<Highlight>>> =
+        parts.iter().map(|part| vec![None; part.len()]).collect();
+    for &(start, end, _, highlight) in &captures {
+        // Only the lines the capture is on.
+        let first = buffer.byte_to_line(start).max(lines.start);
+        let last = buffer
+            .byte_to_line(end.saturating_sub(1).max(start))
+            .min(lines.end - 1);
+        for line in first..=last {
+            let index = line - lines.start;
+            let part = &parts[index];
+            if end <= part.start || start >= part.end {
                 continue;
             }
-            let from = start.max(line_start) - line_start;
-            let to = end.min(line_end) - line_start;
-            paint[from..to].fill(highlight);
+            let from = start.max(part.start) - part.start;
+            let to = end.min(part.end) - part.start;
+            paint[index][from..to].fill(highlight);
         }
-        result.push(spans(&text, &paint));
     }
-    result
+    lines
+        .zip(paint)
+        .map(|(line, paint)| spans(&buffer.line_prefix(line, MAX_LINE_CHARS), &paint))
+        .collect()
 }
 
 /// The painted bytes of a line as spans of chars.
