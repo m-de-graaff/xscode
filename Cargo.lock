@@ -5090,6 +5090,7 @@ name = "syntax"
 version = "0.0.0"
 dependencies = [
  "buffer",
+ "regress",
  "streaming-iterator",
  "tree-sitter",
  "tree-sitter-javascript",
