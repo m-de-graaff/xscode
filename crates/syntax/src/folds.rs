@@ -168,10 +168,8 @@ impl Snapshot {
                     if end <= start {
                         continue;
                     }
-                    let last = buffer
-                        .byte_chunks(node.end_byte() - 1..node.end_byte())
-                        .next()
-                        .and_then(|chunk| chunk.bytes().next());
+                    // A byte, not a char: the node can end in a char of several bytes.
+                    let last = buffer.byte(node.end_byte() - 1);
                     let end = if last.is_some_and(|byte| PAIR_ENDS.contains(&byte)) {
                         (end - 1).max(start)
                     } else {

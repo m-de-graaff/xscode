@@ -152,3 +152,16 @@ fn json_objects_and_arrays() {
     );
     assert_eq!(json, [(1, 5, None), (2, 3, None),]);
 }
+
+/// A block that error recovery ends after a char of more than one byte: reading the char before
+/// its end must not split it.
+#[test]
+fn a_fold_may_end_in_a_wide_char() {
+    folds(Language::Rust, &["fn f() {", "    g();", "// café"]);
+    folds(Language::Rust, &["fn f() {", "    g(\"café"]);
+    folds(Language::Rust, &["m!(", "    café"]);
+    folds(Language::Rust, &["fn f() {", "    café"]);
+    folds(Language::JavaScript, &["f(", "  café"]);
+    folds(Language::JavaScript, &["const s = `", "café"]);
+    folds(Language::Json, &["[", "  \"café"]);
+}
