@@ -5,9 +5,10 @@
 //! Sizes from VS Code 1.150.0: the view's title 35 px high, 20 px in, in 11 px capitals
 //! (`paneviewlet.css`, `compositepart.css`); the folder's header 22 px (`paneview.css`); rows of
 //! 22 px (`explorerView.ts` `ITEM_HEIGHT`), indented 8 px and 8 more per level
-//! (`abstractTree.ts`, `workbench.tree.indent`), with a 16 px twistie that has 6 px after it
-//! (`tree.css`), then the 16 px icon with 6 px after it (`iconlabel.css`). Folders come first, then
-//! files, each by name as `compareFileNamesDefault` sorts them (`explorer.sortOrder` `default`).
+//! (`abstractTree.ts`, `workbench.tree.indent`), with a 16 px twistie that has 6 px after it and
+//! is drawn 3 px to the right (`tree.css`), then the 16 px icon with 6 px after it
+//! (`iconlabel.css`). Folders come first, then files, each by name as `compareFileNamesDefault`
+//! sorts them (`explorer.sortOrder` `default`).
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -31,6 +32,8 @@ pub const ROW_HEIGHT: f32 = 22.0;
 const INDENT: f32 = 8.0;
 const TWISTIE_WIDTH: f32 = 16.0;
 const TWISTIE_GAP: f32 = 6.0;
+/// `tree.css` draws the twistie 3 px right of its place (`transform: translateX(3px)`).
+const TWISTIE_SHIFT: f32 = 3.0;
 const ICON_GAP: f32 = 6.0;
 const SMALL_FONT: f32 = 11.0;
 const FONT_SIZE: f32 = 13.0;
@@ -288,7 +291,11 @@ impl Render for Explorer {
                     } else {
                         CHEVRON_RIGHT
                     };
+                    let debug_name: SharedString = format!("explorer-chevron-{}", row.name).into();
                     svg()
+                        .debug_selector(move || debug_name.to_string())
+                        .relative()
+                        .left(px(TWISTIE_SHIFT))
                         .data(shape.as_bytes())
                         .size(px(ICON_SIZE))
                         .text_color(rgba(colors.side_bar_fg))
@@ -416,6 +423,16 @@ mod tests {
         assert_eq!(file.origin.y, folder.origin.y + px(ROW_HEIGHT));
         assert_eq!(folder.size.height, px(ROW_HEIGHT));
         assert!(bounds(cx, "explorer-row-lib.rs").is_none());
+    }
+
+    #[gpui::test]
+    fn the_twistie_is_moved_3_px_right_as_in_vscode(cx: &mut TestAppContext) {
+        let (_dir, _explorer, cx) = explorer(cx);
+        let row = bounds(cx, "explorer-row-src").unwrap();
+        let chevron = bounds(cx, "explorer-chevron-src").unwrap();
+        // `tree.css` moves `.monaco-tl-twistie` with `transform: translateX(3px)`, which leaves
+        // the icon where it was.
+        assert_eq!(chevron.origin.x, row.origin.x + px(INDENT + TWISTIE_SHIFT));
     }
 
     #[gpui::test]
