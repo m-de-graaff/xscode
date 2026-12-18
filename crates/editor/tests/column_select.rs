@@ -118,3 +118,45 @@ fn lines_that_end_before_the_rectangle_get_no_cursor() {
     editor.column_select_to(3, 6, true);
     assert_selections(&editor, &[sel(1, 5, 1, 7), sel(3, 5, 3, 7)]);
 }
+
+// Not from VS Code: rectangles over rows, where lines wrap or fold.
+
+#[test]
+fn a_rectangle_goes_by_wrapped_rows() {
+    let mut editor = open(&["aaaa bbbb cccc"]);
+    let options = editor::WrapOptions {
+        indent: editor::WrappingIndent::None,
+        ..editor::WrapOptions::new(5)
+    };
+    editor.set_wrap(Some(options));
+    let rows: Vec<String> = (1..=editor.view_row_count())
+        .map(|row| editor.view_row_text(&editor.view_row(row), usize::MAX))
+        .collect();
+    assert_eq!(rows, ["aaaa ", "bbbb ", "cccc"]);
+    editor.set_selections(&[cur(1, 2)]);
+    editor.column_select_to(3, 3, true);
+    assert_selections(
+        &editor,
+        &[sel(1, 2, 1, 4), sel(1, 7, 1, 9), sel(1, 12, 1, 14)],
+    );
+    // Down from the second row adds the third, by keys too.
+    editor.set_selections(&[cur(1, 7)]);
+    editor.column_select(Motion::Right);
+    editor.column_select(Motion::Down);
+    assert_selections(&editor, &[sel(1, 7, 1, 8), sel(1, 12, 1, 13)]);
+}
+
+#[test]
+fn a_rectangle_skips_folded_lines() {
+    let options = editor::EditorOptions {
+        folding_strategy: editor::FoldingStrategy::Indentation,
+        ..editor::EditorOptions::default()
+    };
+    let mut editor = common::open_with(&["abcd", "  ef", "  gh", "ijkl"], options);
+    editor.refresh_folds();
+    editor.fold(None, None, Some(vec![1]));
+    assert_eq!(editor.hidden_ranges(), [(2, 3)]);
+    editor.set_selections(&[cur(1, 2)]);
+    editor.column_select_to(2, 3, true);
+    assert_selections(&editor, &[sel(1, 2, 1, 4), sel(4, 2, 4, 4)]);
+}

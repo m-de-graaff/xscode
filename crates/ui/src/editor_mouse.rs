@@ -21,7 +21,7 @@ pub struct Place {
     pub at: Position,
     /// At a break of a wrapped line, the place is the end of the row above.
     row_end: bool,
-    /// The line, and how many cells lie to the left. Can lie outside the text.
+    /// The row, and how many cells of it lie to the left. Can lie outside the text.
     cell: (usize, usize),
 }
 
@@ -60,19 +60,21 @@ impl EditorView {
         let column = row.column(view_column);
         let row_end =
             view_column == row.max_column() && column < self.editor.buffer().line_max_column(line);
-        // Characters are not always drawn as wide as they count. Rectangles go by the columns of
-        // whole lines, also where lines wrap.
+        // Characters are not always drawn as wide as they count, so in the text rectangles go by
+        // the columns of the row; after it, by the distance.
         let cells = if on_row && column < row.end_column {
-            self.editor.visible_column(line, column)
-        } else if row.start_column == 1 && row.indent == 0 {
-            (x.max(0.0) / f64::from(font.char_width)).round() as usize
+            self.editor.row_visible_column(row_number, view_column)
+        } else if on_row {
+            let end = self.editor.row_visible_column(row_number, row.max_column());
+            let past = (x.max(0.0) / f64::from(font.char_width)).round() as usize;
+            end.max(past)
         } else {
-            self.editor.visible_column(line, row.end_column)
+            self.editor.row_visible_column(row_number, view_column)
         };
         Some(Place {
             at: Position::new(line, column),
             row_end,
-            cell: (line, cells),
+            cell: (row_number, cells),
         })
     }
 
