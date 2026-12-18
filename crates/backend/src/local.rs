@@ -60,15 +60,18 @@ fn read(path: &Path) -> Result<FileContent, FileError> {
 }
 
 /// As `diskFileSystemProvider.ts`'s `readdir`: a link is what it points to, and a link that
-/// points nowhere is a file.
+/// points nowhere is a file. An entry that cannot be read is left out, as one without permission.
 fn list(path: &Path) -> Result<Vec<DirEntry>, FileError> {
     if !fs::metadata(path)?.is_dir() {
         return Err(FileError::NotFolder);
     }
     let mut entries = Vec::new();
     for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let is_folder = match entry.file_type()? {
+        let Ok(entry) = entry else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let is_folder = match kind {
             kind if kind.is_symlink() => fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()),
             kind => kind.is_dir(),
         };
