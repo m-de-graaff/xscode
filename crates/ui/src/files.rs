@@ -5,6 +5,7 @@
 
 mod auto_save;
 mod encoding_picker;
+mod language_picker;
 #[cfg(test)]
 mod tests;
 

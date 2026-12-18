@@ -55,6 +55,18 @@ impl Language {
         }
     }
 
+    /// The language of a VS Code language id: its own, and those it also reads.
+    pub fn for_id(id: &str) -> Option<Language> {
+        match id {
+            "rust" => Some(Language::Rust),
+            "typescript" => Some(Language::TypeScript),
+            "typescriptreact" => Some(Language::Tsx),
+            "javascript" | "javascriptreact" => Some(Language::JavaScript),
+            "json" | "jsonc" => Some(Language::Json),
+            _ => None,
+        }
+    }
+
     /// The name VS Code shows for it.
     pub fn name(self) -> &'static str {
         match self {

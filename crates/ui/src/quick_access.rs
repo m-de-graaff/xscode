@@ -21,6 +21,8 @@ pub enum Purpose {
     TabSize(Option<bool>),
     /// The encoding item: reopen or save, then the encodings with these keys.
     EncodingAction,
+    /// The language item, and the ids of its rows: `None` for Auto Detect.
+    Language(Vec<Option<&'static str>>),
     Encoding {
         reopen: bool,
         keys: Vec<&'static str>,
@@ -88,6 +90,10 @@ impl Shell {
             ) => {
                 let index = *index;
                 self.encoding_pick_accepted(index, window, cx);
+            }
+            (QuickEvent::Accepted(Some(index)), Purpose::Language(_)) => {
+                let index = *index;
+                self.language_pick_accepted(index, window, cx);
             }
             (QuickEvent::Accepted(Some(index)), _) => {
                 let index = *index;

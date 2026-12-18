@@ -135,6 +135,7 @@
     { "key": "ctrl+0", "command": "workbench.action.focusSideBar" },
     { "key": "ctrl+j", "command": "workbench.action.togglePanel" },
     { "key": "ctrl+g", "command": "workbench.action.gotoLine" },
+    { "key": "ctrl+k m", "command": "workbench.action.editor.changeLanguageMode" },
     { "key": "enter", "command": "quickInput.accept", "when": "inQuickInput" },
     { "key": "escape", "command": "quickInput.hide", "when": "inQuickInput" },
     { "key": "down", "command": "quickInput.next", "when": "inQuickInput" },

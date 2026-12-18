@@ -4,6 +4,7 @@
 //! `compareAnything`, `quickInputActions.ts` binds the keys, and `media/quickInput.css` lays it
 //! out. Go to Line and the pickers of the status bar use it.
 
+use std::cmp::Ordering;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -84,6 +85,10 @@ pub struct QuickPick {
     items: Vec<QuickItem>,
     /// Whether the text filters and sorts the items. Go to Line shows its one row whatever is typed.
     filtering: bool,
+    /// Whether the text also finds items by their description: `matchOnDescription`.
+    match_description: bool,
+    /// Whether text filtered the rows: groups then do not show.
+    filtered: bool,
     shown: Vec<Shown>,
     /// The row with the keyboard, in `shown`.
     active: usize,
@@ -116,6 +121,8 @@ impl QuickPick {
             field,
             items,
             filtering: true,
+            match_description: false,
+            filtered: false,
             shown: Vec::new(),
             active: 0,
             scroll: 0,
@@ -161,6 +168,12 @@ impl QuickPick {
             .collect()
     }
 
+    pub fn set_match_description(&mut self, match_description: bool, cx: &mut Context<Self>) {
+        self.match_description = match_description;
+        let text = self.text(cx);
+        self.filter(&text);
+    }
+
     /// Puts the keyboard on this item, such as the one in use.
     pub fn set_active_item(&mut self, index: usize) {
         if let Some(row) = self.shown.iter().position(|shown| shown.index == index) {
@@ -178,7 +191,8 @@ impl QuickPick {
     /// sorted by `compareAnything`. The first row gets the keyboard.
     fn filter(&mut self, text: &str) {
         let query = text.trim();
-        self.shown = if !self.filtering || query.is_empty() {
+        self.filtered = self.filtering && !query.is_empty();
+        self.shown = if !self.filtered {
             (0..self.items.len())
                 .map(|index| Shown {
                     index,
@@ -191,18 +205,33 @@ impl QuickPick {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, item)| {
-                    fuzzy::matches_fuzzy(query, &item.label)
+                    let label = fuzzy::matches_fuzzy(query, &item.label);
+                    let description = || {
+                        let description = item
+                            .description
+                            .as_deref()
+                            .filter(|_| self.match_description)?;
+                        fuzzy::matches_fuzzy(query, description).map(|_| Vec::new())
+                    };
+                    label
+                        .or_else(description)
                         .map(|highlights| Shown { index, highlights })
                 })
                 .collect();
             let look_for = query.to_lowercase();
-            shown.sort_by(|a, b| {
-                fuzzy::compare_anything(
-                    &self.items[a.index].label,
-                    &self.items[b.index].label,
-                    &look_for,
-                )
-            });
+            // `compareEntries`: rows whose label matches first.
+            shown.sort_by(
+                |a, b| match (a.highlights.is_empty(), b.highlights.is_empty()) {
+                    (false, true) => Ordering::Less,
+                    (true, false) => Ordering::Greater,
+                    (true, true) => Ordering::Equal,
+                    (false, false) => fuzzy::compare_anything(
+                        &self.items[a.index].label,
+                        &self.items[b.index].label,
+                        &look_for,
+                    ),
+                },
+            );
             shown
         };
         self.active = 0;
@@ -211,7 +240,7 @@ impl QuickPick {
 
     /// Whether the rows are in the order given: nothing filters them.
     fn grouped(&self) -> bool {
-        self.shown.iter().all(|shown| shown.highlights.is_empty())
+        !self.filtered
     }
 
     fn rows_in_view(&self) -> usize {
