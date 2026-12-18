@@ -9,7 +9,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Window, prelude::*};
-use settings::{Settings, user_rules};
+use settings::{AutoSave, Settings, user_rules};
 
 use crate::files::{ask, open};
 use crate::keymap;
@@ -103,7 +103,7 @@ impl Shell {
         let mut problems = Vec::new();
         if texts.settings != before.settings {
             match texts.settings.and_then(|text| Settings::parse(&text)) {
-                Ok(settings) => self.set_settings(settings, cx),
+                Ok(settings) => self.set_settings(settings, window, cx),
                 Err(error) => problems.push((SETTINGS, error)),
             }
         }
@@ -128,13 +128,19 @@ impl Shell {
         }
     }
 
-    fn set_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
+    fn set_settings(&mut self, settings: Settings, window: &Window, cx: &mut Context<Self>) {
         if let Some(doc) = &self.document {
             let options = settings.editor.clone();
             doc.view
                 .update(cx, |view, cx| view.set_options(options, cx));
         }
+        // Turning auto-save on saves what is unsaved, as in VS Code.
+        let auto_save_on = self.settings.files.auto_save == AutoSave::Off
+            && settings.files.auto_save != AutoSave::Off;
         self.settings = settings;
+        if auto_save_on {
+            self.auto_save(window, cx);
+        }
     }
 
     /// `workbench.action.openSettingsJson`

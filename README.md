@@ -37,8 +37,9 @@ only draws.
 - VS Code's `settings.json` and `keybindings.json` for what is built so far (Ctrl+, and Ctrl+K Ctrl+S open them)
 - Find and replace in the file with VS Code's widget and keys (Ctrl+F, Ctrl+H), with regular expressions, case, whole word and Find in Selection
 - Word wrap as in VS Code (`editor.wordWrap`, `wordWrapColumn`, `wrappingIndent`, Alt+Z), and files of 100 MB that open, scroll and search without stalling
+- Auto-save (`files.autoSave`, `files.autoSaveDelay`) and hot exit (`files.hotExit`): unsaved text is kept when the window closes or the app is killed, and comes back at the next start
 
-**Next:** auto-save and backups. See the [roadmap](#roadmap).
+**Next:** syntax highlighting with tree-sitter. See the [roadmap](#roadmap).
 
 ## Build and run
 
@@ -73,9 +74,9 @@ Measured with this repo open and one source file showing:
 
 | | VS Code 1.150.0 | Target | XSCode today |
 | --- | ---: | ---: | ---: |
-| Startup to window | 7728 ms | ≤ 3860 ms | 652 ms |
+| Startup to window | 7728 ms | ≤ 3860 ms | 567 ms |
 | Idle memory | 1118 MiB | ≤ 279 MiB | 68 MiB |
-| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.36 |
+| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.50 |
 
 **This is not a like-for-like comparison.** XSCode does very little of what VS Code does, so its
 numbers will rise as features land. With a 100 MB file open: 794 ms to the window, 177 MiB idle. The table shows how much room is left. The VS Code figures
@@ -140,7 +141,7 @@ has the details.
 | | Milestone | State |
 | --- | --- | --- |
 | M0 | Setup, CI and VS Code baselines | Done |
-| M1 | Foundation: editing, files, settings, find and replace, auto-save | In progress: 8 of 9 phases done |
+| M1 | Foundation: editing, files, settings, find and replace, auto-save | Done: 9 of 9 phases |
 | M2 | Syntax highlighting, folding, VS Code color and icon themes | |
 | M3 | Workbench: explorer, tabs, splits, command palette, search | |
 | M4 | WSL agent | |

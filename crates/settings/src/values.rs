@@ -15,6 +15,7 @@ pub struct Settings {
     pub editor: EditorOptions,
     /// `files.eol`: for new files, and for files without a line break.
     pub eol: Eol,
+    pub files: FileOptions,
 }
 
 impl Default for Settings {
@@ -22,8 +23,61 @@ impl Default for Settings {
         Self {
             editor: EditorOptions::default(),
             eol: if cfg!(windows) { Eol::CrLf } else { Eol::Lf },
+            files: FileOptions::default(),
         }
     }
+}
+
+/// When files save themselves, and what is kept of unsaved text when the app quits. The settings
+/// of VS Code 1.150.0's `src/vs/workbench/contrib/files/browser/files.contribution.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileOptions {
+    /// `files.autoSave`
+    pub auto_save: AutoSave,
+    /// `files.autoSaveDelay`, in milliseconds.
+    pub auto_save_delay: u64,
+    /// `files.hotExit`
+    pub hot_exit: HotExit,
+}
+
+impl Default for FileOptions {
+    fn default() -> Self {
+        Self {
+            auto_save: AutoSave::Off,
+            auto_save_delay: 1000,
+            hot_exit: HotExit::OnExit,
+        }
+    }
+}
+
+impl FileOptions {
+    /// `hasShortAutoSaveDelay`: saves come so often that backups wait longer, so they do not
+    /// race them.
+    pub fn short_auto_save_delay(&self) -> bool {
+        self.auto_save == AutoSave::AfterDelay && self.auto_save_delay <= 1000
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoSave {
+    Off,
+    /// `files.autoSaveDelay` after the last change.
+    AfterDelay,
+    /// When the editor or the window loses the focus.
+    OnFocusChange,
+    /// When the window loses the focus.
+    OnWindowChange,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotExit {
+    /// Ask to save unsaved text when the window closes.
+    Off,
+    /// Keep a backup of unsaved text when the app quits, and show it again at the next start.
+    /// Closing the only window quits the app.
+    OnExit,
+    /// The same, also when a window with a folder closes. With one window, as `OnExit`.
+    OnExitAndWindowClose,
 }
 
 impl Settings {
@@ -56,6 +110,36 @@ impl Settings {
                 Some("\r\n") => self.eol = Eol::CrLf,
                 _ => {}
             },
+            "files.autoSave" => {
+                let auto_save = match value.as_str() {
+                    Some("off") => Some(AutoSave::Off),
+                    Some("afterDelay") => Some(AutoSave::AfterDelay),
+                    Some("onFocusChange") => Some(AutoSave::OnFocusChange),
+                    Some("onWindowChange") => Some(AutoSave::OnWindowChange),
+                    _ => None,
+                };
+                set(&mut self.files.auto_save, auto_save);
+            }
+            // A negative delay is the default, as in `FilesConfigurationService`.
+            "files.autoSaveDelay" => set(
+                &mut self.files.auto_save_delay,
+                number(value).map(|delay| {
+                    if delay < 0.0 {
+                        1000
+                    } else {
+                        delay.min(1e12) as u64
+                    }
+                }),
+            ),
+            "files.hotExit" => {
+                let hot_exit = match value.as_str() {
+                    Some("off") => Some(HotExit::Off),
+                    Some("onExit") => Some(HotExit::OnExit),
+                    Some("onExitAndWindowClose") => Some(HotExit::OnExitAndWindowClose),
+                    _ => None,
+                };
+                set(&mut self.files.hot_exit, hot_exit);
+            }
             "editor.fontFamily" => set(&mut editor.font.family, text(value)),
             "editor.fontSize" => set(&mut editor.font.size, number(value).map(|n| n as f32)),
             "editor.fontWeight" => set(&mut editor.font.weight, weight(value)),
@@ -241,6 +325,9 @@ mod tests {
             "editor.find.loop": false,
             "editor.find.closeOnResult": true,
             "files.eol": "\n",
+            "files.autoSave": "afterDelay",
+            "files.autoSaveDelay": 500,
+            "files.hotExit": "off",
         }"#;
         let expected = Settings {
             editor: EditorOptions {
@@ -275,6 +362,11 @@ mod tests {
                 },
             },
             eol: Eol::Lf,
+            files: FileOptions {
+                auto_save: AutoSave::AfterDelay,
+                auto_save_delay: 500,
+                hot_exit: HotExit::Off,
+            },
         };
         assert_eq!(Settings::parse(text), Ok(expected));
     }
@@ -327,5 +419,41 @@ mod tests {
             SeedSearchString::Never
         );
         assert_eq!(find.auto_find_in_selection, AutoFindInSelection::Always);
+    }
+
+    #[test]
+    fn auto_save_and_hot_exit_take_vs_codes_values() {
+        let files = |text: &str| Settings::parse(text).unwrap().files;
+        assert_eq!(files("{}"), FileOptions::default());
+        let text =
+            r#"{ "files.autoSave": "onFocusChange", "files.hotExit": "onExitAndWindowClose" }"#;
+        assert_eq!(files(text).auto_save, AutoSave::OnFocusChange);
+        assert_eq!(files(text).hot_exit, HotExit::OnExitAndWindowClose);
+        assert_eq!(
+            files(r#"{ "files.autoSave": "onWindowChange" }"#).auto_save,
+            AutoSave::OnWindowChange
+        );
+        // Unknown values keep the default; a negative delay is the default.
+        assert_eq!(
+            files(r#"{ "files.autoSave": "sometimes" }"#).auto_save,
+            AutoSave::Off
+        );
+        assert_eq!(
+            files(r#"{ "files.autoSaveDelay": -5 }"#).auto_save_delay,
+            1000
+        );
+        assert_eq!(files(r#"{ "files.autoSaveDelay": 0 }"#).auto_save_delay, 0);
+    }
+
+    #[test]
+    fn backups_wait_longer_when_saves_come_often() {
+        let options = |auto_save, auto_save_delay| FileOptions {
+            auto_save,
+            auto_save_delay,
+            ..FileOptions::default()
+        };
+        assert!(options(AutoSave::AfterDelay, 1000).short_auto_save_delay());
+        assert!(!options(AutoSave::AfterDelay, 1001).short_auto_save_delay());
+        assert!(!options(AutoSave::OnFocusChange, 0).short_auto_save_delay());
     }
 }
