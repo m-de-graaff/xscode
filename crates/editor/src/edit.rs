@@ -191,8 +191,10 @@ impl Editor {
             self.auto_whitespace.clear();
             self.set_cursors_after_edit(after);
             self.view.text_changed(self.model.buffer(), &pushed.edits);
+            self.folds_text_changed(&old, &pushed.edits);
             self.syntax_edited(&pushed.edits);
             self.find_text_changed(&old, &pushed.edits);
+            self.reveal_folded_cursors();
         }
     }
 
@@ -271,12 +273,15 @@ impl Editor {
         if outcome.eol_changed {
             // The step's edits may count other line endings than the text has now.
             self.view.rebuild(self.model.buffer());
+            self.folds_reset();
             self.syntax_reset();
         } else {
             self.view.text_changed(self.model.buffer(), &outcome.edits);
+            self.folds_text_changed(old, &outcome.edits);
             self.syntax_edited(&outcome.edits);
             self.find_text_changed(old, &outcome.edits);
         }
+        self.reveal_folded_cursors();
     }
 
     /// Removes indentation that Enter or Tab added, where nothing was typed after it and all

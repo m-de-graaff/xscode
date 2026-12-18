@@ -4,7 +4,8 @@
 
 use buffer::Eol;
 use editor::{
-    AutoFindInSelection, EditorOptions, LineNumbers, SeedSearchString, WordWrap, WrappingIndent,
+    AutoFindInSelection, EditorOptions, FoldingStrategy, HighlightActiveIndentation, LineNumbers,
+    SeedSearchString, ShowFoldingControls, WordWrap, WrappingIndent,
 };
 use serde_json::{Map, Value};
 
@@ -244,6 +245,49 @@ impl Settings {
             }
             "editor.find.loop" => set(&mut editor.find.loop_search, flag(value)),
             "editor.find.closeOnResult" => set(&mut editor.find.close_on_result, flag(value)),
+            "editor.folding" => set(&mut editor.folding, flag(value)),
+            "editor.foldingStrategy" => {
+                let strategy = match value.as_str() {
+                    Some("auto") => Some(FoldingStrategy::Auto),
+                    Some("indentation") => Some(FoldingStrategy::Indentation),
+                    _ => None,
+                };
+                set(&mut editor.folding_strategy, strategy);
+            }
+            "editor.foldingHighlight" => set(&mut editor.folding_highlight, flag(value)),
+            "editor.foldingMaximumRegions" => set(
+                &mut editor.folding_maximum_regions,
+                number(value).map(|limit| limit.clamp(10.0, 65000.0) as usize),
+            ),
+            "editor.foldingImportsByDefault" => {
+                set(&mut editor.folding_imports_by_default, flag(value));
+            }
+            "editor.showFoldingControls" => {
+                let controls = match value.as_str() {
+                    Some("always") => Some(ShowFoldingControls::Always),
+                    Some("never") => Some(ShowFoldingControls::Never),
+                    Some("mouseover") => Some(ShowFoldingControls::Mouseover),
+                    _ => None,
+                };
+                set(&mut editor.show_folding_controls, controls);
+            }
+            "editor.unfoldOnClickAfterEndOfLine" => {
+                set(&mut editor.unfold_on_click_after_end_of_line, flag(value));
+            }
+            "editor.guides.indentation" => set(&mut editor.indent_guides, flag(value)),
+            "editor.guides.highlightActiveIndentation" => {
+                let highlight = match value.as_str() {
+                    Some("always") => Some(HighlightActiveIndentation::Always),
+                    _ => flag(value).map(|on| {
+                        if on {
+                            HighlightActiveIndentation::On
+                        } else {
+                            HighlightActiveIndentation::Off
+                        }
+                    }),
+                };
+                set(&mut editor.highlight_active_indentation, highlight);
+            }
             _ => {}
         }
     }
@@ -333,6 +377,15 @@ mod tests {
             "editor.find.autoFindInSelection": "multiline",
             "editor.find.loop": false,
             "editor.find.closeOnResult": true,
+            "editor.folding": false,
+            "editor.foldingStrategy": "indentation",
+            "editor.foldingHighlight": false,
+            "editor.foldingMaximumRegions": 1,
+            "editor.foldingImportsByDefault": true,
+            "editor.showFoldingControls": "always",
+            "editor.unfoldOnClickAfterEndOfLine": true,
+            "editor.guides.indentation": false,
+            "editor.guides.highlightActiveIndentation": "always",
             "files.eol": "\n",
             "files.autoSave": "afterDelay",
             "files.autoSaveDelay": 500,
@@ -370,6 +423,16 @@ mod tests {
                     loop_search: false,
                     close_on_result: true,
                 },
+                folding: false,
+                folding_strategy: FoldingStrategy::Indentation,
+                folding_highlight: false,
+                // At least 10.
+                folding_maximum_regions: 10,
+                folding_imports_by_default: true,
+                show_folding_controls: ShowFoldingControls::Always,
+                unfold_on_click_after_end_of_line: true,
+                indent_guides: false,
+                highlight_active_indentation: HighlightActiveIndentation::Always,
             },
             eol: Eol::Lf,
             files: FileOptions {

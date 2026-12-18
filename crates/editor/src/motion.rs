@@ -80,9 +80,9 @@ impl Editor {
         let separators = &self.options().word_separators;
         let to = match motion {
             Motion::Left if collapse => range.start,
-            Motion::Left => left(buffer, head),
+            Motion::Left => self.past_hidden(left(buffer, head), false),
             Motion::Right if collapse => range.end,
-            Motion::Right => right(buffer, head),
+            Motion::Right => self.past_hidden(right(buffer, head), true),
             Motion::Up => return vertical_move(false, 1),
             Motion::Down => return vertical_move(true, 1),
             Motion::PageUp => return vertical_move(false, self.page_lines),
@@ -124,6 +124,17 @@ impl Editor {
 }
 
 impl Editor {
+    /// A place in hidden lines moves past them, as Left and Right move in rows in VS Code: to the
+    /// line below them going forward, to the end of the line above them going back.
+    fn past_hidden(&self, at: Position, forward: bool) -> Position {
+        let buffer = self.buffer();
+        match self.view.hidden_range(at.line) {
+            Some((_, end)) if forward && end < buffer.line_count() => Position::new(end + 1, 1),
+            Some((start, _)) => Position::new(start - 1, buffer.line_max_column(start - 1)),
+            None => at,
+        }
+    }
+
     /// `count` rows up or down, as [`vertical`] does for lines, and whether the cursor shows at
     /// the end of its row. Follows `MoveOperations.up` and `down`, which move in rows.
     pub(crate) fn vertical_rows(
@@ -136,7 +147,7 @@ impl Editor {
         to_edge: bool,
     ) -> (Position, isize, bool) {
         let (buffer, tab_size) = (self.buffer(), self.tab_size());
-        if !self.wrapping() {
+        if !self.wrapping() && !self.view.has_hidden() {
             let (to, leftover) = vertical(buffer, tab_size, from, leftover, down, count, to_edge);
             return (to, leftover, false);
         }

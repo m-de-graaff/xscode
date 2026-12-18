@@ -1,6 +1,7 @@
 //! The rows that lines are drawn in. Follows `ViewModelLinesFromProjectedModel` in VS Code
 //! 1.150.0's `src/vs/editor/common/viewModel/viewModelLines.ts` and `ModelLineProjectionData` in
-//! `src/vs/editor/common/modelLineProjectionData.ts`. Without word wrap a line is one row.
+//! `src/vs/editor/common/modelLineProjectionData.ts`. Without word wrap a line is one row. The
+//! lines of a folded range are hidden: they have no rows (`setHiddenAreas`).
 
 use buffer::{AppliedEdit, Position, Range, TextBuffer};
 
@@ -70,6 +71,28 @@ pub(crate) struct ViewLines {
     breaks: Vec<Option<LineBreaks>>,
     /// The rows before each line, and the number of rows at the end. Empty without wrapping.
     starts: Vec<usize>,
+    /// The lines without rows, in order and apart.
+    hidden: Vec<Hidden>,
+}
+
+/// Lines without rows: `start..=end`, after `before` lines that are hidden too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Hidden {
+    start: usize,
+    end: usize,
+    before: usize,
+}
+
+impl Hidden {
+    /// The row of the line above, the first line shown before it.
+    fn row_above(&self) -> usize {
+        self.start - 1 - self.before
+    }
+
+    /// How many lines are hidden up to its end.
+    fn through(&self) -> usize {
+        self.before + self.end - self.start + 1
+    }
 }
 
 /// Whether VS Code would wrap this text at all.
@@ -125,11 +148,77 @@ impl ViewLines {
         }
         self.starts.reserve(self.breaks.len() + 1);
         let mut rows = 0;
-        for breaks in &self.breaks {
+        let mut hidden = self.hidden.iter().peekable();
+        for (index, breaks) in self.breaks.iter().enumerate() {
+            let line = index + 1;
             self.starts.push(rows);
+            while hidden.next_if(|range| range.end < line).is_some() {}
+            if hidden.peek().is_some_and(|range| range.start <= line) {
+                continue;
+            }
             rows += breaks.as_ref().map_or(1, |breaks| breaks.offsets.len());
         }
         self.starts.push(rows);
+    }
+
+    /// Hides these lines, given as ranges from the first to the last line, in order and apart, and
+    /// shows all others. Returns whether anything changed.
+    pub(crate) fn set_hidden(&mut self, ranges: &[(usize, usize)]) -> bool {
+        let mut before = 0;
+        let hidden: Vec<Hidden> = ranges
+            .iter()
+            .map(|&(start, end)| {
+                let range = Hidden { start, end, before };
+                before = range.through();
+                range
+            })
+            .collect();
+        if hidden == self.hidden {
+            return false;
+        }
+        self.hidden = hidden;
+        self.count();
+        true
+    }
+
+    /// The hidden lines, as ranges from the first to the last line.
+    pub(crate) fn hidden_ranges(&self) -> Vec<(usize, usize)> {
+        self.hidden
+            .iter()
+            .map(|range| (range.start, range.end))
+            .collect()
+    }
+
+    /// Whether any line is hidden.
+    pub(crate) fn has_hidden(&self) -> bool {
+        !self.hidden.is_empty()
+    }
+
+    /// The range of hidden lines that `line` is in, from the first to the last line.
+    pub(crate) fn hidden_range(&self, line: usize) -> Option<(usize, usize)> {
+        let index = self.hidden.partition_point(|range| range.end < line);
+        self.hidden
+            .get(index)
+            .filter(|range| range.start <= line)
+            .map(|range| (range.start, range.end))
+    }
+
+    /// The last line with rows at or before `line`. The first line is never hidden.
+    fn shown_at_or_before(&self, line: usize) -> usize {
+        self.hidden_range(line).map_or(line, |(start, _)| start - 1)
+    }
+
+    /// How many lines before `line` are hidden.
+    fn hidden_lines_before(&self, line: usize) -> usize {
+        let index = self.hidden.partition_point(|range| range.start < line);
+        index.checked_sub(1).map_or(0, |last| {
+            let range = self.hidden[last];
+            range.before + range.end.min(line - 1) - range.start + 1
+        })
+    }
+
+    fn hidden_line_count(&self) -> usize {
+        self.hidden.last().map_or(0, Hidden::through)
     }
 
     /// Follows edits: wraps the lines they changed again.
@@ -165,29 +254,42 @@ impl ViewLines {
     }
 
     pub(crate) fn row_count(&self, buffer: &TextBuffer) -> usize {
-        self.starts.last().copied().unwrap_or(buffer.line_count())
+        self.starts
+            .last()
+            .copied()
+            .unwrap_or_else(|| buffer.line_count() - self.hidden_line_count())
     }
 
     fn breaks(&self, line: usize) -> Option<&LineBreaks> {
         self.breaks.get(line - 1).and_then(Option::as_ref)
     }
 
-    /// The first row of a line.
+    /// The first row of a line. A hidden line has the row after the lines before it.
     pub(crate) fn first_row(&self, line: usize) -> usize {
-        self.starts.get(line - 1).map_or(line, |rows| rows + 1)
+        match self.starts.get(line - 1) {
+            Some(rows) => rows + 1,
+            None => line - self.hidden_lines_before(line),
+        }
     }
 
-    /// The rows of a line.
+    /// The rows of a line: none when it is hidden.
     pub(crate) fn rows_of(&self, line: usize) -> usize {
+        if self.hidden_range(line).is_some() {
+            return 0;
+        }
         self.breaks(line).map_or(1, |breaks| breaks.offsets.len())
     }
 
     pub(crate) fn row(&self, buffer: &TextBuffer, row: usize) -> ViewRow {
         let row = row.clamp(1, self.row_count(buffer));
-        let line = if self.starts.is_empty() {
-            row
-        } else {
+        let line = if !self.starts.is_empty() {
             self.starts.partition_point(|&before| before < row)
+        } else {
+            // The ranges hidden before the line of this row.
+            let ranges = self.hidden.partition_point(|range| range.row_above() < row);
+            row + ranges
+                .checked_sub(1)
+                .map_or(0, |last| self.hidden[last].through())
         };
         self.row_of_line(buffer, line, row - self.first_row(line))
     }
@@ -230,6 +332,14 @@ impl ViewLines {
         at: Position,
         affinity: Affinity,
     ) -> ViewPosition {
+        // A hidden place shows at the end of the line above, as in VS Code's
+        // `convertModelPositionToViewPosition`.
+        let shown = self.shown_at_or_before(at.line);
+        let at = if shown == at.line {
+            at
+        } else {
+            Position::new(shown, buffer.line_max_column(shown))
+        };
         let row = self.row_at(buffer, at, affinity);
         ViewPosition {
             row: self.first_row(at.line) + row.index,

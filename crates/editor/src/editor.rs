@@ -10,6 +10,7 @@ use crate::cursor::Cursor;
 use crate::cursors::Cursors;
 use crate::edit::EditKind;
 use crate::find::{FindModel, FindState};
+use crate::folding::Folding;
 use crate::guess::guess_indentation;
 use crate::multi_cursor::Occurrences;
 use crate::options::WordWrap;
@@ -51,6 +52,8 @@ pub struct Editor {
     pub(crate) large_text: usize,
     /// The syntax tree, for the colors.
     pub(crate) syntax: Option<Syntax>,
+    /// The foldable ranges, and which are folded.
+    pub(crate) folding: Folding,
 }
 
 impl Editor {
@@ -73,7 +76,14 @@ impl Editor {
             word_wrap_override: None,
             large_text: crate::find::LARGE_TEXT,
             syntax: None,
+            folding: Folding::default(),
         }
+        .with_folding()
+    }
+
+    fn with_folding(mut self) -> Self {
+        self.folding_options_changed();
+        self
     }
 
     pub fn buffer(&self) -> &TextBuffer {
@@ -106,11 +116,22 @@ impl Editor {
         } else {
             for_text(&options, self.buffer())
         };
+        let folding = |options: &EditorOptions| {
+            (
+                options.folding,
+                options.folding_strategy,
+                options.folding_maximum_regions,
+            )
+        };
+        let refold = folding(&options) != folding(&self.settings);
         if options.find.loop_search != self.settings.find.loop_search {
             // As the find widget follows `editor.find.loop`.
             self.find.loop_search = options.find.loop_search;
         }
         self.settings = options;
+        if refold {
+            self.folding_options_changed();
+        }
     }
 
     /// Goes up with every change of the text.
@@ -185,6 +206,7 @@ impl Editor {
             }
             self.cursor_history.push(before);
             self.find_cursors_moved();
+            self.reveal_folded_cursors();
         }
     }
 

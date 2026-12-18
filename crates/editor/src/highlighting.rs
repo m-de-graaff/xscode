@@ -14,6 +14,8 @@ impl Editor {
     pub fn set_language(&mut self, language: Option<Language>) {
         let colored = language.filter(|_| crate::view_lines::can_wrap(self.buffer()));
         self.syntax = colored.map(Syntax::new);
+        // The ranges come from the tree now, or from the indentation.
+        self.folding_options_changed();
     }
 
     /// The language the text is colored as.

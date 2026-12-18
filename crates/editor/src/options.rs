@@ -68,6 +68,24 @@ pub struct EditorOptions {
     pub wrapping_indent: WrappingIndent,
     /// `editor.find.*`.
     pub find: FindOptions,
+    /// `editor.folding`.
+    pub folding: bool,
+    /// `editor.foldingStrategy`.
+    pub folding_strategy: FoldingStrategy,
+    /// `editor.foldingHighlight`: a background behind folded lines.
+    pub folding_highlight: bool,
+    /// `editor.foldingMaximumRegions`: at most this many ranges fold, from 10 to 65000.
+    pub folding_maximum_regions: usize,
+    /// `editor.foldingImportsByDefault`.
+    pub folding_imports_by_default: bool,
+    /// `editor.showFoldingControls`.
+    pub show_folding_controls: ShowFoldingControls,
+    /// `editor.unfoldOnClickAfterEndOfLine`.
+    pub unfold_on_click_after_end_of_line: bool,
+    /// `editor.guides.indentation`.
+    pub indent_guides: bool,
+    /// `editor.guides.highlightActiveIndentation`.
+    pub highlight_active_indentation: HighlightActiveIndentation,
 }
 
 impl Default for EditorOptions {
@@ -89,8 +107,44 @@ impl Default for EditorOptions {
             word_wrap_column: 80,
             wrapping_indent: WrappingIndent::Same,
             find: FindOptions::default(),
+            folding: true,
+            folding_strategy: FoldingStrategy::Auto,
+            folding_highlight: true,
+            folding_maximum_regions: 5000,
+            folding_imports_by_default: false,
+            show_folding_controls: ShowFoldingControls::Mouseover,
+            unfold_on_click_after_end_of_line: false,
+            indent_guides: true,
+            highlight_active_indentation: HighlightActiveIndentation::On,
         }
     }
+}
+
+/// `editor.foldingStrategy`: where the foldable ranges come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoldingStrategy {
+    /// The syntax tree, where the language has a grammar, else the indentation.
+    Auto,
+    Indentation,
+}
+
+/// `editor.showFoldingControls`: when the gutter shows the folding controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShowFoldingControls {
+    Always,
+    /// Never, and the gutter is narrower.
+    Never,
+    /// Folded ranges always, the others while the mouse is over the gutter.
+    Mouseover,
+}
+
+/// `editor.guides.highlightActiveIndentation`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HighlightActiveIndentation {
+    Off,
+    On,
+    /// Also where bracket pair guides are highlighted (P17).
+    Always,
 }
 
 /// `editor.wordWrap`: where long lines wrap.
