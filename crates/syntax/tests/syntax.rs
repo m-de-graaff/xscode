@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use buffer::{Edit, Eol, Range, TextBuffer, TextChange};
-use syntax::{Highlight, Language, MAX_LINE_CHARS, Span, Syntax};
+use syntax::{Language, MAX_LINE_CHARS, Scope, Span, Syntax};
 
 fn parsed(language: Language, buffer: &TextBuffer) -> Syntax {
     let mut syntax = Syntax::new(language);
@@ -29,14 +29,16 @@ fn insert(line: usize, column: usize, text: &str) -> Edit {
     Edit::new(Range::new(line, column, line, column), text)
 }
 
-/// What a line looks like: each span as `text:highlight`.
+/// What a line is: each span as `text:scope`, or `text:context scope`.
 fn looks(buffer: &TextBuffer, syntax: &Syntax, line: usize) -> Vec<String> {
     let text: Vec<char> = buffer.line(line).chars().collect();
     syntax.highlights(buffer, line..line + 1)[0]
         .iter()
-        .map(|Span { chars, highlight }| {
+        .map(|Span { chars, scope }| {
             let part: String = text[chars.clone()].iter().collect();
-            format!("{part}:{highlight:?}")
+            let Scope { context, name } = scope;
+            let scope: Vec<&str> = [*context, *name].into_iter().flatten().collect();
+            format!("{part}:{}", scope.join(" "))
         })
         .collect()
 }
@@ -94,77 +96,149 @@ fn files_get_vs_codes_languages() {
 }
 
 #[test]
-fn capture_names_become_highlights() {
-    let cases = [
-        ("keyword", Some(Highlight::Keyword)),
-        ("keyword.control.return", Some(Highlight::Keyword)),
-        ("function.method", Some(Highlight::Function)),
-        ("function.macro", Some(Highlight::Macro)),
-        ("string.special.key", Some(Highlight::Property)),
-        ("string.special", Some(Highlight::String)),
-        ("comment.documentation", Some(Highlight::Comment)),
-        ("variable.builtin", Some(Highlight::Keyword)),
-        ("variable.parameter", Some(Highlight::Parameter)),
-        ("type.builtin", Some(Highlight::Type)),
-        ("constant.builtin", Some(Highlight::Constant)),
-        ("punctuation.bracket", Some(Highlight::Punctuation)),
-        ("keywords", None),
-        ("embedded", None),
-    ];
-    for (name, highlight) in cases {
-        assert_eq!(Highlight::from_capture(name), highlight, "{name}");
-    }
-}
-
-#[test]
-fn rust_is_highlighted() {
+fn rust_gets_the_scopes_of_vs_codes_grammar() {
     let buffer = TextBuffer::new(RUST, Eol::Lf);
     let syntax = parsed(Language::Rust, &buffer);
-    assert_eq!(looks(&buffer, &syntax, 1), ["/// Adds.:Comment"]);
+    assert_eq!(
+        looks(&buffer, &syntax, 1),
+        ["/// Adds.:comment.line.documentation"]
+    );
     assert_eq!(
         looks(&buffer, &syntax, 2),
         [
-            "fn:Keyword",
-            "add:Function",
-            "(:Punctuation",
-            "a:Parameter",
-            "::Punctuation",
-            "u32:Type",
-            ",:Punctuation",
-            "b:Parameter",
-            "::Punctuation",
-            "u32:Type",
-            "):Punctuation",
-            // The query has no capture for `->`.
-            "u32:Type",
-            "{:Punctuation",
+            "fn:keyword.other.fn",
+            "add:entity.name.function",
+            "(:punctuation.brackets.round",
+            "a:variable.other",
+            "::keyword.operator.key-value",
+            "u32:storage.type.numeric",
+            ",:punctuation.comma",
+            "b:variable.other",
+            "::keyword.operator.key-value",
+            "u32:storage.type.numeric",
+            "):punctuation.brackets.round",
+            "->:keyword.operator.arrow.skinny",
+            "u32:storage.type.numeric",
+            "{:punctuation.brackets.curly",
         ]
     );
     assert_eq!(
         looks(&buffer, &syntax, 3),
         [
-            "let:Keyword",
-            "\"sum:String",
-            "\\n:Escape",
-            "\":String",
-            ";:Punctuation",
+            "let:storage.type",
+            "s:variable.other",
+            "=:keyword.operator.assignment.equal",
+            "\"sum:string.quoted.double",
+            "\\n:constant.character.escape",
+            "\":string.quoted.double",
+            ";:punctuation.semi",
         ]
     );
-    // Rust's query has few operators: not `=`, `->` or `+`.
-    assert_eq!(looks(&buffer, &syntax, 4), ["// done:Comment"]);
+    assert_eq!(
+        looks(&buffer, &syntax, 4),
+        [
+            "a:variable.other",
+            "+:keyword.operator.math",
+            "b:variable.other",
+            "// done:comment.line.double-slash",
+        ]
+    );
 }
 
 #[test]
-fn json_keys_are_properties() {
+fn keywords_get_scopes_by_their_text() {
+    let buffer = TextBuffer::new("if a { return; } let mut b = c as u8;", Eol::Lf);
+    let syntax = parsed(Language::Rust, &buffer);
+    assert_eq!(
+        looks(&buffer, &syntax, 1),
+        [
+            "if:keyword.control",
+            "a:variable.other",
+            "{:punctuation.brackets.curly",
+            "return:keyword.control",
+            ";:punctuation.semi",
+            "}:punctuation.brackets.curly",
+            "let:storage.type",
+            "mut:storage.modifier.mut",
+            "b:variable.other",
+            "=:keyword.operator.assignment.equal",
+            "c:variable.other",
+            "as:keyword.other",
+            "u8:storage.type.numeric",
+            ";:punctuation.semi",
+        ]
+    );
+    let buffer = TextBuffer::new(
+        "export class A { constructor() { if (a) return this; } }",
+        Eol::Lf,
+    );
+    let syntax = parsed(Language::TypeScript, &buffer);
+    assert_eq!(
+        looks(&buffer, &syntax, 1),
+        [
+            "export:keyword.control.export",
+            "class:storage.type.class",
+            "A:entity.name.type",
+            "{:punctuation.definition.block",
+            "constructor:storage.type",
+            "():meta.brace.round",
+            "{:meta.block punctuation.definition.block",
+            " :meta.block",
+            "if:meta.block keyword.control.conditional",
+            " :meta.block",
+            "(:meta.block meta.brace.round",
+            "a:meta.block variable.other.readwrite",
+            "):meta.block meta.brace.round",
+            " :meta.block",
+            "return:meta.block keyword.control.flow",
+            " :meta.block",
+            "this:meta.block variable.language.this",
+            ";:meta.block punctuation.terminator.statement",
+            " :meta.block",
+            "}:meta.block punctuation.definition.block",
+            "}:punctuation.definition.block",
+        ]
+    );
+}
+
+#[test]
+fn json_keys_are_property_names() {
     let buffer = TextBuffer::new("{\"a\": 1, \"b\": \"c\"}", Eol::Lf);
     let syntax = parsed(Language::Json, &buffer);
     assert_eq!(
         looks(&buffer, &syntax, 1),
         [
-            "\"a\":Property",
-            "1:Number",
-            "\"b\":Property",
-            "\"c\":String",
+            "\"a\":support.type.property-name",
+            "1:constant.numeric",
+            "\"b\":support.type.property-name",
+            "\"c\":string.quoted.double",
+        ]
+    );
+}
+
+#[test]
+fn punctuation_in_a_block_gets_the_block_as_its_context() {
+    let buffer = TextBuffer::new("f(a);\nfunction g() {\n  h(b);\n}", Eol::Lf);
+    let syntax = parsed(Language::JavaScript, &buffer);
+    assert_eq!(
+        looks(&buffer, &syntax, 1),
+        [
+            "f:entity.name.function",
+            "(:meta.brace.round",
+            "a:variable.other.readwrite",
+            "):meta.brace.round",
+            ";:punctuation.terminator.statement",
+        ]
+    );
+    assert_eq!(
+        looks(&buffer, &syntax, 3),
+        [
+            "  :meta.block",
+            "h:meta.block entity.name.function",
+            "(:meta.block meta.brace.round",
+            "b:meta.block variable.other.readwrite",
+            "):meta.block meta.brace.round",
+            ";:meta.block punctuation.terminator.statement",
         ]
     );
 }
@@ -173,8 +247,11 @@ fn json_keys_are_properties() {
 fn a_string_over_lines_is_highlighted_on_each() {
     let buffer = TextBuffer::new("let s = `a\nb\nc`;", Eol::Lf);
     let syntax = parsed(Language::TypeScript, &buffer);
-    assert_eq!(looks(&buffer, &syntax, 2), ["b:String"]);
-    assert_eq!(looks(&buffer, &syntax, 3), ["c`:String", ";:Punctuation"]);
+    assert_eq!(looks(&buffer, &syntax, 2), ["b:string.template"]);
+    assert_eq!(
+        looks(&buffer, &syntax, 3),
+        ["c`:string.template", ";:punctuation.terminator.statement"]
+    );
 }
 
 #[test]
@@ -234,10 +311,10 @@ fn edits_while_a_parse_runs_go_to_its_tree() {
     assert!(syntax.parse_job(&buffer).is_none());
     edit(&mut syntax, &mut buffer, &[insert(1, 1, "\n\n")]);
     // The old tree moved with the text: the keyword is on line 5 now.
-    assert_eq!(looks(&buffer, &syntax, 5)[0], "fn:Keyword");
+    assert_eq!(looks(&buffer, &syntax, 5)[0], "fn:keyword.other.fn");
     syntax.parsed(job.run());
     assert!(!syntax.is_parsed());
-    assert_eq!(looks(&buffer, &syntax, 5)[0], "fn:Keyword");
+    assert_eq!(looks(&buffer, &syntax, 5)[0], "fn:keyword.other.fn");
     parse(&mut syntax, &buffer);
     assert_same_as_fresh(&syntax, &buffer);
 }

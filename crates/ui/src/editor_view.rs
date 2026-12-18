@@ -11,15 +11,15 @@ use editor::{
     visible_lines, wheel_pixels, wheel_scroll,
 };
 use gpui::{
-    App, Axis, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase,
-    ElementInputHandler, Entity, FocusHandle, Focusable, Hitbox, HitboxBehavior, IntoElement,
-    KeyContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    ScrollDelta, ScrollEvent, ShapedLine, SharedString, Task, TextAlign, TextRun, Window, canvas,
-    div, fill, point, prelude::*, px, rgb, rgba, size,
+    App, Axis, BorderStyle, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase,
+    Edges, ElementInputHandler, Entity, FocusHandle, Focusable, Hitbox, HitboxBehavior,
+    IntoElement, KeyContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    Pixels, Point, Render, ScrollDelta, ScrollEvent, ShapedLine, SharedString, Task, TextAlign,
+    TextRun, Window, canvas, div, fill, point, prelude::*, px, quad, rgba, size,
 };
-use syntax::Span;
+use syntax::{Scope, Span};
 
-use crate::colors;
+use crate::active_theme::{self, Theme, TokenStyle};
 use crate::editor_font::EditorFont;
 use crate::editor_input::Composing;
 use crate::editor_mouse::Selecting;
@@ -131,8 +131,8 @@ struct Frame {
     cursors: Vec<Bounds<Pixels>>,
     /// Whole lines: the scope of Find in Selection, and the lines of the current match.
     find_lines: Vec<(Bounds<Pixels>, u32)>,
-    /// The matches of the find widget, and the current one.
-    find_matches: Vec<(Bounds<Pixels>, u32)>,
+    /// The matches of the find widget, and the current one: background and border.
+    find_matches: Vec<(Bounds<Pixels>, u32, u32)>,
     /// The line under text that an input method is composing.
     composing: Option<Bounds<Pixels>>,
     editor: Hitbox,
@@ -172,7 +172,8 @@ impl EditorView {
         cx.notify();
     }
 
-    fn prepaint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> Frame {
+    fn prepaint(&mut self, bounds: Bounds<Pixels>, theme: &Theme, window: &mut Window) -> Frame {
+        let colors = theme.colors;
         let options = self.editor.options();
         let font = self
             .font
@@ -268,27 +269,27 @@ impl EditorView {
         let in_view = |range: &&Range| {
             range.end.line >= lines_in_view.start && range.start.line < lines_in_view.end
         };
-        let mut find_ranges: Vec<((ViewPosition, ViewPosition), u32)> = highlights
+        let mut find_ranges: Vec<((ViewPosition, ViewPosition), u32, u32)> = highlights
             .matches
             .iter()
             .filter(in_view)
-            .map(|range| (to_rows(range), colors::EDITOR_SEARCH_MATCH))
+            .map(|range| (to_rows(range), colors.find_match_highlight, 0))
             .collect();
         find_ranges.extend(
             highlights
                 .current
-                .map(|range| (to_rows(&range), colors::EDITOR_SEARCH_MATCH_ACTIVE)),
+                .map(|range| (to_rows(&range), colors.find_match, colors.find_match_border)),
         );
         let mut find_lines: Vec<(Range, u32)> = highlights
             .scopes
             .iter()
             .filter(in_view)
-            .map(|range| (*range, colors::EDITOR_SELECTION_INACTIVE))
+            .map(|range| (*range, colors.find_range))
             .collect();
         find_lines.extend(
             highlights
                 .range_highlight
-                .map(|range| (range, colors::EDITOR_CURRENT_LINE)),
+                .map(|range| (range, colors.range_highlight)),
         );
         let mut width = 0.0_f64;
         for row in visible.clone() {
@@ -299,9 +300,9 @@ impl EditorView {
             let number = line_numbers.at(line, primary, buffer.line_count());
             if let Some(number) = number.filter(|_| view_row.index == 0) {
                 let color = if line == primary {
-                    colors::EDITOR_LINE_NUMBER_ACTIVE
+                    colors.line_number_active
                 } else {
-                    colors::EDITOR_LINE_NUMBER
+                    colors.line_number
                 };
                 let number = shape(number.to_string(), &font, color, window);
                 let origin = window.pixel_snap_point(point(numbers_left, y));
@@ -311,7 +312,7 @@ impl EditorView {
             let spans = colored
                 .get(line.wrapping_sub(lines_in_view.start))
                 .map_or(&[][..], Vec::as_slice);
-            let Some((text, shaped)) = self.shape_row(&view_row, spans, window) else {
+            let Some((text, shaped)) = self.shape_row(&view_row, spans, Some(theme), window) else {
                 continue;
             };
             width = width.max(f64::from(shaped.width().as_f32()));
@@ -365,7 +366,7 @@ impl EditorView {
                     frame.find_lines.push((current_row(), *color));
                 }
             }
-            for ((start, end), color) in &find_ranges {
+            for ((start, end), color, border) in &find_ranges {
                 if !(start.row..=end.row).contains(&row) {
                     continue;
                 }
@@ -382,7 +383,7 @@ impl EditorView {
                 // An empty match, such as one of `^`, shows as a thin line.
                 let width = (right - left).max(px(2.0));
                 let bounds = Bounds::new(point(left, origin.y), size(width, frame.line_height));
-                frame.find_matches.push((bounds, *color));
+                frame.find_matches.push((bounds, *color, *border));
             }
             if let Some(Composing { before, after }) = self.composing
                 && heads[0].row == row
@@ -452,6 +453,7 @@ impl EditorView {
         &self,
         row: &ViewRow,
         spans: &[Span],
+        theme: Option<&Theme>,
         window: &Window,
     ) -> Option<(String, ShapedLine)> {
         let font = self.font.as_ref()?;
@@ -459,7 +461,14 @@ impl EditorView {
         let text = self.editor.view_row_text(row, MAX_LINE_CHARS + 1);
         let tab_size = self.editor.options().tab_size;
         let display = display_text_from(&text, tab_size, row.start_visible);
-        let runs = editor_syntax::runs(row, &text, display.len(), spans, tab_size, font);
+        let language = self.editor.language();
+        let style = |scope: Option<Scope>| match (theme, language, scope) {
+            (Some(theme), Some(language), Some(scope)) => theme.style(language, scope),
+            (Some(theme), ..) => theme.plain(),
+            // Only where things are matters.
+            (None, ..) => TokenStyle::default(),
+        };
+        let runs = editor_syntax::runs(row, &text, display.len(), spans, tab_size, font, &style);
         let shaped = shape_runs(display, font, &runs, window);
         Some((text, shaped))
     }
@@ -467,7 +476,7 @@ impl EditorView {
     /// How far a place in the rows is from the start of its row, and the width of that row.
     fn x_at(&self, at: ViewPosition, window: &Window) -> (f64, f64) {
         let row = self.editor.view_row(at.row);
-        let Some((text, shaped)) = self.shape_row(&row, &[], window) else {
+        let Some((text, shaped)) = self.shape_row(&row, &[], None, window) else {
             return (0.0, 0.0);
         };
         let tab_size = self.editor.options().tab_size;
@@ -810,6 +819,7 @@ fn paint(
         ..
     } = *view.read(cx);
     let focus = focus.clone();
+    let colors = active_theme::colors(cx);
     // Painting a line only fails when a glyph cannot be drawn; the rest is still worth showing.
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         for (origin, number) in &frame.numbers {
@@ -830,15 +840,23 @@ fn paint(
         }),
         |window| {
             for line in &frame.current_lines {
-                window.paint_quad(fill(*line, rgba(colors::EDITOR_CURRENT_LINE)));
+                window.paint_quad(bordered(
+                    *line,
+                    colors.current_line,
+                    colors.current_line_border,
+                    2.0,
+                ));
             }
-            for (bounds, color) in frame.find_lines.iter().chain(&frame.find_matches) {
+            for (bounds, color) in &frame.find_lines {
                 window.paint_quad(fill(*bounds, rgba(*color)));
             }
+            for (bounds, color, border) in &frame.find_matches {
+                window.paint_quad(bordered(*bounds, *color, *border, 2.0));
+            }
             let color = if focused {
-                colors::EDITOR_SELECTION
+                colors.selection
             } else {
-                colors::EDITOR_SELECTION_INACTIVE
+                colors.selection_inactive
             };
             for (bounds, corners) in &frame.selections {
                 window.paint_quad(fill(*bounds, rgba(color)).corner_radii(*corners));
@@ -854,11 +872,11 @@ fn paint(
                 );
             }
             if let Some(underline) = frame.composing {
-                window.paint_quad(fill(underline, rgb(colors::EDITOR_FG)));
+                window.paint_quad(fill(underline, rgba(colors.editor_fg)));
             }
             if focused && cursor_visible {
                 for cursor in &frame.cursors {
-                    window.paint_quad(fill(*cursor, rgb(colors::EDITOR_CURSOR)));
+                    window.paint_quad(fill(*cursor, rgba(colors.cursor)));
                 }
             }
         },
@@ -868,20 +886,34 @@ fn paint(
     handle_mouse(view, frame, window);
 }
 
+/// A quad with a background and a border inside its bounds, either of which can be none (0).
+fn bordered(bounds: Bounds<Pixels>, background: u32, border: u32, width: f32) -> PaintQuad {
+    let width = if border == 0 { 0.0 } else { width };
+    quad(
+        bounds,
+        Corners::default(),
+        rgba(background),
+        Edges::all(px(width)),
+        rgba(border),
+        BorderStyle::Solid,
+    )
+}
+
 fn paint_scrollbars(view: &Entity<EditorView>, frame: &Frame, window: &mut Window, cx: &App) {
     window.set_cursor_style(CursorStyle::IBeam, &frame.text);
     let dragged = view.read(cx).drag.as_ref().map(|drag| drag.axis);
     let mouse_over = window.is_window_hovered() && frame.editor.is_hovered(window);
+    let colors = active_theme::colors(cx);
     for bar in &frame.bars {
         window.set_cursor_style(CursorStyle::Arrow, &bar.track);
         let color = if dragged == Some(bar.axis) {
-            colors::SCROLLBAR_ACTIVE
+            colors.scrollbar_slider_active
         } else if !mouse_over {
             continue;
         } else if bar.slider.is_hovered(window) {
-            colors::SCROLLBAR_HOVER
+            colors.scrollbar_slider_hover
         } else {
-            colors::SCROLLBAR_THUMB
+            colors.scrollbar_slider
         };
         window.paint_quad(fill(bar.slider.bounds, rgba(color)));
     }
@@ -1009,7 +1041,8 @@ impl Render for EditorView {
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        view.update(cx, |view, _| view.prepaint(bounds, window))
+                        let theme = active_theme::active(cx);
+                        view.update(cx, |view, _| view.prepaint(bounds, &theme, window))
                     },
                     move |bounds, frame, window, cx| paint(&painted, bounds, frame, window, cx),
                 )

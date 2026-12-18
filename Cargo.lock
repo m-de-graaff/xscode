@@ -5194,8 +5194,10 @@ version = "0.0.0"
 name = "theme"
 version = "0.0.0"
 dependencies = [
+ "buffer",
  "jsonc-parser",
  "serde_json",
+ "syntax",
  "tempfile",
  "zip",
 ]
@@ -5568,6 +5570,7 @@ dependencies = [
  "state",
  "syntax",
  "tempfile",
+ "theme",
  "windows-sys 0.101.0",
 ]
 

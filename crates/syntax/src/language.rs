@@ -7,9 +7,9 @@ use std::sync::OnceLock;
 
 use tree_sitter::Query;
 
-/// The pattern of JSON's keys, again after the rest of its query.
-const JSON_KEYS: &str = "(pair key: (_) @string.special.key)";
+use crate::scopes::{self, Scope};
 
+/// The pattern of JSON's keys, again after the rest of its query.
 /// A language with a grammar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
@@ -66,6 +66,37 @@ impl Language {
         }
     }
 
+    /// The scope VS Code's grammar gives the whole file, which a color theme can name.
+    pub fn scope_name(self) -> &'static str {
+        match self {
+            Language::Rust => "source.rust",
+            Language::TypeScript => "source.ts",
+            Language::Tsx => "source.tsx",
+            Language::JavaScript => "source.js",
+            Language::Json => "source.json",
+        }
+    }
+
+    /// The scopes of a span, the outer first, as a color theme matches them: the file's, the
+    /// context and its own, each with the language at the end, as in `keyword.control.rust`.
+    pub fn scopes(self, scope: Scope) -> Vec<String> {
+        let language = match self {
+            Language::Rust => "rust",
+            Language::TypeScript => "ts",
+            Language::Tsx => "tsx",
+            Language::JavaScript => "js",
+            Language::Json => "json",
+        };
+        let mut scopes = vec![self.scope_name().to_owned()];
+        scopes.extend(
+            [scope.context, scope.name]
+                .into_iter()
+                .flatten()
+                .map(|scope| format!("{scope}.{language}")),
+        );
+        scopes
+    }
+
     pub(crate) fn grammar(self) -> tree_sitter::Language {
         match self {
             Language::Rust => tree_sitter_rust::LANGUAGE.into(),
@@ -76,8 +107,9 @@ impl Language {
         }
     }
 
-    /// The highlight query that comes with the grammar. TypeScript's adds to JavaScript's, as
-    /// the grammar says; a later pattern wins over an earlier one for the same node.
+    /// The highlight query that comes with the grammar, between our own patterns: see
+    /// [`crate::scopes`]. TypeScript's adds to JavaScript's, as the grammar says; a later pattern
+    /// wins over an earlier one for the same node.
     pub(crate) fn highlights(self) -> &'static Query {
         static QUERIES: [OnceLock<Query>; 5] = [const { OnceLock::new() }; 5];
         let index = Language::ALL.iter().position(|l| *l == self).unwrap_or(0);
@@ -85,15 +117,14 @@ impl Language {
             let js = tree_sitter_javascript::HIGHLIGHT_QUERY;
             let jsx = tree_sitter_javascript::JSX_HIGHLIGHT_QUERY;
             let ts = tree_sitter_typescript::HIGHLIGHTS_QUERY;
-            let source = match self {
+            let grammar = match self {
                 Language::Rust => tree_sitter_rust::HIGHLIGHTS_QUERY.to_owned(),
                 Language::TypeScript => [js, ts].join("\n"),
                 Language::Tsx => [js, jsx, ts].join("\n"),
                 Language::JavaScript => [js, jsx].join("\n"),
-                // Its key pattern comes before `(string) @string`, which would win over it: keys
-                // look different from strings in VS Code.
-                Language::Json => [tree_sitter_json::HIGHLIGHTS_QUERY, JSON_KEYS].join("\n"),
+                Language::Json => tree_sitter_json::HIGHLIGHTS_QUERY.to_owned(),
             };
+            let source = [scopes::before(self), &grammar, &scopes::after(self)].join("\n");
             // The queries come with the grammars, and a test compiles each.
             Query::new(&self.grammar(), &source).expect("the highlight query of a grammar")
         })

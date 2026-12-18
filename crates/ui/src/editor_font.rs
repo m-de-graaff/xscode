@@ -5,9 +5,11 @@ use std::sync::Arc;
 
 use editor::FontOptions;
 use gpui::{
-    Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Pixels, SharedString, TextRun,
-    Window, px, rgb,
+    Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Pixels, SharedString,
+    StrikethroughStyle, TextRun, UnderlineStyle, Window, px, rgba,
 };
+
+use crate::active_theme::TokenStyle;
 
 #[derive(Clone)]
 pub struct EditorFont {
@@ -46,7 +48,7 @@ impl EditorFont {
         let run = TextRun {
             len: full_width.len(),
             font: font.clone(),
-            color: rgb(0).into(),
+            color: rgba(0).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -69,15 +71,42 @@ impl EditorFont {
         }
     }
 
-    /// The style for `len` bytes of text in a 0xRRGGBB colour.
+    /// The style for `len` bytes of text in a 0xRRGGBBAA colour.
     pub fn run(&self, len: usize, color: u32) -> TextRun {
         TextRun {
             len,
             font: self.font.clone(),
-            color: rgb(color).into(),
+            color: rgba(color).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
+        }
+    }
+
+    /// `len` bytes of text in the style of its part of the text.
+    pub fn styled_run(&self, len: usize, style: TokenStyle) -> TextRun {
+        let mut font = self.font.clone();
+        if style.bold {
+            font.weight = FontWeight::BOLD;
+        }
+        if style.italic {
+            font.style = FontStyle::Italic;
+        }
+        let line = px(1.0);
+        TextRun {
+            len,
+            font,
+            color: rgba(style.color).into(),
+            background_color: None,
+            underline: style.underline.then_some(UnderlineStyle {
+                thickness: line,
+                color: None,
+                wavy: false,
+            }),
+            strikethrough: style.strikethrough.then_some(StrikethroughStyle {
+                thickness: line,
+                color: None,
+            }),
         }
     }
 }

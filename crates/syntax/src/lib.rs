@@ -2,8 +2,10 @@
 
 mod highlight;
 mod language;
+mod scopes;
 mod syntax;
 
-pub use highlight::{Highlight, MAX_LINE_CHARS, Span};
+pub use highlight::{MAX_LINE_CHARS, Span};
 pub use language::Language;
+pub use scopes::Scope;
 pub use syntax::{ParseJob, Parsed, Syntax};

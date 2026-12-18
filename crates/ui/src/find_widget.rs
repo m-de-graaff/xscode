@@ -5,11 +5,11 @@
 use editor::{FindArgs, FindFocus, FindToggle, MATCHES_LIMIT, RESEARCH_DELAY};
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, Focusable, KeyDownEvent, MouseButton, SharedString,
-    Subscription, Task, Window, div, prelude::*, px, rgb, rgba, svg,
+    Subscription, Task, Window, div, prelude::*, px, rgba, svg,
 };
 use settings::Value;
 
-use crate::colors;
+use crate::active_theme;
 use crate::editor_view::{EditorView, Reveal, VERTICAL_SCROLLBAR_WIDTH};
 use crate::text_field::{FieldEvent, TextField};
 
@@ -402,7 +402,7 @@ fn icon(icon: Icon, color: u32) -> impl IntoElement {
         .data(icon.svg().as_bytes())
         .size(px(ICON_SIZE))
         .flex_none()
-        .text_color(rgb(color))
+        .text_color(rgba(color))
 }
 
 /// Runs a command when clicked.
@@ -422,10 +422,11 @@ fn button(
     command: &'static str,
     cx: &mut Context<EditorView>,
 ) -> impl IntoElement {
+    let colors = active_theme::colors(cx);
     let color = if enabled {
-        colors::ICON_DEFAULT
+        colors.icon
     } else {
-        colors::ICON_DISABLED
+        colors.icon_disabled
     };
     div()
         .id(name)
@@ -439,7 +440,7 @@ fn button(
         .rounded(px(5.0))
         .when(enabled, |button| {
             button
-                .hover(|style| style.bg(rgba(colors::BUTTON_GHOST_HOVER)))
+                .hover(move |style| style.bg(rgba(colors.toolbar_hover)))
                 .on_click(on_click(command, cx))
         })
         .child(icon(symbol, color))
@@ -452,10 +453,11 @@ fn toggle(
     command: &'static str,
     cx: &mut Context<EditorView>,
 ) -> impl IntoElement {
+    let colors = active_theme::colors(cx);
     let color = if checked {
-        colors::ICON_ACTIVE
+        colors.option_active_fg
     } else {
-        colors::ICON_DEFAULT
+        colors.icon
     };
     div()
         .id(name)
@@ -468,9 +470,13 @@ fn toggle(
         .ml(px(2.0))
         .rounded(px(3.0))
         .border_1()
-        .border_color(rgba(if checked { colors::BORDER_FOCUS } else { 0 }))
-        .when(checked, |toggle| toggle.bg(rgb(colors::SURFACE_SELECTED)))
-        .hover(|style| style.bg(rgba(colors::BUTTON_GHOST_HOVER)))
+        .border_color(rgba(if checked {
+            colors.option_active_border
+        } else {
+            0
+        }))
+        .when(checked, |toggle| toggle.bg(rgba(colors.option_active_bg)))
+        .hover(move |style| style.bg(rgba(colors.option_hover)))
         .on_click(on_click(command, cx))
         .child(icon(symbol, color))
 }
@@ -483,12 +489,13 @@ fn input(
     window: &Window,
     cx: &Context<EditorView>,
 ) -> impl IntoElement {
+    let colors = active_theme::colors(cx);
     let border = if red {
-        colors::ERROR
+        colors.input_error_border
     } else if field.read(cx).is_focused(window) {
-        colors::INPUT_FOCUS_BORDER
+        colors.focus_border
     } else {
-        colors::INPUT_BORDER
+        colors.input_border
     };
     div()
         .flex_none()
@@ -500,9 +507,9 @@ fn input(
         .pl(px(4.0))
         .pr(px(2.0))
         .rounded(px(4.0))
-        .bg(rgb(colors::INPUT_BG))
+        .bg(rgba(colors.input_bg))
         .border_1()
-        .border_color(rgb(border))
+        .border_color(rgba(border))
         .child(field.clone())
         .children(toggles)
 }
@@ -547,10 +554,11 @@ pub fn find_widget(
         .into_any_element(),
     ];
     let matches = matches_label(state.matches_position, state.matches_count);
+    let colors = active_theme::colors(cx);
     let matches_color = if no_matches {
-        colors::ERROR
+        colors.error_fg
     } else {
-        colors::TEXT_PRIMARY
+        colors.widget_fg
     };
     let navigate = has_search && state.matches_count > 0;
     let in_selection = state.search_scope.is_some();
@@ -568,7 +576,7 @@ pub fn find_widget(
                 .ml(px(3.0))
                 .pl(px(2.0))
                 .text_size(px(12.0))
-                .text_color(rgb(matches_color))
+                .text_color(rgba(matches_color))
                 .child(SharedString::from(matches)),
         )
         .child(button(
@@ -647,7 +655,7 @@ pub fn find_widget(
         .items_center()
         .justify_center()
         .rounded(px(3.0))
-        .hover(|style| style.bg(rgba(colors::BUTTON_GHOST_HOVER)))
+        .hover(move |style| style.bg(rgba(colors.toolbar_hover)))
         .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
             let shown = view.editor.find_state().is_replace_revealed;
             view.editor.change_find(
@@ -664,7 +672,7 @@ pub fn find_widget(
             };
             view.after_find(focus, window, cx);
         }))
-        .child(icon(replace_icon, colors::ICON_DEFAULT));
+        .child(icon(replace_icon, colors.icon));
     let widget = div()
         .id("find-widget")
         .debug_selector(|| "find-widget".into())
@@ -680,12 +688,12 @@ pub fn find_widget(
         .pr(px(4.0))
         .flex()
         .flex_col()
-        .bg(rgb(colors::POPOVER_BG))
+        .bg(rgba(colors.widget_bg))
         .border_1()
         .border_t_0()
-        .border_color(rgb(colors::BORDER_DEFAULT))
+        .border_color(rgba(colors.widget_border))
         .rounded_b(px(6.0))
-        .text_color(rgb(colors::TEXT_PRIMARY))
+        .text_color(rgba(colors.widget_fg))
         .child(expand)
         .child(find_row)
         .children(replace_row);

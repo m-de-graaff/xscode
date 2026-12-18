@@ -7,12 +7,12 @@ use std::sync::Arc;
 use backend::Backend;
 use gpui::{
     App, Context, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*,
-    px, rgb,
+    px, rgba,
 };
 use settings::Settings;
 use state::{Backups, StateStore};
 
-use crate::colors;
+use crate::active_theme;
 use crate::files::Document;
 use crate::keymap::{self, RunCommand};
 use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes};
@@ -120,46 +120,47 @@ impl Render for Shell {
         let viewport = window.viewport_size();
         let sizes = Sizes::for_window(viewport.width.as_f32(), viewport.height.as_f32());
 
-        let title_bar = crate::title_bar::title_bar(self.title.clone(), window);
+        let colors = active_theme::colors(cx);
+        let title_bar = crate::title_bar::title_bar(self.title.clone(), &colors, window);
         let activity_bar = div()
             .debug_selector(|| "activity-bar".into())
             .flex_none()
             .w(px(ACTIVITY_BAR_WIDTH))
             .h_full()
-            .bg(rgb(colors::ACTIVITY_BAR_BG))
+            .bg(rgba(colors.activity_bar_bg))
             .border_r_1()
-            .border_color(rgb(colors::BORDER));
+            .border_color(rgba(colors.activity_bar_border));
         let side_bar = div()
             .debug_selector(|| "side-bar".into())
             .flex_none()
             .w(px(sizes.side_bar_width))
             .h_full()
-            .bg(rgb(colors::SIDE_BAR_BG))
+            .bg(rgba(colors.side_bar_bg))
             .border_r_1()
-            .border_color(rgb(colors::BORDER));
+            .border_color(rgba(colors.side_bar_border));
         let editor_area = div()
             .debug_selector(|| "editor-area".into())
             .flex_1()
             .min_h(px(0.0))
             .w_full()
-            .bg(rgb(colors::EDITOR_BG))
+            .bg(rgba(colors.editor_bg))
             .children(self.document.as_ref().map(|doc| doc.view.clone()));
         let panel = div()
             .debug_selector(|| "panel".into())
             .flex_none()
             .w_full()
             .h(px(sizes.panel_height))
-            .bg(rgb(colors::PANEL_BG))
+            .bg(rgba(colors.panel_bg))
             .border_t_1()
-            .border_color(rgb(colors::BORDER));
+            .border_color(rgba(colors.panel_border));
         let status_bar = div()
             .debug_selector(|| "status-bar".into())
             .flex_none()
             .w_full()
             .h(px(STATUS_BAR_HEIGHT))
-            .bg(rgb(colors::STATUS_BAR_BG))
+            .bg(rgba(colors.status_bar_bg))
             .border_t_1()
-            .border_color(rgb(colors::BORDER));
+            .border_color(rgba(colors.status_bar_border));
 
         let mut context = gpui::KeyContext::default();
         if self.document.is_some() {
@@ -186,7 +187,7 @@ impl Render for Shell {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(colors::EDITOR_BG))
+            .bg(rgba(colors.editor_bg))
             .child(title_bar)
             .child(
                 div()

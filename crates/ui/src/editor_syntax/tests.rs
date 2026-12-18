@@ -4,11 +4,11 @@ use std::sync::Arc;
 use backend::LocalBackend;
 use editor::ViewRow;
 use gpui::TestAppContext;
-use syntax::{Highlight, Language, Span};
+use syntax::{Language, Scope, Span};
 use tempfile::tempdir;
 
-use super::colored;
-use crate::colors::{EDITOR_FG, SYNTAX_COMMENT, SYNTAX_KEYWORD};
+use super::scoped;
+use crate::active_theme;
 use crate::shell::Shell;
 
 fn row(start_column: usize, end_column: usize, indent: usize) -> ViewRow {
@@ -22,10 +22,15 @@ fn row(start_column: usize, end_column: usize, indent: usize) -> ViewRow {
     }
 }
 
+const KEYWORD: Scope = Scope {
+    context: None,
+    name: Some("keyword.control"),
+};
+
 fn keyword(chars: std::ops::Range<usize>) -> Span {
     Span {
         chars,
-        highlight: Highlight::Keyword,
+        scope: KEYWORD,
     }
 }
 
@@ -33,8 +38,8 @@ fn keyword(chars: std::ops::Range<usize>) -> Span {
 fn a_row_gets_the_colors_of_its_parts() {
     let spans = [keyword(0..3)];
     assert_eq!(
-        colored(&row(1, 6, 0), "let x", 5, &spans, 4),
-        [(3, SYNTAX_KEYWORD), (2, EDITOR_FG)]
+        scoped(&row(1, 6, 0), "let x", 5, &spans, 4),
+        [(3, Some(KEYWORD)), (2, None)]
     );
 }
 
@@ -42,8 +47,8 @@ fn a_row_gets_the_colors_of_its_parts() {
 fn tabs_are_drawn_as_spaces_in_the_color_of_their_part() {
     let spans = [keyword(1..3)];
     assert_eq!(
-        colored(&row(1, 4, 0), "\tfn", 6, &spans, 4),
-        [(4, EDITOR_FG), (2, SYNTAX_KEYWORD)]
+        scoped(&row(1, 4, 0), "\tfn", 6, &spans, 4),
+        [(4, None), (2, Some(KEYWORD))]
     );
 }
 
@@ -52,8 +57,8 @@ fn a_wrapped_row_gets_the_colors_of_its_part_of_the_line() {
     // "abcd efgh" wraps after "abcd ", the second row indented by two.
     let spans = [keyword(0..7)];
     assert_eq!(
-        colored(&row(6, 10, 2), "  efgh", 6, &spans, 4),
-        [(2, EDITOR_FG), (2, SYNTAX_KEYWORD), (2, EDITOR_FG)]
+        scoped(&row(6, 10, 2), "  efgh", 6, &spans, 4),
+        [(2, None), (2, Some(KEYWORD)), (2, None)]
     );
 }
 
@@ -75,15 +80,21 @@ fn a_rust_file_is_colored_and_stays_colored_while_typing(cx: &mut TestAppContext
             assert_eq!(editor.language(), Some(Language::Rust));
             assert!(editor.is_parsed());
             let spans = editor.syntax_highlights(line..line + 1);
-            spans[0].first().map(|span| span.highlight)
+            spans[0].first().and_then(|span| span.scope.name)
         })
     };
-    assert_eq!(first(cx, 1), Some(Highlight::Keyword));
+    assert_eq!(first(cx, 1), Some("keyword.other.fn"));
     cx.simulate_keystrokes("down");
     cx.simulate_input("// a note\n");
     cx.run_until_parked();
-    assert_eq!(first(cx, 2), Some(Highlight::Comment));
-    assert_eq!(super::color(Highlight::Comment), SYNTAX_COMMENT);
+    assert_eq!(first(cx, 2), Some("comment.line.double-slash"));
+    // Dark 2026 colors comments #8b949e.
+    let comment = Scope {
+        context: None,
+        name: Some("comment.line.double-slash"),
+    };
+    let style = cx.update(|_, cx| active_theme::active(cx).style(Language::Rust, comment));
+    assert_eq!(style.color, 0x8b949eff);
 }
 
 #[gpui::test]
@@ -110,7 +121,7 @@ fn a_long_row_with_many_parts_is_colored_quickly() {
     let text = "a,".repeat(5_000);
     let spans: Vec<Span> = (0..5_000).map(|i| keyword(2 * i..2 * i + 1)).collect();
     let start = std::time::Instant::now();
-    let runs = colored(&row(1, 10_001, 0), &text, text.len(), &spans, 4);
+    let runs = scoped(&row(1, 10_001, 0), &text, text.len(), &spans, 4);
     assert!(start.elapsed() < std::time::Duration::from_millis(500));
     assert_eq!(runs.len(), 10_000);
     assert_eq!(runs.iter().map(|(len, _)| len).sum::<usize>(), text.len());

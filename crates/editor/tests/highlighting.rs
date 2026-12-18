@@ -5,7 +5,7 @@ mod common;
 use buffer::{Eol, TextBuffer};
 use common::{cur, open};
 use editor::{Editor, EditorOptions};
-use syntax::{Highlight, Language};
+use syntax::Language;
 
 fn parse(editor: &mut Editor) {
     while let Some(job) = editor.parse_job() {
@@ -27,9 +27,10 @@ fn assert_up_to_date(editor: &Editor) {
     );
 }
 
-fn first_highlight(editor: &Editor, line: usize) -> Option<Highlight> {
+/// The scope of the first part of a line.
+fn first_scope(editor: &Editor, line: usize) -> Option<&'static str> {
     let spans = editor.syntax_highlights(line..line + 1);
-    spans[0].first().map(|span| span.highlight)
+    spans[0].first().and_then(|span| span.scope.name)
 }
 
 #[test]
@@ -40,7 +41,7 @@ fn typing_and_undo_keep_the_colors_right() {
     editor.set_selections(&[cur(2, 5)]);
     editor.type_text("// note\n    let s = \"x\";\n    ");
     parse(&mut editor);
-    assert_eq!(first_highlight(&editor, 2), Some(Highlight::Comment));
+    assert_eq!(first_scope(&editor, 2), Some("comment.line.double-slash"));
     assert_up_to_date(&editor);
     editor.undo();
     parse(&mut editor);
@@ -58,7 +59,7 @@ fn a_change_of_line_endings_parses_again() {
     editor.set_eol(Eol::CrLf);
     assert!(!editor.is_parsed());
     parse(&mut editor);
-    assert_eq!(first_highlight(&editor, 2), Some(Highlight::Comment));
+    assert_eq!(first_scope(&editor, 2), Some("comment.line.double-slash"));
     assert_up_to_date(&editor);
     editor.undo();
     parse(&mut editor);

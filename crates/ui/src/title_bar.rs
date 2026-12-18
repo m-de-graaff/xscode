@@ -7,9 +7,9 @@
 //! `WindowControlArea`, which also gives the drag area double-click to maximize and the maximize
 //! button Windows 11's snap layouts.
 
-use gpui::{SharedString, Window, WindowControlArea, div, prelude::*, px, rgb, rgba, svg};
+use gpui::{SharedString, Window, WindowControlArea, div, prelude::*, px, rgba, svg};
 
-use crate::colors;
+use crate::colors::{CAPTION_CLOSE_HOVER_BG, CAPTION_CLOSE_HOVER_FG, Colors};
 use crate::layout::TITLE_BAR_HEIGHT;
 
 const CAPTION_BUTTON_WIDTH: f32 = 46.0;
@@ -68,11 +68,11 @@ impl Icon {
     }
 }
 
-pub fn title_bar(title: SharedString, window: &Window) -> impl IntoElement {
+pub fn title_bar(title: SharedString, colors: &Colors, window: &Window) -> impl IntoElement {
     let (bg, fg) = if window.is_window_active() {
-        (colors::TITLE_BAR_BG, colors::TITLE_BAR_FG)
+        (colors.title_bar_bg, colors.title_bar_fg)
     } else {
-        (colors::TITLE_BAR_INACTIVE_BG, colors::TITLE_BAR_INACTIVE_FG)
+        (colors.title_bar_inactive_bg, colors.title_bar_inactive_fg)
     };
     let scale = window.scale_factor();
     let maximize = if window.is_maximized() {
@@ -88,10 +88,10 @@ pub fn title_bar(title: SharedString, window: &Window) -> impl IntoElement {
         .flex_row()
         .w_full()
         .h(px(TITLE_BAR_HEIGHT))
-        .bg(rgb(bg))
-        .text_color(rgb(fg))
+        .bg(rgba(bg))
+        .text_color(rgba(fg))
         .border_b_1()
-        .border_color(rgb(colors::BORDER))
+        .border_color(rgba(colors.title_bar_border))
         .child(
             div()
                 .id("title-drag")
@@ -111,7 +111,7 @@ pub fn title_bar(title: SharedString, window: &Window) -> impl IntoElement {
             "caption-min",
             Icon::Minimize,
             WindowControlArea::Min,
-            fg,
+            (fg, colors.caption_hover_bg),
             scale,
             false,
         ))
@@ -119,7 +119,7 @@ pub fn title_bar(title: SharedString, window: &Window) -> impl IntoElement {
             "caption-max",
             maximize,
             WindowControlArea::Max,
-            fg,
+            (fg, colors.caption_hover_bg),
             scale,
             false,
         ))
@@ -127,7 +127,7 @@ pub fn title_bar(title: SharedString, window: &Window) -> impl IntoElement {
             "caption-close",
             Icon::Close,
             WindowControlArea::Close,
-            fg,
+            (fg, colors.caption_hover_bg),
             scale,
             true,
         ))
@@ -137,7 +137,7 @@ fn caption_button(
     id: &'static str,
     icon: Icon,
     area: WindowControlArea,
-    fg: u32,
+    (fg, hover): (u32, u32),
     scale: f32,
     close: bool,
 ) -> impl IntoElement {
@@ -155,9 +155,9 @@ fn caption_button(
         .h_full()
         .hover(move |style| {
             if close {
-                style.bg(rgb(colors::CAPTION_CLOSE_HOVER_BG))
+                style.bg(rgba(CAPTION_CLOSE_HOVER_BG))
             } else {
-                style.bg(rgba(colors::CAPTION_HOVER_BG))
+                style.bg(rgba(hover))
             }
         })
         .child(
@@ -165,11 +165,9 @@ fn caption_button(
                 .data(icon.as_bytes())
                 .size(px(size / scale))
                 // An svg does not take over the colour of the element around it.
-                .text_color(rgb(fg))
+                .text_color(rgba(fg))
                 .when(close, |icon| {
-                    icon.group_hover(id, |style| {
-                        style.text_color(rgb(colors::CAPTION_CLOSE_HOVER_FG))
-                    })
+                    icon.group_hover(id, |style| style.text_color(rgba(CAPTION_CLOSE_HOVER_FG)))
                 }),
         )
 }
