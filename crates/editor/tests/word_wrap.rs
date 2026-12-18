@@ -271,3 +271,19 @@ fn undoing_edits_and_a_new_line_ending_together_wraps_again() {
     editor.redo();
     assert_eq!(editor.view_row_count(), 6);
 }
+
+/// With measured widths, a short ASCII line can be too wide for its row too.
+#[test]
+fn measured_widths_wrap_short_ascii_lines() {
+    let mut editor = open(&["mmmm mmmm"]);
+    let measure = |c: char| if c == 'm' { 2.0 } else { 1.0 };
+    let options = WrapOptions {
+        widths: Some(editor::CharWidths {
+            key: "test".into(),
+            measure: std::rc::Rc::new(measure),
+        }),
+        ..WrapOptions::new(10)
+    };
+    editor.set_wrap(Some(options));
+    assert_eq!(editor.view_row_count(), 2);
+}

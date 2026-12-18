@@ -9,6 +9,7 @@ use buffer::{TextBuffer, TextChange};
 use tree_sitter::{InputEdit, ParseOptions, Parser, Point, Tree};
 
 use crate::Language;
+use crate::folds::Snapshot;
 use crate::highlight::{Span, highlights};
 
 /// The tree of one text.
@@ -149,6 +150,19 @@ impl Syntax {
         let spans = highlights(tree, self.language, buffer, lines.clone());
         self.cache.replace(Some((lines, spans.clone())));
         spans
+    }
+
+    /// The tree, while it matches the text: for folding on another thread.
+    pub fn snapshot(&self) -> Option<Snapshot> {
+        let tree = self
+            .tree
+            .as_ref()
+            .filter(|_| !self.stale && !self.running)?;
+        Some(Snapshot {
+            language: self.language,
+            // Cheap: a clone shares the tree.
+            tree: tree.clone(),
+        })
     }
 
     /// The tree as an S-expression, for tests.

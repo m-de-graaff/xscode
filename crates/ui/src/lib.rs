@@ -3,6 +3,7 @@
 mod active_theme;
 mod colors;
 mod commands;
+mod editor_folding;
 mod editor_font;
 mod editor_input;
 mod editor_mouse;

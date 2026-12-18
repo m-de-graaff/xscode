@@ -290,6 +290,11 @@ impl TextBuffer {
         &chunk[byte - start..]
     }
 
+    /// The byte at this index, which need not start a char.
+    pub fn byte(&self, index: usize) -> Option<u8> {
+        self.rope.get_byte(index)
+    }
+
     /// The text between two bytes, in pieces. Both are clamped to the text.
     pub fn byte_chunks(&self, bytes: std::ops::Range<usize>) -> impl Iterator<Item = &str> {
         let end = bytes.end.min(self.len_bytes());

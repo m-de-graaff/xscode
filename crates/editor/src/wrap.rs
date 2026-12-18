@@ -3,6 +3,9 @@
 //! `wrapOnEscapedLineFeeds`. Offsets count chars, where VS Code counts UTF-16 units; a char that
 //! takes two units is two columns wide in both.
 
+use std::fmt;
+use std::rc::Rc;
+
 use crate::columns::is_full_width;
 
 /// `editor.wordWrapBreakBeforeCharacters`.
@@ -24,6 +27,28 @@ pub enum WrappingIndent {
     DeepIndent,
 }
 
+/// `editor.wrappingStrategy` `advanced`: how many columns wide each char is drawn, measured in the
+/// font, where `simple` counts every char as one column and a full-width one as two. VS Code
+/// measures whole lines in the DOM; this measures chars, and keeps the breaks of `simple`.
+#[derive(Clone)]
+pub struct CharWidths {
+    /// Names the font, so that options stay equal while it does.
+    pub key: String,
+    pub measure: Rc<dyn Fn(char) -> f64>,
+}
+
+impl PartialEq for CharWidths {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl fmt::Debug for CharWidths {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("CharWidths").field(&self.key).finish()
+    }
+}
+
 /// How lines are wrapped.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WrapOptions {
@@ -39,6 +64,8 @@ pub struct WrapOptions {
     pub keep_all: bool,
     pub break_before: String,
     pub break_after: String,
+    /// Measured widths, for `editor.wrappingStrategy` `advanced`.
+    pub widths: Option<CharWidths>,
 }
 
 impl WrapOptions {
@@ -53,6 +80,7 @@ impl WrapOptions {
             keep_all: false,
             break_before: BREAK_BEFORE.into(),
             break_after: BREAK_AFTER.into(),
+            widths: None,
         }
     }
 }
@@ -126,6 +154,8 @@ fn char_width(c: char, visible: f64, options: &WrapOptions) -> f64 {
     } else if (c as u32) < 32 {
         // Control characters are drawn as wide pictures.
         options.full_width_columns
+    } else if let Some(widths) = &options.widths {
+        (widths.measure)(c)
     } else {
         1.0
     }

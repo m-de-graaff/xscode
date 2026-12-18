@@ -1,10 +1,12 @@
 //! Highlighting, folding, brackets and sticky scroll, from tree-sitter.
 
+mod folds;
 mod highlight;
 mod language;
 mod scopes;
 mod syntax;
 
+pub use folds::{Fold, FoldKind, Snapshot};
 pub use highlight::{MAX_LINE_CHARS, Span};
 pub use language::Language;
 pub use scopes::Scope;

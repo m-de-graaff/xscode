@@ -10,11 +10,12 @@ use crate::cursor::Cursor;
 use crate::cursors::Cursors;
 use crate::edit::EditKind;
 use crate::find::{FindModel, FindState};
+use crate::folding::Folding;
 use crate::guess::guess_indentation;
 use crate::multi_cursor::Occurrences;
-use crate::options::WordWrap;
+use crate::options::{WordWrap, WrappingStrategy};
 use crate::view_lines::{Affinity, ViewLines, ViewPosition, ViewRow};
-use crate::wrap::WrapOptions;
+use crate::wrap::{CharWidths, WrapOptions};
 
 /// How many cursor positions [`Editor::cursor_undo`] remembers.
 const CURSOR_UNDO_LIMIT: usize = 50;
@@ -51,6 +52,8 @@ pub struct Editor {
     pub(crate) large_text: usize,
     /// The syntax tree, for the colors.
     pub(crate) syntax: Option<Syntax>,
+    /// The foldable ranges, and which are folded.
+    pub(crate) folding: Folding,
 }
 
 impl Editor {
@@ -73,7 +76,14 @@ impl Editor {
             word_wrap_override: None,
             large_text: crate::find::LARGE_TEXT,
             syntax: None,
+            folding: Folding::default(),
         }
+        .with_folding()
+    }
+
+    fn with_folding(mut self) -> Self {
+        self.folding_options_changed();
+        self
     }
 
     pub fn buffer(&self) -> &TextBuffer {
@@ -106,11 +116,22 @@ impl Editor {
         } else {
             for_text(&options, self.buffer())
         };
+        let folding = |options: &EditorOptions| {
+            (
+                options.folding,
+                options.folding_strategy,
+                options.folding_maximum_regions,
+            )
+        };
+        let refold = folding(&options) != folding(&self.settings);
         if options.find.loop_search != self.settings.find.loop_search {
             // As the find widget follows `editor.find.loop`.
             self.find.loop_search = options.find.loop_search;
         }
         self.settings = options;
+        if refold {
+            self.folding_options_changed();
+        }
     }
 
     /// Goes up with every change of the text.
@@ -135,7 +156,7 @@ impl Editor {
     }
 
     /// The width of one step of indentation, at least 1.
-    pub(crate) fn indent_size(&self) -> usize {
+    pub fn indent_size(&self) -> usize {
         self.options.indent_size.unwrap_or(self.tab_size()).max(1)
     }
 
@@ -185,6 +206,7 @@ impl Editor {
             }
             self.cursor_history.push(before);
             self.find_cursors_moved();
+            self.reveal_folded_cursors();
         }
     }
 
@@ -212,6 +234,8 @@ impl Editor {
         if let Some(cursors) = self.cursor_history.pop() {
             self.cursors.set(cursors);
             self.column_select = None;
+            // As after any move: a cursor in folded lines unfolds them.
+            self.reveal_folded_cursors();
         }
     }
 
@@ -243,12 +267,23 @@ impl Editor {
     }
 
     /// The options to wrap at `column` with, in a font where full-width characters are this many
-    /// times as wide as `n`.
-    pub fn wrap_options(&self, column: usize, full_width_columns: f64) -> WrapOptions {
+    /// times as wide as `n`. `widths` measures chars in the font, for `editor.wrappingStrategy`
+    /// `advanced`; it is left out with `simple`.
+    pub fn wrap_options(
+        &self,
+        column: usize,
+        full_width_columns: f64,
+        widths: Option<CharWidths>,
+    ) -> WrapOptions {
+        let options = &self.options;
         WrapOptions {
             tab_size: self.tab_size(),
             full_width_columns,
-            indent: self.options.wrapping_indent,
+            indent: options.wrapping_indent,
+            keep_all: options.word_break_keep_all,
+            break_before: options.break_before.clone(),
+            break_after: options.break_after.clone(),
+            widths: widths.filter(|_| options.wrapping_strategy == WrappingStrategy::Advanced),
             ..WrapOptions::new(column)
         }
     }
