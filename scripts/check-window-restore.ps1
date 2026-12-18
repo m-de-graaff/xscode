@@ -5,11 +5,14 @@ Checks that the app reopens where it was closed (the P05 "done when").
 .DESCRIPTION
 Starts the app with a new, empty --user-data-dir, moves and resizes its window, closes it the way
 the close button does (WM_CLOSE), starts it again and compares the placement Windows reports
-(restore rectangle and maximized state). Then the same with the window maximized. Prints one PASS
+(restore rectangle and maximized state). The window is moved onto the leftmost screen. Then the same with the window maximized. Prints one PASS
 or FAIL line per case and exits 1 on any FAIL.
 #>
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot '..\target\debug\app.exe')
+    [string]$Exe = (Join-Path $PSScriptRoot '..\target\debug\app.exe'),
+    # A --user-data-dir whose saved window placement the first start uses, so that the window
+    # opens on that screen from the start.
+    [string]$StartFrom
 )
 $ErrorActionPreference = 'Stop'
 
@@ -41,9 +44,12 @@ $SW_SHOWMAXIMIZED = 3
 $WM_CLOSE = 0x0010
 $SWP_NOZORDER_NOACTIVATE = 0x0014
 $Exe = (Resolve-Path $Exe).Path
+Add-Type -AssemblyName System.Windows.Forms
+# Device pixels, as the process is per-monitor DPI aware.
+$area = ([System.Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.X } | Select-Object -First 1).WorkingArea
 
 function Start-App([string]$dataDir) {
-    $p = Start-Process -FilePath $Exe -ArgumentList @('--user-data-dir', "`"$dataDir`"") -PassThru
+    $p = Start-Process -FilePath $Exe -ArgumentList @('--user-data-dir', "`"$dataDir`"") -NoNewWindow -PassThru
     $deadline = (Get-Date).AddSeconds(30)
     while ($p.MainWindowHandle -eq [IntPtr]::Zero) {
         if ($p.HasExited) { throw "the app exited with code $($p.ExitCode) before showing a window" }
@@ -91,8 +97,12 @@ function Compare-Placement([string]$name, $closed, $reopened) {
 $dataDir = Join-Path ([IO.Path]::GetTempPath()) ("xscode-restore-" + [guid]::NewGuid())
 $app = $null
 try {
+    if ($StartFrom) {
+        New-Item -ItemType Directory -Force $dataDir | Out-Null
+        Copy-Item (Join-Path $StartFrom 'state.redb') $dataDir
+    }
     $app = Start-App $dataDir
-    [void][XsWin]::SetWindowPos($app.MainWindowHandle, [IntPtr]::Zero, 200, 150, 1000, 700, $SWP_NOZORDER_NOACTIVATE)
+    [void][XsWin]::SetWindowPos($app.MainWindowHandle, [IntPtr]::Zero, $area.X + 200, $area.Y + 150, 1000, 700, $SWP_NOZORDER_NOACTIVATE)
     Start-Sleep -Milliseconds 500
     $closed = Get-Placement $app.MainWindowHandle
     Close-App $app
