@@ -322,3 +322,33 @@ fn after_a_failed_write_the_text_counts_as_unsaved(cx: &mut TestAppContext) {
     shows(&shell, cx, "a.txt", "one");
     assert_eq!(fs::read(&path).unwrap(), b"one");
 }
+
+#[gpui::test]
+fn a_file_clicked_in_the_explorer_opens_in_the_editor(cx: &mut TestAppContext) {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("a.txt"), "one").unwrap();
+    fs::write(dir.path().join("b.txt"), "two").unwrap();
+    let file = dir.path().join("a.txt");
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let mut shell = Shell::new(Arc::new(LocalBackend), None, window, cx);
+        shell.open(file, window, cx);
+        shell
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    cx.run_until_parked();
+    shows(&shell, cx, "a.txt", "one");
+
+    let row = cx.debug_bounds("explorer-row-b.txt").unwrap();
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    shows(&shell, cx, "b.txt", "two");
+    // Still the same folder, with the new file selected.
+    let explorer = shell.read_with(cx, |shell, _| shell.explorer.clone());
+    explorer.read_with(cx, |explorer, _| {
+        assert_eq!(explorer.root(), Some(dir.path()));
+        assert_eq!(
+            explorer.selected(),
+            Some(dir.path().join("b.txt").as_path())
+        );
+    });
+}

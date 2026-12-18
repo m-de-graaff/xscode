@@ -58,6 +58,18 @@ impl Icons {
         self.theme.as_ref().is_some_and(|(_, t)| t.has_file_icons)
     }
 
+    /// VS Code's `hasFolderIcons`.
+    pub fn has_folder_icons(&self) -> bool {
+        self.theme.as_ref().is_some_and(|(_, t)| t.has_folder_icons)
+    }
+
+    /// VS Code's `hidesExplorerArrows`.
+    pub fn hides_explorer_arrows(&self) -> bool {
+        self.theme
+            .as_ref()
+            .is_some_and(|(_, t)| t.hides_explorer_arrows)
+    }
+
     /// The image of an icon at a size in device pixels.
     fn image(&self, icon: IconId, pixels: i32, cx: &App) -> Option<Arc<RenderImage>> {
         let (entry, theme) = self.theme.as_ref()?;

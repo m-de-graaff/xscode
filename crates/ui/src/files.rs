@@ -169,6 +169,16 @@ impl Shell {
         }
     }
 
+    /// Shows a file that was picked, such as in the explorer.
+    pub fn open_existing(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.document.as_ref().and_then(|doc| doc.path.as_ref()) == Some(&path) {
+            return;
+        }
+        self.start(window, cx, async |shell, cx| {
+            open(&shell, path, false, cx).await;
+        });
+    }
+
     /// Shows the file from the command line. It can be one that does not exist yet.
     pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.start(window, cx, async |shell, cx| {
@@ -284,6 +294,9 @@ impl Shell {
             view: view.clone(),
         });
         self.update_title(window, cx);
+        let shown = self.document.as_ref().and_then(|doc| doc.path.clone());
+        self.explorer
+            .update(cx, |explorer, cx| explorer.show_file(shown.as_deref(), cx));
         cx.notify();
         view
     }

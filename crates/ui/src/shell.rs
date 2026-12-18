@@ -6,13 +6,14 @@ use std::sync::Arc;
 
 use backend::Backend;
 use gpui::{
-    App, Context, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*,
-    px, rgba,
+    App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Task, Window, div,
+    prelude::*, px, rgba,
 };
 use settings::Settings;
 use state::{Backups, StateStore};
 
 use crate::active_theme;
+use crate::explorer::{Explorer, OpenFile};
 use crate::files::Document;
 use crate::keymap::{self, RunCommand};
 use crate::layout::{ACTIVITY_BAR_WIDTH, STATUS_BAR_HEIGHT, Sizes};
@@ -50,6 +51,8 @@ pub struct Shell {
     pub backups: Option<Backups>,
     /// Has the focus when no editor is open, so that keys work.
     focus: FocusHandle,
+    /// The folder of the open file, in the side bar.
+    pub explorer: Entity<Explorer>,
 }
 
 impl Shell {
@@ -93,7 +96,13 @@ impl Shell {
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let explorer = cx.new(|cx| Explorer::new(backend.clone(), cx));
+        cx.subscribe_in(&explorer, window, |shell, _, OpenFile(path), window, cx| {
+            shell.open_existing(path.clone(), window, cx);
+        })
+        .detach();
         Self {
+            explorer,
             backend,
             settings: Settings::default(),
             user_files: None,
@@ -138,7 +147,8 @@ impl Render for Shell {
             .h_full()
             .bg(rgba(colors.side_bar_bg))
             .border_r_1()
-            .border_color(rgba(colors.side_bar_border));
+            .border_color(rgba(colors.side_bar_border))
+            .child(self.explorer.clone());
         let tab_bar = self.document.as_ref().map(|doc| {
             let path = doc.path_or_name();
             let tab = TabInfo {

@@ -12,6 +12,7 @@ mod editor_shapes;
 mod editor_sticky;
 mod editor_syntax;
 mod editor_view;
+mod explorer;
 mod file_icons;
 mod files;
 mod find_widget;
