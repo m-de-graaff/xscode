@@ -32,7 +32,7 @@ pub struct FoldTarget {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Chevron {
     pub center: Point<Pixels>,
-    /// The size of the codicon: 140 % of the font, as `folding.css` has it.
+    /// The size of the icon: 140 % of the font, as `folding.css` has it for the codicon.
     pub size: Pixels,
     pub collapsed: bool,
 }
@@ -111,22 +111,23 @@ pub fn shows_expanded(controls: ShowFoldingControls, mouse_over_gutter: bool) ->
     }
 }
 
-/// Draws the codicon `chevron-down`, or `chevron-right` when folded: a stroke over 9 of its 16
-/// units, as wide as one.
+/// Draws Lucide's `chevron-down`, or `chevron-right` when folded (`icons/LICENSE-LUCIDE`), as the
+/// find widget's icons are: `m6 9 6 6 6-6` and `m9 18 6-6-6-6` in a box of 24 units, stroked 2
+/// units wide.
 pub fn paint_chevron(chevron: &Chevron, color: u32, window: &mut Window) {
-    let unit = chevron.size / 16.0;
+    let unit = chevron.size / 24.0;
     let at = |x: f32, y: f32| {
         point(
-            chevron.center.x + unit * (x - 8.0),
-            chevron.center.y + unit * (y - 8.0),
+            chevron.center.x + unit * (x - 12.0),
+            chevron.center.y + unit * (y - 12.0),
         )
     };
     let points = if chevron.collapsed {
-        [at(6.0, 3.5), at(10.5, 8.0), at(6.0, 12.5)]
+        [at(9.0, 6.0), at(15.0, 12.0), at(9.0, 18.0)]
     } else {
-        [at(3.5, 6.0), at(8.0, 10.5), at(12.5, 6.0)]
+        [at(6.0, 9.0), at(12.0, 15.0), at(18.0, 9.0)]
     };
-    let mut path = PathBuilder::stroke(unit.max(px(1.0)));
+    let mut path = PathBuilder::stroke((unit * 2.0).max(px(1.0)));
     path.move_to(points[0]);
     path.line_to(points[1]);
     path.line_to(points[2]);
