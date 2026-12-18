@@ -922,6 +922,17 @@ impl WindowsWindowInner {
                 let device_size = size(DevicePixels(width), DevicePixels(height));
                 self.handle_size_change(device_size, new_scale_factor, true);
             }
+        } else if self.state.placing.get() {
+            // xscode: the first placement is already in the new display's pixels; Windows'
+            // suggested rect would scale it once more. Keep it, and take the new scale.
+            let mut rect = RECT::default();
+            if unsafe { GetClientRect(handle, &mut rect) }.is_ok() {
+                let device_size = size(
+                    DevicePixels(rect.right - rect.left),
+                    DevicePixels(rect.bottom - rect.top),
+                );
+                self.handle_size_change(device_size, new_scale_factor, true);
+            }
         } else {
             // For non-maximized windows, use the suggested RECT from the system
             let rect = unsafe { &*(lparam.0 as *const RECT) };

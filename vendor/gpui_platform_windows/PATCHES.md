@@ -27,6 +27,15 @@ While every window is idle, the vsync thread wakes every 250 ms instead of every
 upstream checks run at that pace then: presentability (minimized, hidden or cloaked), reported to
 GPUI's visibility observers up to 250 ms late (rendering does not wait on it), and device loss.
 
+A window put at its first placement on a display with another scale than the primary one keeps
+its size (P15, 2026-12-18). The placement is already in that display's pixels, but moving there
+from the primary display, where `CreateWindowExW` put it, sends `WM_DPICHANGED`, and upstream
+applied its suggested rect: the window grew by the ratio of the scales at every start.
+
+- `src/window.rs`: `WindowsWindowState::placing`, set by `place` around `SetWindowPlacement`.
+- `src/events.rs`: `handle_dpi_changed_msg` keeps the window's rect while `placing` is set, and
+  takes the new scale.
+
 Every changed place is marked with an `xscode:` comment.
 
 ## Upgrading GPUI
