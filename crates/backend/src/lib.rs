@@ -1,6 +1,6 @@
 //! Everything that touches the workspace goes through the [`Backend`] trait, so the app works the
-//! same for local and remote folders. So far it reads and writes files, on this machine. Each
-//! later phase adds its own calls.
+//! same for local and remote folders. So far it reads and writes files and lists folders, on this
+//! machine. Each later phase adds its own calls.
 
 mod local;
 
@@ -19,6 +19,17 @@ pub trait Backend: Send + Sync {
 
     /// Replaces the content of a file, or creates it, with its folder if needed.
     fn write(&self, path: &Path, bytes: Vec<u8>, options: WriteOptions) -> Reply<FileStat>;
+
+    /// What is in a folder, in no order.
+    fn list(&self, path: &Path) -> Reply<Vec<DirEntry>>;
+}
+
+/// A file or folder in a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: String,
+    /// A folder, or a link to one.
+    pub is_folder: bool,
 }
 
 /// Tells two versions of a file apart.
@@ -60,6 +71,8 @@ pub enum FileError {
     NotFound,
     #[error("It is a folder.")]
     IsFolder,
+    #[error("It is not a folder.")]
+    NotFolder,
     #[error("The file is read-only.")]
     ReadOnly,
     #[error("Another program has changed the file.")]

@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
-use backend::{Backend, FileContent, FileStat, LocalBackend, Reply};
+use backend::{Backend, DirEntry, FileContent, FileStat, LocalBackend, Reply};
 use gpui::{EntityInputHandler, TestAppContext, VisualTestContext};
 use tempfile::{TempDir, tempdir};
 
@@ -298,6 +298,10 @@ impl Backend for FullDisk {
     fn write(&self, path: &Path, _: Vec<u8>, _: WriteOptions) -> Reply<FileStat> {
         fs::write(path, "").unwrap();
         Box::pin(async { Err(FileError::Incomplete("The disk is full.".into())) })
+    }
+
+    fn list(&self, path: &Path) -> Reply<Vec<DirEntry>> {
+        LocalBackend.list(path)
     }
 }
 
