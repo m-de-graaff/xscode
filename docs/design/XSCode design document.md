@@ -303,6 +303,7 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | Our app, P08 (editing; idle use not measured yet) | 446 (429–488) | – | – | – | – | – | – |
 | Our app, P09 (opening and saving; startup until the file shows) | 531 (494–607) | – | 68 | 68 | – | 0.30 | – |
 | Our app, P10 (settings and keybindings) | 522 (496–777) | – | 68 | 70 | – | 0.39 | – |
+| Our app, P11 (find and replace) | 520 (487–653) | – | 68 | 69 | – | 0.21 | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 
@@ -552,7 +553,7 @@ Everything is Rust, built on GPUI for the UI, tokio for I/O, tree-sitter for syn
 | Parsing | `tree-sitter` + per-language grammar crates | Highlighting, folding, brackets, sticky scroll |
 | TextMate fallback | `onig` (Oniguruma) with a small TextMate engine | Later, for languages that only ship TextMate grammars |
 | Fuzzy matching | `nucleo` | Quick open and command palette |
-| Regex | `regex`, `fancy-regex` | `fancy-regex` for lookarounds that VS Code's JS regexes allow |
+| Regex | `regress` | JavaScript's regular expressions, as VS Code's find uses them: the same syntax, groups and errors |
 
 ### Files, search and git
 
