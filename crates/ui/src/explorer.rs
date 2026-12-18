@@ -113,12 +113,15 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Reads a folder in the background.
+    /// Reads a folder in the background. A folder that cannot be read shows as empty, and is read
+    /// again the next time it is opened.
     fn list(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         let reply = self.backend.list(&folder);
         let listed = cx.background_spawn(reply);
         cx.spawn(async move |explorer, cx| {
-            let mut entries = listed.await.unwrap_or_default();
+            let Ok(mut entries) = listed.await else {
+                return;
+            };
             entries.sort_by(compare);
             let _ = explorer.update(cx, |explorer, cx| {
                 explorer.children.insert(folder, entries);
@@ -426,6 +429,25 @@ mod tests {
         cx.simulate_click(folder.center(), Modifiers::none());
         cx.run_until_parked();
         assert!(bounds(cx, "explorer-row-lib.rs").is_none());
+    }
+
+    #[gpui::test]
+    fn a_folder_that_could_not_be_listed_is_listed_again_when_it_is_opened(
+        cx: &mut TestAppContext,
+    ) {
+        let (dir, _explorer, cx) = explorer(cx);
+        let src = dir.path().join("src");
+        fs::remove_dir_all(&src).unwrap();
+        let folder = bounds(cx, "explorer-row-src").unwrap();
+        cx.simulate_click(folder.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(bounds(cx, "explorer-row-lib.rs").is_none());
+        cx.simulate_click(folder.center(), Modifiers::none());
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("lib.rs"), "").unwrap();
+        cx.simulate_click(folder.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(bounds(cx, "explorer-row-lib.rs").is_some());
     }
 
     #[gpui::test]
