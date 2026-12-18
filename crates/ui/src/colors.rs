@@ -380,26 +380,17 @@ pub struct Colors {
     pub caption_hover_bg: u32,
     pub caption_close_hover_bg: u32,
     pub caption_close_hover_fg: u32,
-    /// Modern UI's shell: behind the cards, in the gaps between them. Also while the window is
-    /// not active.
-    pub shell_bg: u32,
-    pub shell_inactive_bg: u32,
-    /// The activity bar's card, also while the window is not active.
+    /// The activity bar. A border of 0 is none.
     pub activity_bar_bg: u32,
-    pub activity_bar_inactive_bg: u32,
     pub activity_bar_border: u32,
-    /// Its icons, and the pill behind the active item and the one under the mouse.
+    /// Its icons; the active one and the one under the mouse, the line beside the active one,
+    /// and the active one's background (0 for none).
     pub activity_bar_fg: u32,
-    pub activity_item_active_bg: u32,
     pub activity_item_active_fg: u32,
-    pub activity_item_hover_bg: u32,
-    pub activity_item_hover_fg: u32,
-    /// The borders of the cards of the side bar, the editor and the panel.
-    pub side_bar_card_border: u32,
-    pub editor_border: u32,
-    /// The sashes: under the mouse, and the three dots at rest.
+    pub activity_item_active_border: u32,
+    pub activity_item_active_bg: u32,
+    /// A sash under the mouse.
     pub sash_hover: u32,
-    pub sash_grip: u32,
     pub side_bar_bg: u32,
     pub side_bar_border: u32,
     pub panel_bg: u32,
@@ -429,10 +420,6 @@ pub struct Colors {
     /// The tab bar of the editor and the active tab. A border of 0 is none.
     pub tabs_bg: u32,
     pub tabs_border: u32,
-    /// Modern UI's connected tabs: the strip, opaque over the editor, and the line around the
-    /// active tab and under the others.
-    pub tabs_connected_bg: u32,
-    pub tab_connected_border: u32,
     pub tab_active_bg: u32,
     pub tab_active_fg: u32,
     pub tab_border: u32,
@@ -533,20 +520,13 @@ impl Colors {
             caption_hover_bg: CAPTION_HOVER_BG,
             caption_close_hover_bg: opaque(CAPTION_CLOSE_HOVER_BG),
             caption_close_hover_fg: opaque(CAPTION_CLOSE_HOVER_FG),
-            shell_bg: opaque(TITLE_BAR_BG),
-            shell_inactive_bg: opaque(TITLE_BAR_INACTIVE_BG),
             activity_bar_bg: opaque(ACTIVITY_BAR_BG),
-            activity_bar_inactive_bg: opaque(ACTIVITY_BAR_BG),
             activity_bar_border: opaque(BORDER),
             activity_bar_fg: opaque(ICON_MUTED),
-            activity_item_active_bg: opaque(SURFACE_SELECTED),
             activity_item_active_fg: opaque(ICON_ACTIVE),
-            activity_item_hover_bg: opaque(SURFACE_HOVER),
-            activity_item_hover_fg: opaque(ICON_HOVER),
-            side_bar_card_border: opaque(BORDER),
-            editor_border: opaque(BORDER),
+            activity_item_active_border: opaque(ICON_ACTIVE),
+            activity_item_active_bg: 0,
             sash_hover: opaque(BORDER_FOCUS),
-            sash_grip: opaque(TEXT_DISABLED),
             side_bar_bg: opaque(SIDE_BAR_BG),
             side_bar_border: opaque(BORDER),
             panel_bg: opaque(PANEL_BG),
@@ -570,8 +550,6 @@ impl Colors {
             list_inactive_selection_fg: 0,
             tabs_bg: opaque(TAB_INACTIVE_BG),
             tabs_border: opaque(BORDER),
-            tabs_connected_bg: opaque(TAB_INACTIVE_BG),
-            tab_connected_border: opaque(BORDER),
             tab_active_bg: opaque(TAB_ACTIVE_BG),
             tab_active_fg: opaque(TAB_ACTIVE_FG),
             tab_border: opaque(BORDER),
@@ -647,17 +625,6 @@ impl Colors {
         let color = |id: &str| theme.color(id).map_or(0, |color| color.0);
         let six = |prefix: &str| std::array::from_fn(|i| color(&format!("{prefix}{}", i + 1)));
         let title_bar_bg = color("titleBar.activeBackground");
-        // `getModernUIShellBackground`: opaque over the workbench's background.
-        let shell = |id: &str| {
-            theme
-                .color(id)
-                .zip(theme.color(theme::WORKBENCH_BACKGROUND))
-                .map_or(0, |(color, under)| color.make_opaque(under).0)
-        };
-        let connected_tabs = theme
-            .color("editorGroupHeader.connectedTabsBackground")
-            .zip(theme.color("editor.background"))
-            .map_or(0, |(color, under)| color.make_opaque(under).0);
         let current_line = color("editor.lineHighlightBackground");
         // `currentLineHighlight.ts`: the border shows without a background, or when the theme
         // sets it.
@@ -684,37 +651,17 @@ impl Colors {
             },
             caption_close_hover_bg: VS_CODE_CAPTION_CLOSE_HOVER_BG,
             caption_close_hover_fg: VS_CODE_CAPTION_CLOSE_HOVER_FG,
-            shell_bg: shell("modernUI.shellBackground"),
-            shell_inactive_bg: shell("modernUI.inactiveShellBackground"),
-            activity_bar_bg: color("modernActivityBar.background"),
-            activity_bar_inactive_bg: color("modernActivityBar.inactiveBackground"),
-            activity_bar_border: color("modernActivityBar.border"),
+            activity_bar_bg: color("activityBar.background"),
+            activity_bar_border: color("activityBar.border"),
             activity_bar_fg: color("activityBar.inactiveForeground"),
-            // A theme's `activityBar.activeBackground` wins, as in `activityBar.css`.
-            activity_item_active_bg: theme
-                .color("activityBar.activeBackground")
-                .or_else(|| theme.color("modernActivityBarItem.activeBackground"))
-                .map_or(0, |color| color.0),
-            activity_item_active_fg: color("modernActivityBarItem.activeForeground"),
-            activity_item_hover_bg: color("modernActivityBarItem.hoverBackground"),
-            activity_item_hover_fg: color("modernActivityBarItem.hoverForeground"),
-            // `floatingPanels.css`: the side bar's own Modern UI border, else the surface's, else
-            // the widgets'.
-            side_bar_card_border: [
-                "modernSideBar.border",
-                "surface.border",
-                "editorWidget.border",
-            ]
-            .into_iter()
-            .find_map(|id| theme.color(id))
-            .map_or(0, |color| color.0),
-            editor_border: color("editor.border"),
+            activity_item_active_fg: color("activityBar.foreground"),
+            activity_item_active_border: color("activityBar.activeBorder"),
+            activity_item_active_bg: color("activityBar.activeBackground"),
             sash_hover: color("sash.hoverBorder"),
-            sash_grip: color("modernSash.gripForeground"),
             side_bar_bg: color("sideBar.background"),
             side_bar_border: color("sideBar.border"),
             panel_bg: color("panel.background"),
-            panel_border: color("modernPanel.border"),
+            panel_border: color("panel.border"),
             status_bar_bg: color("statusBar.noFolderBackground"),
             status_bar_border: color("statusBar.noFolderBorder"),
             status_bar_fg: color("statusBar.noFolderForeground"),
@@ -744,16 +691,6 @@ impl Colors {
             list_inactive_selection_fg: color("list.inactiveSelectionForeground"),
             tabs_bg: color("editorGroupHeader.tabsBackground"),
             tabs_border: color("editorGroupHeader.tabsBorder"),
-            tabs_connected_bg: connected_tabs,
-            // `connectedEditorTabs.css`: the panels' border, the tabs', a tab's, else none.
-            tab_connected_border: [
-                "modernPanel.border",
-                "editorGroupHeader.tabsBorder",
-                "tab.border",
-            ]
-            .into_iter()
-            .find_map(|id| theme.color(id))
-            .map_or(connected_tabs, |color| color.0),
             tab_active_bg: color("tab.activeBackground"),
             tab_active_fg: color("tab.activeForeground"),
             tab_border: color("tab.border"),

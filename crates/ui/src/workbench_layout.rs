@@ -215,7 +215,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(x("side-bar", cx), None);
         // The editor moves next to the activity bar.
-        assert_eq!(x("editor-area", cx), Some(52.0));
+        assert_eq!(x("editor-area", cx), Some(48.0));
         cx.simulate_keystrokes("ctrl-b");
         cx.run_until_parked();
         assert_eq!(x("side-bar", cx), Some(48.0));
@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(x("panel", cx), None);
         cx.simulate_keystrokes("ctrl-j");
         cx.run_until_parked();
-        assert_eq!(x("panel", cx), Some(352.0));
+        assert_eq!(x("panel", cx), Some(348.0));
         run(&shell, "workbench.action.closePanel", cx);
         assert_eq!(x("panel", cx), None);
     }
@@ -238,7 +238,7 @@ mod tests {
         run(&shell, "workbench.action.toggleMaximizedPanel", cx);
         assert_eq!(cx.debug_bounds("editor-area"), None);
         let panel = cx.debug_bounds("panel").unwrap();
-        assert_eq!(panel.size.height, px(733.0));
+        assert_eq!(panel.size.height, px(743.0));
         // `workbench.panel.opensMaximized` is `preserve` by default.
         run(&shell, "workbench.action.togglePanel", cx);
         run(&shell, "workbench.action.togglePanel", cx);
@@ -256,11 +256,11 @@ mod tests {
         run(&shell, "workbench.action.positionPanelRight", cx);
         let panel = cx.debug_bounds("panel").unwrap();
         let editor = cx.debug_bounds("editor-area").unwrap();
-        assert!(panel.origin.x > editor.origin.x + editor.size.width);
-        assert_eq!(panel.size.height, px(733.0));
+        assert_eq!(panel.origin.x, editor.origin.x + editor.size.width);
+        assert_eq!(panel.size.height, px(743.0));
         run(&shell, "workbench.action.positionPanelLeft", cx);
         let panel = cx.debug_bounds("panel").unwrap();
-        assert_eq!(panel.origin.x, px(352.0));
+        assert_eq!(panel.origin.x, px(348.0));
         run(&shell, "workbench.action.positionPanelTop", cx);
         let panel = cx.debug_bounds("panel").unwrap();
         assert_eq!(panel.origin.y, px(35.0));
@@ -386,11 +386,11 @@ mod tests {
             assert!(written.contains(line), "{written}");
         }
         // The side bar on the right, no activity bar, no status bar.
-        assert_eq!(x("editor-area", cx), Some(4.0));
+        assert_eq!(x("editor-area", cx), Some(0.0));
         assert_eq!(cx.debug_bounds("activity-bar"), None);
         assert_eq!(cx.debug_bounds("status-bar"), None);
         let side_bar = cx.debug_bounds("side-bar").unwrap();
-        assert_eq!(side_bar.origin.x + side_bar.size.width, px(1196.0));
+        assert_eq!(side_bar.origin.x + side_bar.size.width, px(1200.0));
         run(&shell, "workbench.action.toggleActivityBarVisibility", cx);
         let written = fs::read_to_string(dir.path().join("User").join("settings.json")).unwrap();
         assert!(written.contains("\"workbench.activityBar.location\": \"default\""));

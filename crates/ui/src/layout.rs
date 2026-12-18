@@ -1,34 +1,24 @@
-//! Where each part of the window goes, as VS Code 1.150.0 lays out a window with Modern UI
-//! (`workbench.experimental.modernUI`, on by default): the activity bar, side bar, editor and panel
-//! are cards with a 4 px gap around them, on the shell's background. Sources, under
+//! Where each part of the window goes, as VS Code 1.150.0 lays out a window without Modern UI
+//! (`workbench.experimental.modernUI` off): the activity bar, side bar, editor and panel meet
+//! edge to edge, with a 1 px line where a part's theme gives it a border. Sources, under
 //! `.opensrc/vscode/src/vs`:
 //!
 //! - `platform/window/common/window.ts`: the title bar, 35 px (`DEFAULT_CUSTOM_TITLEBAR_HEIGHT`).
-//! - `workbench/browser/parts/statusbar/statusbarPart.ts`: the status bar, 22 px and 6 more below
-//!   with floating panels.
-//! - `workbench/browser/parts/activitybar/activitybarPart.ts`: the activity bar's cell, 36 px of
-//!   items, an 8 px lane and the 4 px gap: 48 px.
-//! - `workbench/services/layout/browser/layoutService.ts` and `contrib/modernUI/browser/media/
-//!   floatingPanels.css`: a 4 px gap at the window's edges and between parts, none below the title
-//!   bar, and none between the activity bar and the side bar, whose cards meet; 8 px corners.
+//! - `workbench/browser/parts/statusbar/statusbarPart.ts`: the status bar, 22 px.
+//! - `workbench/browser/parts/activitybar/activitybarPart.ts`: the activity bar, 48 px.
 //! - `workbench/browser/parts/sidebar/sidebarPart.ts` (170 px at least), `parts/panel/panelPart.ts`
 //!   (77 px high or 300 px wide at least), `parts/editor/editor.ts` (220 by 70 at least).
 //! - `workbench/browser/layout.ts`: a new window's side bar is `min(300, width / 4)` wide and its
 //!   panel a third of the height or a quarter of the width.
-//!
-//! The size of a part is the size of its cell: its card with the gaps it keeps. A card has a 1 px
-//! border inside it. The grid's sashes lie in the gaps.
+//! - `base/browser/ui/sash/sash.ts`: a sash is 4 px, centered on the line between two parts.
+//! - The parts' `updateStyles`: the activity bar's border on its side toward the side bar, the
+//!   side bar's on its side toward the editor, the panel's on its side toward the editor.
 
 use settings::PanelLocation;
 
 pub const TITLE_BAR_HEIGHT: f32 = 35.0;
-/// The bar's 22 px and 6 below them.
-pub const STATUS_BAR_HEIGHT: f32 = 28.0;
+pub const STATUS_BAR_HEIGHT: f32 = 22.0;
 pub const ACTIVITY_BAR_WIDTH: f32 = 48.0;
-/// Between cards, and between a card and the window's edge.
-pub const GAP: f32 = 4.0;
-pub const CARD_RADIUS: f32 = 8.0;
-pub const BORDER: f32 = 1.0;
 pub const SASH_SIZE: f32 = 4.0;
 
 pub const SIDE_BAR_MIN_WIDTH: f32 = 170.0;
@@ -54,58 +44,6 @@ impl Rect {
             height,
         }
     }
-
-    /// The rectangle with these margins taken off.
-    fn inset(&self, margins: Margins) -> Rect {
-        Rect::new(
-            self.x + margins.left,
-            self.y + margins.top,
-            (self.width - margins.left - margins.right).max(0.0),
-            (self.height - margins.top - margins.bottom).max(0.0),
-        )
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-struct Margins {
-    top: f32,
-    right: f32,
-    bottom: f32,
-    left: f32,
-}
-
-/// The radius of each corner.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Corners {
-    pub top_left: f32,
-    pub top_right: f32,
-    pub bottom_right: f32,
-    pub bottom_left: f32,
-}
-
-impl Corners {
-    const ROUND: Corners = Corners {
-        top_left: CARD_RADIUS,
-        top_right: CARD_RADIUS,
-        bottom_right: CARD_RADIUS,
-        bottom_left: CARD_RADIUS,
-    };
-
-    /// Square on one side, where the card meets another.
-    fn square(side: Side) -> Corners {
-        match side {
-            Side::Left => Corners {
-                top_left: 0.0,
-                bottom_left: 0.0,
-                ..Corners::ROUND
-            },
-            Side::Right => Corners {
-                top_right: 0.0,
-                bottom_right: 0.0,
-                ..Corners::ROUND
-            },
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,14 +52,20 @@ pub enum Side {
     Right,
 }
 
-/// A part drawn as a card.
+/// An edge of a part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// A part of the window, and the edge that has its 1 px border.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Card {
+pub struct Part {
     pub bounds: Rect,
-    pub corners: Corners,
-    /// The side where the side bar meets the activity bar: the activity bar's border is the line
-    /// between them, and the side bar has none there.
-    pub seam: Option<Side>,
+    pub border: Option<Edge>,
 }
 
 /// What a sash resizes.
@@ -137,7 +81,7 @@ pub struct Sash {
     pub target: SashTarget,
     /// Dragged left and right, else up and down.
     pub vertical: bool,
-    /// The gap it lies in, as long as the cards beside it.
+    /// Centered on the line between the parts, as long as they are.
     pub bounds: Rect,
     /// Dragging toward this side makes the part bigger: the side the part is on.
     pub grows_toward: GrowDirection,
@@ -178,11 +122,11 @@ pub struct LayoutInput {
 /// Where everything goes, in the window's coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Parts {
-    pub activity_bar: Option<Card>,
-    pub side_bar: Option<Card>,
+    pub activity_bar: Option<Part>,
+    pub side_bar: Option<Part>,
     /// `None` while the panel is maximized.
-    pub editor: Option<Card>,
-    pub panel: Option<Card>,
+    pub editor: Option<Part>,
+    pub panel: Option<Part>,
     pub status_bar: Option<Rect>,
     pub sashes: Vec<Sash>,
     /// The sizes the parts got, after the window's room limited them.
@@ -226,9 +170,20 @@ pub fn panel_reset_size(position: PanelLocation, window_height: f32) -> f32 {
     }
 }
 
-/// The smallest cell of a card: its content, its border and its gaps.
-fn min_cell(content: f32, before: f32, after: f32) -> f32 {
-    content + 2.0 * BORDER + before + after
+/// The panel's border: on its side toward the editor.
+fn panel_border(position: PanelLocation) -> Edge {
+    match position {
+        PanelLocation::Bottom => Edge::Top,
+        PanelLocation::Top => Edge::Bottom,
+        PanelLocation::Left => Edge::Right,
+        PanelLocation::Right => Edge::Left,
+    }
+}
+
+/// A vertical sash centered on the line at `x`, kept in the window.
+fn vertical_sash(x: f32, window_width: f32, top: f32, height: f32) -> Rect {
+    let left = (x - SASH_SIZE / 2.0).clamp(0.0, (window_width - SASH_SIZE).max(0.0));
+    Rect::new(left, top, SASH_SIZE, height)
 }
 
 impl LayoutInput {
@@ -275,33 +230,6 @@ impl LayoutInput {
             }
         }
 
-        // The gap before each column: none between the activity bar and the side bar. A gap
-        // before the activity bar on the right belongs to the column before it, so that its card
-        // is as wide on either side.
-        let gap_before = |index: usize| -> f32 {
-            if index == 0 {
-                return GAP;
-            }
-            let pair = (columns[index - 1], columns[index]);
-            match pair {
-                (Column::ActivityBar, Column::SideBar) | (Column::SideBar, Column::ActivityBar) => {
-                    0.0
-                }
-                (_, Column::ActivityBar) => 0.0,
-                _ => GAP,
-            }
-        };
-        let gap_after = |index: usize| {
-            if index + 1 == columns.len() {
-                return GAP;
-            }
-            match (columns[index], columns[index + 1]) {
-                (Column::SideBar, Column::ActivityBar) => 0.0,
-                (_, Column::ActivityBar) => GAP,
-                _ => 0.0,
-            }
-        };
-
         // Widths: the activity bar is fixed; the editor takes what is left and gives way first,
         // then the panel, then the side bar, down to their least.
         let mut widths: Vec<f32> = columns
@@ -315,13 +243,11 @@ impl LayoutInput {
             .collect();
         let mins: Vec<f32> = columns
             .iter()
-            .enumerate()
-            .map(|(index, column)| match column {
+            .map(|column| match column {
                 Column::ActivityBar => ACTIVITY_BAR_WIDTH,
                 Column::SideBar => SIDE_BAR_MIN_WIDTH,
-                // As VS Code's grid, the panel's least size counts its gaps (`panelPart.ts`).
                 Column::Panel => PANEL_MIN_WIDTH,
-                Column::Editor => min_cell(EDITOR_MIN_WIDTH, gap_before(index), gap_after(index)),
+                Column::Editor => EDITOR_MIN_WIDTH,
             })
             .collect();
         let flexible = columns
@@ -375,31 +301,29 @@ impl LayoutInput {
             side_bar_width: None,
             panel_size: None,
         };
-        let has_side_bar = columns.contains(&Column::SideBar);
+        // Toward the editor: right of the parts on the left, left of those on the right.
+        let inward = match self.side_bar_side {
+            Side::Left => Edge::Right,
+            Side::Right => Edge::Left,
+        };
         let mut x = 0.0;
         for (index, column) in columns.iter().enumerate() {
-            let cell = Rect::new(x, top, widths[index], middle_height);
-            let margins = Margins {
-                top: 0.0,
-                right: gap_after(index),
-                bottom: GAP,
-                left: gap_before(index),
-            };
-            // A sash in the gap before this column resizes the side bar or the panel next to it.
-            // The gap at the activity bar is the hidden side bar's.
+            let bounds = Rect::new(x, top, widths[index], middle_height);
+            // A sash on the line before this column resizes the side bar or the panel next to
+            // it. The line at the activity bar is the hidden side bar's.
             if index > 0 {
                 let before = columns[index - 1];
                 let target = match (before, column) {
-                    (Column::SideBar, _) | (_, Column::SideBar) => Some(SashTarget::SideBar),
                     (Column::ActivityBar, _) | (_, Column::ActivityBar) => None,
+                    (Column::SideBar, _) | (_, Column::SideBar) => Some(SashTarget::SideBar),
                     (Column::Panel, _) | (_, Column::Panel) => Some(SashTarget::Panel),
                     _ => None,
                 };
-                let target = target.filter(|_| gap_before(index) > 0.0);
                 if let Some(target) = target {
-                    let grows_toward = if matches!(before, Column::SideBar | Column::Panel)
-                        && target_matches(before, target)
-                    {
+                    let grows_toward = if matches!(
+                        (before, target),
+                        (Column::SideBar, SashTarget::SideBar) | (Column::Panel, SashTarget::Panel)
+                    ) {
                         GrowDirection::Forward
                     } else {
                         GrowDirection::Back
@@ -407,77 +331,56 @@ impl LayoutInput {
                     parts.sashes.push(Sash {
                         target,
                         vertical: true,
-                        bounds: Rect::new(x, top, SASH_SIZE, middle_height - GAP),
+                        bounds: vertical_sash(x, self.width, top, middle_height),
                         grows_toward,
                     });
                 }
             }
             match column {
                 Column::ActivityBar => {
-                    let toward_side_bar = match self.side_bar_side {
-                        Side::Left => Side::Right,
-                        Side::Right => Side::Left,
-                    };
-                    parts.activity_bar = Some(Card {
-                        bounds: cell.inset(margins),
-                        corners: if has_side_bar {
-                            Corners::square(toward_side_bar)
-                        } else {
-                            Corners::ROUND
-                        },
-                        seam: None,
+                    parts.activity_bar = Some(Part {
+                        bounds,
+                        border: Some(inward),
                     });
                 }
                 Column::SideBar => {
                     parts.side_bar_width = Some(widths[index]);
-                    let seam = self.activity_bar.then_some(self.side_bar_side);
-                    parts.side_bar = Some(Card {
-                        bounds: cell.inset(margins),
-                        corners: seam.map_or(Corners::ROUND, Corners::square),
-                        seam,
+                    parts.side_bar = Some(Part {
+                        bounds,
+                        border: Some(inward),
                     });
                 }
                 Column::Panel => {
                     parts.panel_size = Some(widths[index]);
-                    parts.panel = Some(Card {
-                        bounds: cell.inset(margins),
-                        corners: Corners::ROUND,
-                        seam: None,
+                    let position =
+                        vertical_panel.map_or(PanelLocation::Left, |panel| panel.position);
+                    parts.panel = Some(Part {
+                        bounds,
+                        border: Some(panel_border(position)),
                     });
                 }
                 Column::Editor => {
-                    self.lay_out_editor_column(cell, margins, horizontal_panel, &mut parts);
+                    self.lay_out_editor_column(bounds, horizontal_panel, &mut parts);
                 }
             }
             x += widths[index];
         }
 
-        // A hidden side bar can be dragged out of the gap where it would be.
+        // A hidden side bar can be dragged out of the line where it would be.
         if self.side_bar.is_none() {
+            let activity_bar = if self.activity_bar {
+                ACTIVITY_BAR_WIDTH
+            } else {
+                0.0
+            };
             let (edge, grows_toward) = match self.side_bar_side {
-                Side::Left => (
-                    if self.activity_bar {
-                        ACTIVITY_BAR_WIDTH
-                    } else {
-                        0.0
-                    },
-                    GrowDirection::Forward,
-                ),
-                Side::Right => (
-                    self.width
-                        - if self.activity_bar {
-                            ACTIVITY_BAR_WIDTH
-                        } else {
-                            0.0
-                        }
-                        - SASH_SIZE,
-                    GrowDirection::Back,
-                ),
+                Side::Left => (activity_bar, GrowDirection::Forward),
+                Side::Right => (self.width - activity_bar, GrowDirection::Back),
             };
             parts.sashes.push(Sash {
                 target: SashTarget::SideBar,
                 vertical: true,
-                bounds: Rect::new(edge, top, SASH_SIZE, middle_height - GAP),
+                bounds: vertical_sash(edge, self.width, top, middle_height),
                 grows_toward,
             });
         }
@@ -485,46 +388,32 @@ impl LayoutInput {
     }
 
     /// The editor, with the panel above or below it.
-    fn lay_out_editor_column(
-        &self,
-        cell: Rect,
-        margins: Margins,
-        panel: Option<PanelInput>,
-        parts: &mut Parts,
-    ) {
+    fn lay_out_editor_column(&self, cell: Rect, panel: Option<PanelInput>, parts: &mut Parts) {
         let Some(panel) = panel else {
-            parts.editor = Some(Card {
-                bounds: cell.inset(margins),
-                corners: Corners::ROUND,
-                seam: None,
+            parts.editor = Some(Part {
+                bounds: cell,
+                border: None,
             });
             return;
         };
         if panel.maximized {
             parts.panel_size = Some(panel.size);
-            parts.panel = Some(Card {
-                bounds: cell.inset(margins),
-                corners: Corners::ROUND,
-                seam: None,
+            parts.panel = Some(Part {
+                bounds: cell,
+                border: Some(panel_border(panel.position)),
             });
             return;
         }
         let below = panel.position == PanelLocation::Bottom;
-        // Below: the editor keeps no gap at its bottom, the panel one at its top and its bottom.
-        // Above: the panel keeps none, the editor one at its top and its bottom.
-        let editor_gaps = if below { (0.0, 0.0) } else { (GAP, GAP) };
-        // As VS Code's grid, the panel's least size counts its gaps (`panelPart.ts`).
-        let panel_min = PANEL_MIN_HEIGHT;
-        let editor_min = min_cell(EDITOR_MIN_HEIGHT, editor_gaps.0, editor_gaps.1);
-        let mut size = panel.size.max(panel_min);
+        let mut size = panel.size.max(PANEL_MIN_HEIGHT);
         // The editor gives way first.
-        let room = cell.height - editor_min;
+        let room = cell.height - EDITOR_MIN_HEIGHT;
         if size > room {
-            size = room.max(panel_min);
+            size = room.max(PANEL_MIN_HEIGHT);
         }
         parts.panel_size = Some(size);
         let editor_height = (cell.height - size).max(0.0);
-        let (editor_cell, panel_cell) = if below {
+        let (editor, panel_bounds) = if below {
             (
                 Rect::new(cell.x, cell.y, cell.width, editor_height),
                 Rect::new(cell.x, cell.y + editor_height, cell.width, size),
@@ -535,33 +424,20 @@ impl LayoutInput {
                 Rect::new(cell.x, cell.y, cell.width, size),
             )
         };
-        let editor_margins = Margins {
-            top: if below { 0.0 } else { GAP },
-            bottom: if below { 0.0 } else { GAP },
-            ..margins
-        };
-        let panel_margins = Margins {
-            top: if below { GAP } else { 0.0 },
-            bottom: if below { GAP } else { 0.0 },
-            ..margins
-        };
-        parts.editor = Some(Card {
-            bounds: editor_cell.inset(editor_margins),
-            corners: Corners::ROUND,
-            seam: None,
+        parts.editor = Some(Part {
+            bounds: editor,
+            border: None,
         });
-        let panel_card = panel_cell.inset(panel_margins);
-        parts.panel = Some(Card {
-            bounds: panel_card,
-            corners: Corners::ROUND,
-            seam: None,
+        parts.panel = Some(Part {
+            bounds: panel_bounds,
+            border: Some(panel_border(panel.position)),
         });
-        // In the gap between them, as wide as the cards.
-        let sash_y = if below { panel_cell.y } else { editor_cell.y };
+        // On the line between them, as wide as they are.
+        let line = if below { panel_bounds.y } else { editor.y };
         parts.sashes.push(Sash {
             target: SashTarget::Panel,
             vertical: false,
-            bounds: Rect::new(panel_card.x, sash_y, panel_card.width, SASH_SIZE),
+            bounds: Rect::new(cell.x, line - SASH_SIZE / 2.0, cell.width, SASH_SIZE),
             grows_toward: if below {
                 GrowDirection::Back
             } else {
@@ -569,13 +445,6 @@ impl LayoutInput {
             },
         });
     }
-}
-
-fn target_matches(column: Column, target: SashTarget) -> bool {
-    matches!(
-        (column, target),
-        (Column::SideBar, SashTarget::SideBar) | (Column::Panel, SashTarget::Panel)
-    )
 }
 
 #[cfg(test)]
@@ -594,37 +463,48 @@ mod tests {
         }
     }
 
-    fn bottom_panel(size: f32) -> Option<PanelInput> {
+    fn panel(position: PanelLocation, size: f32) -> Option<PanelInput> {
         Some(PanelInput {
-            position: PanelLocation::Bottom,
+            position,
             size,
             maximized: false,
         })
     }
 
     #[test]
-    fn a_new_window_has_vs_codes_cards() {
-        // VS Code 1.150.0 at 1200 by 800: title 35, status 28, so 737 in between.
+    fn a_new_window_has_vs_codes_parts() {
+        // VS Code 1.150.0 at 1200 by 800: title 35, status 22, so 743 in between.
         let parts = window(1200.0, 800.0).layout();
-        let activity_bar = parts.activity_bar.unwrap();
-        assert_eq!(activity_bar.bounds, Rect::new(4.0, 35.0, 44.0, 733.0));
-        assert_eq!(activity_bar.corners, Corners::square(Side::Right));
-        let side_bar = parts.side_bar.unwrap();
-        assert_eq!(side_bar.bounds, Rect::new(48.0, 35.0, 300.0, 733.0));
-        assert_eq!(side_bar.seam, Some(Side::Left));
-        assert_eq!(side_bar.corners, Corners::square(Side::Left));
-        let editor = parts.editor.unwrap();
-        assert_eq!(editor.bounds, Rect::new(352.0, 35.0, 844.0, 733.0));
-        assert_eq!(editor.corners, Corners::ROUND);
+        assert_eq!(
+            parts.activity_bar,
+            Some(Part {
+                bounds: Rect::new(0.0, 35.0, 48.0, 743.0),
+                border: Some(Edge::Right),
+            })
+        );
+        assert_eq!(
+            parts.side_bar,
+            Some(Part {
+                bounds: Rect::new(48.0, 35.0, 300.0, 743.0),
+                border: Some(Edge::Right),
+            })
+        );
+        assert_eq!(
+            parts.editor,
+            Some(Part {
+                bounds: Rect::new(348.0, 35.0, 852.0, 743.0),
+                border: None,
+            })
+        );
         assert_eq!(parts.panel, None);
-        assert_eq!(parts.status_bar, Some(Rect::new(0.0, 772.0, 1200.0, 28.0)));
-        // The side bar's sash fills the gap before the editor.
+        assert_eq!(parts.status_bar, Some(Rect::new(0.0, 778.0, 1200.0, 22.0)));
+        // The side bar's sash, centered on the line before the editor.
         assert_eq!(
             parts.sashes,
             [Sash {
                 target: SashTarget::SideBar,
                 vertical: true,
-                bounds: Rect::new(348.0, 35.0, 4.0, 733.0),
+                bounds: Rect::new(346.0, 35.0, 4.0, 743.0),
                 grows_toward: GrowDirection::Forward,
             }]
         );
@@ -633,42 +513,36 @@ mod tests {
     #[test]
     fn the_panel_below_shares_the_editors_column() {
         let mut input = window(1200.0, 800.0);
-        input.panel = bottom_panel(default_panel_size(PanelLocation::Bottom, 1200.0, 800.0));
+        let size = default_panel_size(PanelLocation::Bottom, 1200.0, 800.0);
+        input.panel = panel(PanelLocation::Bottom, size);
         let parts = input.layout();
-        // 266 high: the editor's cell is 737 - 266 = 471, with no gap below it.
         assert_eq!(
             parts.editor.unwrap().bounds,
-            Rect::new(352.0, 35.0, 844.0, 471.0)
+            Rect::new(348.0, 35.0, 852.0, 477.0)
         );
-        assert_eq!(
-            parts.panel.unwrap().bounds,
-            Rect::new(352.0, 510.0, 844.0, 258.0)
-        );
+        let panel = parts.panel.unwrap();
+        assert_eq!(panel.bounds, Rect::new(348.0, 512.0, 852.0, 266.0));
+        assert_eq!(panel.border, Some(Edge::Top));
         assert_eq!(parts.panel_size, Some(266.0));
         let sash = parts.sashes[1];
         assert_eq!(sash.target, SashTarget::Panel);
-        assert_eq!(sash.bounds, Rect::new(352.0, 506.0, 844.0, 4.0));
+        assert_eq!(sash.bounds, Rect::new(348.0, 510.0, 852.0, 4.0));
         assert_eq!(sash.grows_toward, GrowDirection::Back);
     }
 
     #[test]
-    fn the_panel_above_keeps_the_gap_at_the_editor() {
+    fn the_panel_above_has_its_border_below() {
         let mut input = window(1200.0, 800.0);
-        input.panel = Some(PanelInput {
-            position: PanelLocation::Top,
-            size: 200.0,
-            maximized: false,
-        });
+        input.panel = panel(PanelLocation::Top, 200.0);
         let parts = input.layout();
-        assert_eq!(
-            parts.panel.unwrap().bounds,
-            Rect::new(352.0, 35.0, 844.0, 200.0)
-        );
+        let panel = parts.panel.unwrap();
+        assert_eq!(panel.bounds, Rect::new(348.0, 35.0, 852.0, 200.0));
+        assert_eq!(panel.border, Some(Edge::Bottom));
         assert_eq!(
             parts.editor.unwrap().bounds,
-            Rect::new(352.0, 239.0, 844.0, 529.0)
+            Rect::new(348.0, 235.0, 852.0, 543.0)
         );
-        assert_eq!(parts.sashes[1].bounds, Rect::new(352.0, 235.0, 844.0, 4.0));
+        assert_eq!(parts.sashes[1].bounds, Rect::new(348.0, 233.0, 852.0, 4.0));
         assert_eq!(parts.sashes[1].grows_toward, GrowDirection::Forward);
     }
 
@@ -677,13 +551,13 @@ mod tests {
         let mut input = window(1200.0, 800.0);
         input.panel = Some(PanelInput {
             maximized: true,
-            ..bottom_panel(266.0).unwrap()
+            ..panel(PanelLocation::Bottom, 266.0).unwrap()
         });
         let parts = input.layout();
         assert_eq!(parts.editor, None);
         assert_eq!(
             parts.panel.unwrap().bounds,
-            Rect::new(352.0, 35.0, 844.0, 733.0)
+            Rect::new(348.0, 35.0, 852.0, 743.0)
         );
         assert_eq!(parts.sashes.len(), 1);
     }
@@ -695,42 +569,49 @@ mod tests {
         let parts = input.layout();
         assert_eq!(
             parts.editor.unwrap().bounds,
-            Rect::new(4.0, 35.0, 848.0, 733.0)
+            Rect::new(0.0, 35.0, 852.0, 743.0)
         );
-        let side_bar = parts.side_bar.unwrap();
-        assert_eq!(side_bar.bounds, Rect::new(856.0, 35.0, 296.0, 733.0));
-        assert_eq!(side_bar.seam, Some(Side::Right));
-        let activity_bar = parts.activity_bar.unwrap();
-        assert_eq!(activity_bar.bounds, Rect::new(1152.0, 35.0, 44.0, 733.0));
-        assert_eq!(activity_bar.corners, Corners::square(Side::Left));
-        assert_eq!(parts.sashes[0].bounds, Rect::new(852.0, 35.0, 4.0, 733.0));
+        assert_eq!(
+            parts.side_bar,
+            Some(Part {
+                bounds: Rect::new(852.0, 35.0, 300.0, 743.0),
+                border: Some(Edge::Left),
+            })
+        );
+        assert_eq!(
+            parts.activity_bar,
+            Some(Part {
+                bounds: Rect::new(1152.0, 35.0, 48.0, 743.0),
+                border: Some(Edge::Left),
+            })
+        );
+        assert_eq!(parts.sashes[0].bounds, Rect::new(850.0, 35.0, 4.0, 743.0));
         assert_eq!(parts.sashes[0].grows_toward, GrowDirection::Back);
     }
 
     #[test]
     fn a_panel_beside_the_editor_has_its_own_column() {
         let mut input = window(1200.0, 800.0);
-        input.panel = Some(PanelInput {
-            position: PanelLocation::Right,
-            size: 400.0,
-            maximized: false,
-        });
+        input.panel = panel(PanelLocation::Right, 400.0);
         let parts = input.layout();
         assert_eq!(
             parts.editor.unwrap().bounds,
-            Rect::new(352.0, 35.0, 448.0, 733.0)
+            Rect::new(348.0, 35.0, 452.0, 743.0)
         );
         assert_eq!(
-            parts.panel.unwrap().bounds,
-            Rect::new(804.0, 35.0, 392.0, 733.0)
+            parts.panel,
+            Some(Part {
+                bounds: Rect::new(800.0, 35.0, 400.0, 743.0),
+                border: Some(Edge::Left),
+            })
         );
         let sash = parts.sashes[1];
-        assert_eq!((sash.target, sash.bounds.x), (SashTarget::Panel, 800.0));
+        assert_eq!((sash.target, sash.bounds.x), (SashTarget::Panel, 798.0));
         assert_eq!(sash.grows_toward, GrowDirection::Back);
     }
 
     #[test]
-    fn without_the_bars_the_cards_keep_their_gaps() {
+    fn without_the_bars_the_editor_fills_the_window() {
         let mut input = window(1200.0, 800.0);
         input.activity_bar = false;
         input.status_bar = false;
@@ -740,71 +621,58 @@ mod tests {
         assert_eq!(parts.status_bar, None);
         assert_eq!(
             parts.editor.unwrap().bounds,
-            Rect::new(4.0, 35.0, 1192.0, 761.0)
+            Rect::new(0.0, 35.0, 1200.0, 765.0)
         );
         // The hidden side bar's sash, at the window's edge.
-        assert_eq!(parts.sashes[0].bounds, Rect::new(0.0, 35.0, 4.0, 761.0));
+        assert_eq!(parts.sashes[0].bounds, Rect::new(0.0, 35.0, 4.0, 765.0));
     }
 
     #[test]
-    fn a_hidden_side_bar_rounds_the_activity_bar() {
+    fn a_hidden_side_bar_leaves_its_sash_at_the_activity_bar() {
         let mut input = window(1200.0, 800.0);
         input.side_bar = None;
         let parts = input.layout();
-        assert_eq!(parts.activity_bar.unwrap().corners, Corners::ROUND);
         assert_eq!(
             parts.editor.unwrap().bounds,
-            Rect::new(52.0, 35.0, 1144.0, 733.0)
+            Rect::new(48.0, 35.0, 1152.0, 743.0)
         );
-        assert_eq!(parts.sashes[0].bounds, Rect::new(48.0, 35.0, 4.0, 733.0));
-    }
-
-    #[test]
-    fn on_the_right_a_hidden_side_bar_leaves_the_activity_bar_as_wide() {
-        let mut input = window(1200.0, 800.0);
+        assert_eq!(parts.sashes.len(), 1);
+        assert_eq!(parts.sashes[0].bounds, Rect::new(46.0, 35.0, 4.0, 743.0));
+        // On the right, the same.
         input.side_bar_side = Side::Right;
-        input.side_bar = None;
         let parts = input.layout();
         assert_eq!(
             parts.activity_bar.unwrap().bounds,
-            Rect::new(1152.0, 35.0, 44.0, 733.0)
+            Rect::new(1152.0, 35.0, 48.0, 743.0)
         );
         assert_eq!(
             parts.editor.unwrap().bounds,
-            Rect::new(4.0, 35.0, 1144.0, 733.0)
+            Rect::new(0.0, 35.0, 1152.0, 743.0)
         );
-        // The hidden side bar's sash, in the gap between them.
         assert_eq!(parts.sashes.len(), 1);
-        assert_eq!(parts.sashes[0].bounds, Rect::new(1148.0, 35.0, 4.0, 733.0));
+        assert_eq!(parts.sashes[0].bounds, Rect::new(1150.0, 35.0, 4.0, 743.0));
     }
 
     #[test]
     fn no_panel_sash_lies_beside_the_activity_bar() {
-        let panel = |position| {
-            Some(PanelInput {
-                position,
-                size: 300.0,
-                maximized: false,
-            })
-        };
-        for (side, position, gap) in [
+        for (side, position, line) in [
             (Side::Left, PanelLocation::Left, 48.0),
-            (Side::Right, PanelLocation::Right, 1148.0),
+            (Side::Right, PanelLocation::Right, 1152.0),
         ] {
             let mut input = window(1200.0, 800.0);
             input.side_bar_side = side;
             input.side_bar = None;
-            input.panel = panel(position);
+            input.panel = panel(position, 300.0);
             let parts = input.layout();
-            // The gap at the activity bar is the hidden side bar's; the panel's sash is the
+            // The line at the activity bar is the hidden side bar's; the panel's sash is the
             // one at the editor.
-            let at_gap: Vec<_> = parts
+            let at_line: Vec<_> = parts
                 .sashes
                 .iter()
-                .filter(|sash| sash.bounds.x == gap)
+                .filter(|sash| sash.bounds.x == line - SASH_SIZE / 2.0)
                 .map(|sash| sash.target)
                 .collect();
-            assert_eq!(at_gap, [SashTarget::SideBar], "{side:?}");
+            assert_eq!(at_line, [SashTarget::SideBar], "{side:?}");
             let panel_sashes: Vec<_> = parts
                 .sashes
                 .iter()
@@ -821,19 +689,13 @@ mod tests {
     }
 
     #[test]
-    fn the_panels_least_size_counts_its_gaps_as_vs_code_does() {
-        // VS Code 1.150.0 with the panel 300 wide beside the editor: a 296 px card on the left,
-        // 292 on the right, where it keeps the gap at the window's edge too.
-        for (position, card) in [(PanelLocation::Left, 296.0), (PanelLocation::Right, 292.0)] {
+    fn a_panel_beside_the_editor_is_at_least_300_wide() {
+        for position in [PanelLocation::Left, PanelLocation::Right] {
             let mut input = window(1200.0, 800.0);
-            input.panel = Some(PanelInput {
-                position,
-                size: PANEL_MIN_WIDTH,
-                maximized: false,
-            });
+            input.panel = panel(position, 100.0);
             let parts = input.layout();
-            assert_eq!(parts.panel_size, Some(300.0), "{position:?}");
-            assert_eq!(parts.panel.unwrap().bounds.width, card, "{position:?}");
+            assert_eq!(parts.panel_size, Some(PANEL_MIN_WIDTH), "{position:?}");
+            assert_eq!(parts.panel.unwrap().bounds.width, 300.0, "{position:?}");
         }
     }
 
@@ -842,9 +704,8 @@ mod tests {
         let mut input = window(500.0, 400.0);
         input.side_bar = Some(300.0);
         let parts = input.layout();
-        // The editor's least: 220 inside, its border and two gaps.
-        assert_eq!(parts.editor.unwrap().bounds.width, 222.0);
-        assert_eq!(parts.side_bar_width, Some(500.0 - 48.0 - 230.0));
+        assert_eq!(parts.editor.unwrap().bounds.width, 220.0);
+        assert_eq!(parts.side_bar_width, Some(500.0 - 48.0 - 220.0));
         input.width = 400.0;
         let parts = input.layout();
         assert_eq!(parts.side_bar_width, Some(SIDE_BAR_MIN_WIDTH));
@@ -855,12 +716,11 @@ mod tests {
     #[test]
     fn a_short_window_shrinks_the_editor_before_the_panel() {
         let mut input = window(1200.0, 400.0);
-        input.panel = bottom_panel(300.0);
+        input.panel = panel(PanelLocation::Bottom, 300.0);
         let parts = input.layout();
-        // 337 between the bars; the editor keeps 70 inside and its border.
-        assert_eq!(parts.panel_size, Some(337.0 - 72.0));
-        // At least 77, its gaps counted.
-        input.panel = bottom_panel(10.0);
+        // 343 between the bars; the editor keeps 70.
+        assert_eq!(parts.panel_size, Some(343.0 - 70.0));
+        input.panel = panel(PanelLocation::Bottom, 10.0);
         assert_eq!(input.layout().panel_size, Some(PANEL_MIN_HEIGHT));
     }
 

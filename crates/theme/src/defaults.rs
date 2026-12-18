@@ -710,6 +710,15 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
             Ref("editor.foreground"),
         ],
     ),
+    (
+        "activityBar.activeBorder",
+        [
+            Ref("activityBar.foreground"),
+            Ref("activityBar.foreground"),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
     ("sash.hoverBorder", [Ref("focusBorder"); 4]),
     (
         "modernSash.gripForeground",

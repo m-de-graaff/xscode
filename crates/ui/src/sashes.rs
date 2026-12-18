@@ -1,7 +1,7 @@
 //! The sashes between the side bar, the editor and the panel, as VS Code 1.150.0's `sash.ts` and
-//! `sash.css` with Modern UI's `sashHandles.css`: 4 px in the gap between the cards, the resize
-//! cursor over them; 300 ms under the mouse, or while dragged, they take `sash.hoverBorder`; at
-//! rest they show three 2 px dots 5 px apart. A drag resizes the part, and hides it when it is
+//! `sash.css`: 4 px centered on the line between two parts, the resize cursor over them; 300 ms
+//! under the mouse, or while dragged, they take `sash.hoverBorder`, and at rest they are not
+//! seen. A drag resizes the part, and hides it when it is
 //! dragged below half its least size (`layout.ts`' snapping); a double click gives it its default
 //! size back.
 
@@ -21,8 +21,6 @@ use crate::shell::{Shell, panel_location};
 
 /// How long the mouse stays on a sash before it shows (`sash.ts`' `hoverDelay`).
 const HOVER_DELAY: Duration = Duration::from_millis(300);
-const GRIP_SIZE: f32 = 2.0;
-const GRIP_SPACING: f32 = 5.0;
 /// What a double click on the side bar's sash makes it: the explorer's optimal width is 0, and
 /// `sidebarPart.ts` makes it at least 300.
 pub const SIDE_BAR_RESET_WIDTH: f32 = 300.0;
@@ -204,7 +202,7 @@ impl Shell {
                     .sash_drag
                     .is_some_and(|drag| drag.sash.target == sash.target);
                 let shown = dragged || self.sash_hover == Some(sash.target);
-                self.sash(sash, shown, !shown, colors, cx)
+                self.sash(sash, shown, colors, cx)
             })
             .collect();
         if let Some(drag) = self.sash_drag {
@@ -229,52 +227,12 @@ impl Shell {
         elements
     }
 
-    fn sash(
-        &self,
-        sash: Sash,
-        shown: bool,
-        grip: bool,
-        colors: &Colors,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn sash(&self, sash: Sash, shown: bool, colors: &Colors, cx: &mut Context<Self>) -> AnyElement {
         let name = match sash.target {
             SashTarget::SideBar => "sash-side-bar",
             SashTarget::Panel => "sash-panel",
         };
         let bounds = sash.bounds;
-        let grips = grip.then(|| {
-            let dot = |offset: f32| {
-                let (x, y) = if sash.vertical {
-                    (
-                        (bounds.width - GRIP_SIZE) / 2.0,
-                        (bounds.height - GRIP_SIZE) / 2.0 + offset,
-                    )
-                } else {
-                    (
-                        (bounds.width - GRIP_SIZE) / 2.0 + offset,
-                        (bounds.height - GRIP_SIZE) / 2.0,
-                    )
-                };
-                div()
-                    .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .size(px(GRIP_SIZE))
-                    .rounded_full()
-                    .bg(rgba(colors.sash_grip))
-            };
-            let grip_name: &'static str = match sash.target {
-                SashTarget::SideBar => "sash-side-bar-grip",
-                SashTarget::Panel => "sash-panel-grip",
-            };
-            div()
-                .debug_selector(move || grip_name.into())
-                .absolute()
-                .size_full()
-                .child(dot(-GRIP_SPACING))
-                .child(dot(0.0))
-                .child(dot(GRIP_SPACING))
-        });
         let target = sash.target;
         div()
             .id(name)
@@ -286,7 +244,6 @@ impl Shell {
             .h(px(bounds.height))
             .cursor(cursor(sash.vertical))
             .when(shown, |element| element.bg(rgba(colors.sash_hover)))
-            .children(grips)
             .on_hover(cx.listener(move |shell, hovered: &bool, _, cx| {
                 shell.hover_sash(target, *hovered, cx);
             }))
@@ -355,17 +312,18 @@ mod tests {
     fn dragging_the_side_bars_sash_resizes_it(cx: &mut TestAppContext) {
         let (shell, cx) = start(cx);
         let sash = cx.debug_bounds("sash-side-bar").unwrap();
-        assert_eq!(sash.origin, point(px(348.0), px(35.0)));
+        // Centered on the line between the side bar and the editor.
+        assert_eq!(sash.origin, point(px(346.0), px(35.0)));
         assert_eq!(sash.size.width, px(4.0));
         drag(cx, sash.center(), sash.center() + point(px(100.0), px(0.0)));
         assert_eq!(width(cx, "side-bar"), Some(400.0));
-        assert_eq!(cx.debug_bounds("editor-area").unwrap().origin.x, px(452.0));
+        assert_eq!(cx.debug_bounds("editor-area").unwrap().origin.x, px(448.0));
         let kept = shell.read_with(cx, |shell, _| shell.layout.side_bar_width);
         assert_eq!(kept, Some(400.0));
         // No more than the editor leaves it.
         let sash = cx.debug_bounds("sash-side-bar").unwrap();
         drag(cx, sash.center(), point(px(1190.0), px(300.0)));
-        assert_eq!(width(cx, "side-bar"), Some(1200.0 - 48.0 - 230.0));
+        assert_eq!(width(cx, "side-bar"), Some(1200.0 - 48.0 - 220.0));
     }
 
     #[gpui::test]
@@ -379,7 +337,7 @@ mod tests {
         assert_eq!(width(cx, "side-bar"), None);
         // And out again from where it was.
         let sash = cx.debug_bounds("sash-side-bar").unwrap();
-        assert_eq!(sash.origin.x, px(48.0));
+        assert_eq!(sash.origin.x, px(46.0));
         drag(cx, sash.center(), sash.center() + point(px(250.0), px(0.0)));
         assert_eq!(width(cx, "side-bar"), Some(250.0));
     }
@@ -483,18 +441,16 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_sash_shows_its_grip_until_the_mouse_stays_on_it(cx: &mut TestAppContext) {
+    fn a_sash_shows_once_the_mouse_stays_on_it(cx: &mut TestAppContext) {
         let (shell, cx) = start(cx);
         let sash = cx.debug_bounds("sash-side-bar").unwrap();
-        let grip = cx.debug_bounds("sash-side-bar-grip").unwrap();
-        assert_eq!(grip, sash);
         cx.simulate_mouse_move(sash.center(), None, Modifiers::none());
         cx.run_until_parked();
-        assert!(cx.debug_bounds("sash-side-bar-grip").is_some());
+        let hover = shell.read_with(cx, |shell, _| shell.sash_hover);
+        assert_eq!(hover, None);
         cx.executor().advance_clock(HOVER_DELAY);
         cx.run_until_parked();
         let hover = shell.read_with(cx, |shell, _| shell.sash_hover);
         assert_eq!(hover, Some(SashTarget::SideBar));
-        assert!(cx.debug_bounds("sash-side-bar-grip").is_none());
     }
 }
