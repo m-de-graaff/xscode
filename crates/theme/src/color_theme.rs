@@ -132,6 +132,11 @@ fn load_file(
     if let Some(Value::String(include)) = theme.get("include") {
         load_file(&join(path, include), read, colors, rules, depth + 1)?;
     }
+    // The form `.tmTheme` files had: then the rest of the file is not read.
+    if let Some(Value::Array(settings)) = theme.get("settings") {
+        convert_settings(settings, colors, rules);
+        return Ok(());
+    }
     if let Some(Value::Object(theme_colors)) = theme.get("colors") {
         for (id, value) in theme_colors {
             match value.as_str() {
@@ -152,6 +157,66 @@ fn load_file(
         rules.extend(token_colors.iter().cloned());
     }
     Ok(())
+}
+
+/// The `settings` of the old form, as VS Code's `themeCompatibility.ts` (MIT, Copyright (c)
+/// Microsoft Corporation) converts them: every entry is a token rule, and the keys of a rule
+/// without a scope are editor colors too.
+fn convert_settings(
+    settings: &[Value],
+    colors: &mut HashMap<String, Color>,
+    rules: &mut Vec<Value>,
+) {
+    const COLORS: &[(&str, &str)] = &[
+        ("background", "editor.background"),
+        ("foreground", "editor.foreground"),
+        ("selection", "editor.selectionBackground"),
+        ("inactiveSelection", "editor.inactiveSelectionBackground"),
+        (
+            "selectionHighlightColor",
+            "editor.selectionHighlightBackground",
+        ),
+        ("findMatchHighlight", "editor.findMatchHighlightBackground"),
+        ("currentFindMatchHighlight", "editor.findMatchBackground"),
+        ("hoverHighlight", "editor.hoverHighlightBackground"),
+        ("wordHighlight", "editor.wordHighlightBackground"),
+        (
+            "wordHighlightStrong",
+            "editor.wordHighlightStrongBackground",
+        ),
+        ("findRangeHighlight", "editor.findRangeHighlightBackground"),
+        (
+            "findMatchHighlight",
+            "peekViewResult.matchHighlightBackground",
+        ),
+        (
+            "referenceHighlight",
+            "peekViewEditor.matchHighlightBackground",
+        ),
+        ("lineHighlight", "editor.lineHighlightBackground"),
+        ("rangeHighlight", "editor.rangeHighlightBackground"),
+        ("caret", "editorCursor.foreground"),
+        ("invisibles", "editorWhitespace.foreground"),
+        ("guide", "editorIndentGuide.background1"),
+        ("activeGuide", "editorIndentGuide.activeBackground1"),
+    ];
+    for rule in settings {
+        rules.push(rule.clone());
+        if rule.get("scope").is_some() {
+            continue;
+        }
+        let Some(Value::Object(values)) = rule.get("settings") else {
+            continue;
+        };
+        for (key, value) in values {
+            let Some(color) = value.as_str().and_then(Color::parse) else {
+                continue;
+            };
+            for (_, id) in COLORS.iter().filter(|(setting, _)| setting == key) {
+                colors.insert((*id).to_owned(), color);
+            }
+        }
+    }
 }
 
 /// A path next to another file: `join("themes/a.json", "./b.json")` is `themes/b.json`.

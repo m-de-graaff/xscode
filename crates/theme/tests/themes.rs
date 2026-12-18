@@ -159,6 +159,30 @@ fn assert_night_and_day(folder: &Path) {
 }
 
 #[test]
+fn a_theme_in_the_old_settings_form_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("old");
+    write_extension(&folder);
+    // As `.tmTheme` files were converted: the rules in `settings`, the editor colors in the
+    // first rule.
+    let old = r##"{ "settings": [
+        { "settings": { "background": "#101820", "foreground": "#c0c0c0", "caret": "#ff00ff" } },
+        { "scope": "keyword", "settings": { "foreground": "#ff0000" } }
+    ] }"##;
+    fs::write(folder.join("themes/day.json"), old).unwrap();
+    let themes = extension_themes(dir.path());
+    let theme = find(&themes, "Day Light").unwrap().load().unwrap();
+    assert_eq!(theme.color("editor.background"), Color::parse("#101820"));
+    assert_eq!(
+        theme.color("editorCursor.foreground"),
+        Color::parse("#ff00ff")
+    );
+    let keyword = theme.tokens.style(&["source.rust", "keyword.control.rust"]);
+    assert_eq!(keyword.foreground, Color(0xff0000ff));
+    assert_eq!(theme.tokens.defaults().foreground, Color(0xc0c0c0ff));
+}
+
+#[test]
 fn themes_of_an_extension_folder_load() {
     let dir = tempfile::tempdir().unwrap();
     write_extension(&dir.path().join("someone.night-1.0.0"));
