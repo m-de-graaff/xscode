@@ -319,7 +319,8 @@ impl LayoutInput {
             .map(|(index, column)| match column {
                 Column::ActivityBar => ACTIVITY_BAR_WIDTH,
                 Column::SideBar => SIDE_BAR_MIN_WIDTH,
-                Column::Panel => min_cell(PANEL_MIN_WIDTH, gap_before(index), gap_after(index)),
+                // As VS Code's grid, the panel's least size counts its gaps (`panelPart.ts`).
+                Column::Panel => PANEL_MIN_WIDTH,
                 Column::Editor => min_cell(EDITOR_MIN_WIDTH, gap_before(index), gap_after(index)),
             })
             .collect();
@@ -511,12 +512,9 @@ impl LayoutInput {
         let below = panel.position == PanelLocation::Bottom;
         // Below: the editor keeps no gap at its bottom, the panel one at its top and its bottom.
         // Above: the panel keeps none, the editor one at its top and its bottom.
-        let (panel_gaps, editor_gaps) = if below {
-            ((GAP, GAP), (0.0, 0.0))
-        } else {
-            ((0.0, 0.0), (GAP, GAP))
-        };
-        let panel_min = min_cell(PANEL_MIN_HEIGHT, panel_gaps.0, panel_gaps.1);
+        let editor_gaps = if below { (0.0, 0.0) } else { (GAP, GAP) };
+        // As VS Code's grid, the panel's least size counts its gaps (`panelPart.ts`).
+        let panel_min = PANEL_MIN_HEIGHT;
         let editor_min = min_cell(EDITOR_MIN_HEIGHT, editor_gaps.0, editor_gaps.1);
         let mut size = panel.size.max(panel_min);
         // The editor gives way first.
@@ -823,6 +821,23 @@ mod tests {
     }
 
     #[test]
+    fn the_panels_least_size_counts_its_gaps_as_vs_code_does() {
+        // VS Code 1.150.0 with the panel 300 wide beside the editor: a 296 px card on the left,
+        // 292 on the right, where it keeps the gap at the window's edge too.
+        for (position, card) in [(PanelLocation::Left, 296.0), (PanelLocation::Right, 292.0)] {
+            let mut input = window(1200.0, 800.0);
+            input.panel = Some(PanelInput {
+                position,
+                size: PANEL_MIN_WIDTH,
+                maximized: false,
+            });
+            let parts = input.layout();
+            assert_eq!(parts.panel_size, Some(300.0), "{position:?}");
+            assert_eq!(parts.panel.unwrap().bounds.width, card, "{position:?}");
+        }
+    }
+
+    #[test]
     fn a_small_window_shrinks_the_editor_then_the_side_bar() {
         let mut input = window(500.0, 400.0);
         input.side_bar = Some(300.0);
@@ -844,8 +859,9 @@ mod tests {
         let parts = input.layout();
         // 337 between the bars; the editor keeps 70 inside and its border.
         assert_eq!(parts.panel_size, Some(337.0 - 72.0));
+        // At least 77, its gaps counted.
         input.panel = bottom_panel(10.0);
-        assert_eq!(input.layout().panel_size, Some(87.0));
+        assert_eq!(input.layout().panel_size, Some(PANEL_MIN_HEIGHT));
     }
 
     #[test]
