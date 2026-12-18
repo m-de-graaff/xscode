@@ -66,12 +66,14 @@ pub(crate) fn highlights(
             let name = names[capture.index as usize];
             word.clear();
             if needs_text(name) {
-                if range.len() <= MAX_WORD {
-                    word.extend(buffer.byte_chunks(range.clone()));
-                } else {
-                    // The start is enough for a long node, such as a string or a comment.
-                    let text = buffer.text_from_byte(range.start);
-                    word.push_str(&text[..text.floor_char_boundary(MAX_WORD)]);
+                // The start is enough for a long node, such as a string or a comment. It can be
+                // in more than one chunk of the text.
+                for chunk in buffer.byte_chunks(range.clone()) {
+                    word.push_str(chunk);
+                    if word.len() >= MAX_WORD {
+                        word.truncate(word.floor_char_boundary(MAX_WORD));
+                        break;
+                    }
                 }
             }
             let pattern = found.pattern_index;

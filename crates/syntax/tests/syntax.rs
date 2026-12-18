@@ -222,6 +222,29 @@ fn rust_constants_are_scoped_as_vs_codes_grammar_does() {
 }
 
 #[test]
+fn a_long_comment_is_scoped_by_its_start_wherever_the_text_is_split() {
+    // The text is kept in chunks of about 1 KB; somewhere in here a chunk ends inside `/*`.
+    let comment = "/* a block comment, longer than 16 bytes */";
+    let mut split = 0;
+    for spaces in 0..2100 {
+        let text = format!("{}{comment}{}", " ".repeat(spaces), " ".repeat(2000));
+        let buffer = TextBuffer::new(&text, Eol::Lf);
+        if buffer.text_from_byte(spaces).len() < 2 {
+            split += 1;
+        } else {
+            continue;
+        }
+        let syntax = parsed(Language::Rust, &buffer);
+        assert_eq!(
+            looks(&buffer, &syntax, 1)[0],
+            format!("{comment}:comment.block"),
+            "{spaces} spaces"
+        );
+    }
+    assert!(split > 0, "no chunk ended inside the `/*`");
+}
+
+#[test]
 fn json_keys_are_property_names() {
     let buffer = TextBuffer::new("{\"a\": 1, \"b\": \"c\"}", Eol::Lf);
     let syntax = parsed(Language::Json, &buffer);
