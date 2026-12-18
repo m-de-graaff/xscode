@@ -1,7 +1,7 @@
 //! The colors of the text: the syntax tree is parsed again on a background thread after each
 //! change, and the rows in view get the colors of their parts.
 
-use editor::{ViewRow, display_offset_from};
+use editor::{ViewRow, display_offsets_from};
 use gpui::{Context, TextRun, prelude::*};
 use syntax::{Highlight, Language, Span};
 
@@ -88,9 +88,11 @@ pub fn colored(
 ) -> Vec<(usize, u32)> {
     // A column of the line as a byte of the drawn row. Its first column is the row's start, after
     // the indentation of a wrapped row.
+    // Where each char of the row starts, worked out once: a long row has many spans.
+    let offsets = display_offsets_from(text, tab_size, row.start_visible);
     let byte = |char: usize| {
-        let column = (char + 1).max(row.start_column) - (row.start_column - 1) + row.indent;
-        display_offset_from(text, tab_size, row.start_visible, column).min(display_len)
+        let index = char.max(row.start_column - 1) - (row.start_column - 1) + row.indent;
+        offsets[index.min(offsets.len() - 1)].min(display_len)
     };
     let mut runs = Vec::new();
     let mut at = 0;

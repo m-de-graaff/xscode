@@ -103,3 +103,15 @@ fn a_text_file_is_not_colored(cx: &mut TestAppContext) {
         assert_eq!(editor.language(), None);
     });
 }
+
+#[test]
+fn a_long_row_with_many_parts_is_colored_quickly() {
+    // Minified code: 10,000 chars in 5,000 parts.
+    let text = "a,".repeat(5_000);
+    let spans: Vec<Span> = (0..5_000).map(|i| keyword(2 * i..2 * i + 1)).collect();
+    let start = std::time::Instant::now();
+    let runs = colored(&row(1, 10_001, 0), &text, text.len(), &spans, 4);
+    assert!(start.elapsed() < std::time::Duration::from_millis(500));
+    assert_eq!(runs.len(), 10_000);
+    assert_eq!(runs.iter().map(|(len, _)| len).sum::<usize>(), text.len());
+}
