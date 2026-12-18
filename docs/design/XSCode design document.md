@@ -306,6 +306,7 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | Our app, P11 (find and replace) | 520 (487–653) | – | 68 | 69 | – | 0.21 | – |
 | Our app, P12 (word wrap) | 652 (601–727) | – | 68 | 68 | – | 0.36 | – |
 | Our app, P12, 100 MB file | 794 (762–894) | – | 177 | 178 | – | 0.36 | – |
+| Our app, P13 (auto-save and backups) | 567 (534–634) | – | 68 | 68 | – | 0.50 | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 
@@ -395,9 +396,9 @@ The 10 milestones above break into 66 small phases of roughly 1 to 3 weeks each.
 
 | Phase | Scope | Done when |
 | --- | --- | --- |
-| P20 Layout | Activity bar, side bar, bottom panel, status bar, resizing, toggling | Layout survives restarts |
-| P21 Explorer | File tree, new, rename, delete, move, file watching | Outside changes show up within a second |
-| P22 Tabs and groups | Tabs, preview tabs, editor groups, split editors | Same open, close and split behaviour as VS Code |
+| P20 Layout | Activity bar, side bar, bottom panel, status bar, resizing, toggling; the notice of a failed auto-save | Layout survives restarts |
+| P21 Explorer | File tree, new, rename, delete, move, file watching; `files.autoSaveWorkspaceFilesOnly`, and backups per workspace instead of `Backups/main` | Outside changes show up within a second |
+| P22 Tabs and groups | Tabs, preview tabs, editor groups, split editors; several unsaved texts, and all their backups restored at the start | Same open, close and split behaviour as VS Code |
 | P23 Command palette and quick open | `nucleo` fuzzy matching, recent files | Ctrl+P finds files in a 50k-file repo instantly |
 | P24 Global search | ripgrep crates in-process, streamed results, replace across files | Searching a large repo never blocks the UI |
 | P25 Notifications and zen mode | Notification toasts and center, zen mode | Both behave as in VS Code |

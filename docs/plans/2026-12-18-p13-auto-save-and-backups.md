@@ -2200,6 +2200,13 @@ Open the PR with `gh pr create`, using the `writing-commits-and-prs` skill: what
 - Builds ran in the Visual Studio dev shell (`msvcrt.lib` and `excpt.h` otherwise).
 - GPUI reports focus leaving the editor only for an active window that draws, so the focus tests activate the test window and draw it with `simulate_resize`.
 - Clippy forbids `set_readonly(false)` (it makes a file world-writable on Unix), so the test of a failed auto-save makes the file writable through the save question's "Overwrite".
+- The review found seven problems, fixed in two commits (one per crate, not the one the plan said), each with a test that failed first, except the order of the buttons, which GPUI's test prompt cannot close without an answer:
+  - "Don't Save" left the backup, so thrown-away text came back at the next start. It now deletes the backup and stops the timers.
+  - A backup whose task the next keystroke dropped could finish writing without being recorded, and stay after a save. Saving now deletes the backup of the file whatever was recorded.
+  - Writes of one backup could overlap, and an older one could land last. `Backups` now writes and deletes one at a time, and drops a write or delete whose ticket (`Backups::ticket`, taken with the text) is older than the last one done.
+  - A backup of a file with bytes that are not text came back as exact text, and auto-save then saved it. The meta keeps `lossy`.
+  - A waiting `afterDelay` save still ran after auto-save was turned off.
+  - Closing the backup-failed question took "Quit Anyway", the last button. "OK" is now last, so closing it keeps the window, as in VS Code.
 
 ## Self-review (2026-12-18)
 
