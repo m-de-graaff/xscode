@@ -4,6 +4,7 @@
 //! `src/vs/workbench/services/dialogs/browser/abstractFileDialogService.ts`.
 
 mod auto_save;
+mod encoding_picker;
 #[cfg(test)]
 mod tests;
 
@@ -419,6 +420,25 @@ async fn may_discard(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> 
         }
         _ => false,
     }
+}
+
+/// Asks before unsaved changes are given up to read the file again. False when they have to stay.
+async fn may_discard_for_reopen(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> bool {
+    let dirty = shell.read_with(cx, |shell, cx| {
+        shell.document.as_ref().is_some_and(|doc| doc.is_dirty(cx))
+    });
+    if !matches!(dirty, Ok(true)) {
+        return true;
+    }
+    let message =
+        "Do you want to revert the active text editor and reopen with a different encoding?";
+    let detail = "This will discard any unsaved changes.";
+    let buttons = ["Discard Changes and Reopen", "Cancel"];
+    if ask(cx, message, Some(detail), &buttons).await != 0 {
+        return false;
+    }
+    let _ = shell.update(cx, |shell, cx| shell.throw_away_backup(cx));
+    true
 }
 
 /// Saves the file, under another name with `save_as`. Returns whether everything is saved: false

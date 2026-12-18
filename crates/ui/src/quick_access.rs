@@ -19,6 +19,12 @@ pub enum Purpose {
     /// size alone.
     Indentation,
     TabSize(Option<bool>),
+    /// The encoding item: reopen or save, then the encodings with these keys.
+    EncodingAction,
+    Encoding {
+        reopen: bool,
+        keys: Vec<&'static str>,
+    },
 }
 
 pub struct QuickInput {
@@ -76,6 +82,13 @@ impl Shell {
                 self.go_to_line_changed(&text, cx);
             }
             (QuickEvent::Accepted(_), Purpose::GoToLine(_)) => self.go_to_line_accepted(window, cx),
+            (
+                QuickEvent::Accepted(Some(index)),
+                Purpose::EncodingAction | Purpose::Encoding { .. },
+            ) => {
+                let index = *index;
+                self.encoding_pick_accepted(index, window, cx);
+            }
             (QuickEvent::Accepted(Some(index)), _) => {
                 let index = *index;
                 self.status_pick_accepted(index, window, cx);

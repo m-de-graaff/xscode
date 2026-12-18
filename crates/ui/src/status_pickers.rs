@@ -143,7 +143,7 @@ impl Shell {
                 view.editor.set_indentation(index + 1, insert_spaces);
                 view.changed(Reveal::Nothing, cx);
             }),
-            Purpose::GoToLine(_) => {}
+            _ => {}
         }
         // As VS Code, the keyboard goes to the editor, unless another pick has it.
         if self.quick_input.is_none() {

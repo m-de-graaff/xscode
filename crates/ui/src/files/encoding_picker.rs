@@ -1,0 +1,341 @@
+//! The status bar's encoding item: reopen the file with another encoding, or save it with one.
+//! Follows VS Code 1.150.0's `ChangeEncodingAction` in
+//! `src/vs/workbench/browser/parts/editor/editorStatus.ts` (MIT, Copyright (c) Microsoft
+//! Corporation). `files.encoding` is not a setting yet: UTF-8 is the configured encoding.
+
+use backend::Expected;
+use buffer::TextBuffer;
+use encoding::Encoding;
+use gpui::{AppContext, AsyncWindowContext, Context, WeakEntity, Window};
+
+use super::{Loaded, ask, may_discard_for_reopen};
+use crate::quick_access::Purpose;
+use crate::quick_pick::QuickItem;
+use crate::shell::Shell;
+
+/// `files.encoding`'s default.
+const CONFIGURED: &str = "utf8";
+/// Written, never read: a file in UTF-8 with a byte order mark is read as that anyway.
+const ENCODE_ONLY: &str = "utf8bom";
+
+/// The rows of the encoding list: their keys, and the row of the encoding in use. The configured
+/// encoding comes first; one guessed from the content that is not the configured one comes before
+/// that, apart.
+pub fn encoding_items(
+    reopen: bool,
+    guessed: Option<&str>,
+    current: Option<&str>,
+) -> (Vec<QuickItem>, Vec<&'static str>, Option<usize>) {
+    let guessed = guessed
+        .filter(|guessed| *guessed != CONFIGURED)
+        .and_then(|guessed| encoding::supported().into_iter().find(|e| e.key == guessed));
+    let mut entries = encoding::supported();
+    entries.sort_by_key(|entry| (entry.key != CONFIGURED, entry.order));
+    entries.retain(|entry| {
+        Some(entry.key) != guessed.map(|guessed| guessed.key)
+            && !(reopen && entry.key == ENCODE_ONLY)
+    });
+    let mut items: Vec<QuickItem> = entries
+        .iter()
+        .map(|entry| QuickItem::new(entry.label_long).with_description(entry.key))
+        .collect();
+    let mut keys: Vec<&'static str> = entries.iter().map(|entry| entry.key).collect();
+    let mut active = keys.iter().position(|key| Some(*key) == current);
+    if let Some(guessed) = guessed {
+        if let Some(first) = items.first_mut() {
+            first.separator = Some(String::new());
+        }
+        items.insert(
+            0,
+            QuickItem::new(guessed.label_long).with_description("Guessed from content"),
+        );
+        keys.insert(0, guessed.key);
+        active = active.map(|row| row + 1);
+    }
+    (items, keys, active)
+}
+
+fn encoding_of(key: &str) -> Option<Encoding> {
+    encoding::supported()
+        .into_iter()
+        .find(|entry| entry.key == key)
+        .map(|entry| entry.encoding)
+}
+
+impl Shell {
+    /// `workbench.action.editor.changeEncoding`: reopen or save, then the encoding. A file that
+    /// was never saved can only be saved with one.
+    pub fn change_encoding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = &self.document else {
+            return;
+        };
+        if doc.path.is_none() {
+            self.read_and_pick_encoding(false, window, cx);
+            return;
+        }
+        let items = vec![
+            QuickItem::new("Reopen with Encoding"),
+            QuickItem::new("Save with Encoding"),
+        ];
+        self.open_quick_pick("Select Action", items, Purpose::EncodingAction, window, cx);
+    }
+
+    /// Reads the file to guess its encoding, then lists the encodings.
+    fn read_and_pick_encoding(
+        &mut self,
+        reopen: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = self.document.as_ref().and_then(|doc| doc.path.clone());
+        let read = path.map(|path| self.backend.read(&path));
+        self.start(window, cx, async move |shell, cx| {
+            let guessed = match read {
+                Some(read) => {
+                    cx.background_spawn(async move {
+                        let content = read.await.ok()?;
+                        let decoded = encoding::decode(content.bytes)?;
+                        Some(decoded.encoding.supported()?.key)
+                    })
+                    .await
+                }
+                None => None,
+            };
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                shell.pick_encoding(reopen, guessed, window, cx);
+            });
+        });
+    }
+
+    fn pick_encoding(
+        &mut self,
+        reopen: bool,
+        guessed: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = &self.document else {
+            return;
+        };
+        let current = doc.encoding().supported().map(|entry| entry.key);
+        let (items, keys, active) = encoding_items(reopen, guessed, current);
+        let placeholder = if reopen {
+            "Select File Encoding to Reopen File"
+        } else {
+            "Select File Encoding to Save with"
+        };
+        let purpose = Purpose::Encoding { reopen, keys };
+        let pick = self.open_quick_pick(placeholder, items, purpose, window, cx);
+        if let Some(active) = active {
+            pick.update(cx, |pick, _| pick.set_active_item(active));
+        }
+    }
+
+    /// A row of the action or the encoding list was chosen.
+    pub(crate) fn encoding_pick_accepted(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(input) = &self.quick_input else {
+            return;
+        };
+        let chosen = match &input.purpose {
+            Purpose::EncodingAction => None,
+            Purpose::Encoding { reopen, keys } => Some((*reopen, keys.get(index).copied())),
+            _ => return,
+        };
+        self.close_quick_pick(false, window, cx);
+        match chosen {
+            None => self.read_and_pick_encoding(index == 0, window, cx),
+            Some((reopen, Some(key))) => {
+                if let Some(encoding) = encoding_of(key) {
+                    if reopen {
+                        self.reopen_with(encoding, window, cx);
+                    } else {
+                        self.save_with(encoding, window, cx);
+                    }
+                }
+                self.focus_editor(window, cx);
+            }
+            Some((_, None)) => {}
+        }
+    }
+
+    /// The file again, read with this encoding. Unsaved changes are given up after a question.
+    fn reopen_with(&mut self, encoding: Encoding, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(window, cx, async move |shell, cx| {
+            if !may_discard_for_reopen(&shell, cx).await {
+                return;
+            }
+            reopen(&shell, encoding, cx).await;
+        });
+    }
+
+    /// VS Code's `setEncoding` in encode mode: the text has changes to save, and is saved. A file
+    /// that was never saved keeps the encoding for when it is.
+    fn save_with(&mut self, encoding: Encoding, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.document.as_mut() else {
+            return;
+        };
+        doc.encoding = encoding;
+        if doc.path.is_some() {
+            doc.saved_version = u64::MAX;
+            self.save_file(window, cx);
+        }
+        cx.notify();
+    }
+}
+
+async fn reopen(shell: &WeakEntity<Shell>, encoding: Encoding, cx: &mut AsyncWindowContext) {
+    let start = shell.read_with(cx, |shell, _| {
+        let path = shell.document.as_ref()?.path.clone()?;
+        Some((shell.backend.read(&path), path, shell.settings.eol))
+    });
+    let Ok(Some((read, path, eol))) = start else {
+        return;
+    };
+    let loaded = cx
+        .background_spawn(async move {
+            let content = read.await.map_err(|err| err.to_string())?;
+            let decoded = encoding::decode_as(&content.bytes, encoding);
+            Ok::<_, String>(Loaded {
+                buffer: TextBuffer::exact(&decoded.text, eol),
+                encoding: decoded.encoding,
+                exact: decoded.exact,
+                on_disk: Expected::Same(content.stat),
+            })
+        })
+        .await;
+    match loaded {
+        Ok(loaded) => {
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                shell.show(Some(path), loaded, window, cx);
+            });
+        }
+        Err(err) => {
+            let message = format!("Could not open '{}'.", super::name(&path));
+            ask(cx, &message, Some(&err), &["OK"]).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::Arc;
+
+    use backend::LocalBackend;
+    use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+    use tempfile::tempdir;
+
+    use super::*;
+
+    #[test]
+    fn the_configured_encoding_comes_first_and_a_guess_before_it() {
+        let (items, keys, active) = encoding_items(false, None, Some("windows1252"));
+        assert_eq!(keys[..3], ["utf8", "utf8bom", "utf16le"]);
+        assert_eq!(items[0].label, "UTF-8");
+        assert_eq!(items[0].description.as_deref(), Some("utf8"));
+        assert_eq!(active, Some(4));
+        // Reading leaves out UTF-8 with BOM; the guess goes first.
+        let (items, keys, active) = encoding_items(true, Some("windows1252"), Some("utf8"));
+        assert_eq!(keys[..3], ["windows1252", "utf8", "utf16le"]);
+        assert_eq!(
+            items[0].description.as_deref(),
+            Some("Guessed from content")
+        );
+        assert_eq!(items[1].separator.as_deref(), Some(""));
+        assert_eq!(active, Some(1));
+        assert_eq!(keys.iter().filter(|key| **key == "windows1252").count(), 1);
+        // A guess of the configured encoding is no guess.
+        let (_, keys, _) = encoding_items(true, Some("utf8"), None);
+        assert_eq!(keys[0], "utf8");
+    }
+
+    fn open<'a>(
+        bytes: &[u8],
+        cx: &'a mut TestAppContext,
+    ) -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        Entity<Shell>,
+        &'a mut VisualTestContext,
+    ) {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, bytes).unwrap();
+        cx.update(crate::keymap::install);
+        let file = path.clone();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let mut shell = Shell::new(Arc::new(LocalBackend), None, window, cx);
+            shell.open(file, window, cx);
+            shell
+        });
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        cx.run_until_parked();
+        (dir, path, shell, cx)
+    }
+
+    fn text(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
+        shell.read_with(cx, |shell, cx| {
+            shell
+                .document
+                .as_ref()
+                .unwrap()
+                .view
+                .read(cx)
+                .editor
+                .buffer()
+                .text()
+        })
+    }
+
+    fn encoding_label(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
+        shell.update(cx, |shell, cx| {
+            shell
+                .status_items(cx)
+                .into_iter()
+                .find(|item| item.name == "status-encoding")
+                .map(|item| item.text)
+                .unwrap_or_default()
+        })
+    }
+
+    fn click(name: &'static str, cx: &mut VisualTestContext) {
+        let bounds = cx.debug_bounds(name).unwrap();
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_file_reopens_and_saves_with_the_encoding_picked(cx: &mut TestAppContext) {
+        let (_dir, path, shell, cx) = open("café".as_bytes(), cx);
+        assert_eq!(encoding_label(&shell, cx), "UTF-8");
+        // Reopen with Encoding, Western (Windows 1252).
+        click("status-encoding", cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.simulate_input("1252");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(text(&shell, cx), "cafÃ©");
+        assert_eq!(encoding_label(&shell, cx), "Windows 1252");
+        // Save with Encoding, UTF-16 LE: the file is written again.
+        click("status-encoding", cx);
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        cx.simulate_input("16 le");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let mut expected = vec![0xff, 0xfe];
+        expected.extend("cafÃ©".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        assert_eq!(encoding_label(&shell, cx), "UTF-16 LE");
+        let dirty = shell.read_with(cx, |shell, cx| {
+            shell.document.as_ref().unwrap().is_dirty(cx)
+        });
+        assert!(!dirty);
+    }
+}

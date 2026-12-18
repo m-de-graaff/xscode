@@ -121,6 +121,35 @@ impl Encoding {
 mod tests {
     use super::*;
 
+    fn find(key: &str) -> Encoding {
+        supported()
+            .into_iter()
+            .find(|entry| entry.key == key)
+            .unwrap()
+            .encoding
+    }
+
+    #[test]
+    fn a_chosen_encoding_reads_the_bytes() {
+        let decoded = crate::decode_as(b"caf\xe9", find("windows1252"));
+        assert_eq!((decoded.text.as_str(), decoded.exact), ("café", true));
+        // Not UTF-8: the byte is lost.
+        let decoded = crate::decode_as(b"caf\xe9", find("utf8"));
+        assert_eq!(
+            (decoded.text.as_str(), decoded.exact),
+            ("caf\u{fffd}", false)
+        );
+        // A byte order mark of the encoding is kept as one.
+        let decoded = crate::decode_as(b"\xef\xbb\xbfhi", find("utf8"));
+        assert_eq!(decoded.text, "hi");
+        assert_eq!(decoded.encoding, find("utf8bom"));
+        let decoded = crate::decode_as(b"\xff\xfeh\0i\0", find("utf16le"));
+        assert_eq!(
+            (decoded.text.as_str(), decoded.encoding),
+            ("hi", find("utf16le"))
+        );
+    }
+
     #[test]
     fn every_listed_encoding_exists() {
         assert_eq!(supported().len(), TABLE.len());

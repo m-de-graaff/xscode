@@ -368,6 +368,10 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::change_eol),
     ),
     (
+        "workbench.action.editor.changeEncoding",
+        Command::Window(Shell::change_encoding),
+    ),
+    (
         "changeEditorIndentation",
         Command::Window(Shell::change_indentation),
     ),

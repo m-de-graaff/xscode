@@ -221,6 +221,42 @@ pub fn decode(bytes: Vec<u8>) -> Option<Decoded> {
     })
 }
 
+/// The text in the bytes of a file, read with an encoding the user chose. As VS Code's
+/// `getReadEncoding`, a byte order mark of the same encoding is no text, and with UTF-8 makes it
+/// UTF-8 with BOM.
+pub fn decode_as(bytes: &[u8], encoding: Encoding) -> Decoded {
+    let bom = match encoding.charset {
+        Charset::Utf8 => UTF8_BOM,
+        Charset::Utf16Le => UTF16_LE_BOM,
+        Charset::Utf16Be => UTF16_BE_BOM,
+        Charset::Legacy(_) => &[],
+    };
+    let (body, has_bom) = match bytes.strip_prefix(bom).filter(|_| !bom.is_empty()) {
+        Some(body) => (body, true),
+        None => (bytes, false),
+    };
+    let (text, exact) = match encoding.charset {
+        Charset::Utf8 => decode_utf8(body),
+        Charset::Utf16Le | Charset::Utf16Be => decode_utf16(body, encoding.charset),
+        Charset::Legacy(legacy) => {
+            let (text, errors) = legacy.decode_without_bom_handling(body);
+            (text.into_owned(), !errors)
+        }
+    };
+    let bom = match encoding.charset {
+        Charset::Utf8 => has_bom,
+        _ => encoding.bom,
+    };
+    Decoded {
+        text,
+        encoding: Encoding {
+            charset: encoding.charset,
+            bom,
+        },
+        exact,
+    }
+}
+
 fn decode_utf8(bytes: &[u8]) -> (String, bool) {
     match std::str::from_utf8(bytes) {
         Ok(text) => (text.to_owned(), true),
