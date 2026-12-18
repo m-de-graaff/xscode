@@ -1639,7 +1639,7 @@ git commit -m "feat(editor): where long lines break, as VS Code's monospace line
 
 **Files:**
 - Create: `crates/editor/src/view_lines.rs`
-- Modify: `crates/editor/src/editor.rs`, `cursor.rs`, `motion.rs`, `edit.rs`, `options.rs`, `lib.rs`
+- Modify: `crates/editor/src/editor.rs`, `cursor.rs`, `motion.rs`, `edit.rs`, `options.rs`, `lib.rs`; `crates/settings/src/values.rs` (only its test, which builds a whole `EditorOptions`)
 - Test: `crates/editor/tests/word_wrap.rs` (new), the tests of `options.rs`
 
 **Interfaces:**
@@ -1932,6 +1932,34 @@ fn issue_26393_multiple_cursors_and_word_wrap() {
     let rows: Vec<usize> = editor.view_heads().iter().map(|head| head.row).collect();
     assert_eq!(rows, [4, 2]);
 }
+```
+
+`crates/settings/src/values.rs`:
+
+```diff
+diff --git a/crates/settings/src/values.rs b/crates/settings/src/values.rs
+index 9664389..73623aa 100644
+--- a/crates/settings/src/values.rs
++++ b/crates/settings/src/values.rs
+@@ -177,7 +177,7 @@ fn ligatures(value: &Value) -> Option<bool> {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use editor::{FindOptions, FontOptions};
++    use editor::{FindOptions, FontOptions, WordWrap, WrappingIndent};
+ 
+     use super::*;
+ 
+@@ -229,6 +229,9 @@ mod tests {
+                 empty_selection_clipboard: false,
+                 spread_paste: false,
+                 scroll_beyond_last_line: false,
++                word_wrap: WordWrap::Off,
++                word_wrap_column: 80,
++                wrapping_indent: WrappingIndent::Same,
+                 find: FindOptions {
+                     cursor_move_on_type: false,
+                     find_on_type: false,
 ```
 
 - [ ] **Step 2: Run them, confirm they fail**
@@ -2713,15 +2741,15 @@ impl ViewLines {
 
 - [ ] **Step 4: Run the tests, confirm they pass**
 
-Run: `cargo test -p editor`
-Expect: all pass, among them the 12 of `word_wrap.rs` and `lines_wrap_at_the_view_or_the_column`.
+Run: `cargo test --workspace`
+Expect: all pass, among them the 12 of `word_wrap.rs` and `lines_wrap_at_the_view_or_the_column`. The test of `settings` needs the three new fields, so run the whole workspace and not only `editor`.
 
 - [ ] **Step 5: Commit**
 
 ```powershell
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
-git add crates/editor
+git add crates/editor crates/settings
 git commit -m "feat(editor): wrapped rows, and cursors that move in them"
 ```
 
@@ -2743,7 +2771,7 @@ git commit -m "feat(editor): wrapped rows, and cursors that move in them"
 
 ```diff
 diff --git a/crates/settings/src/values.rs b/crates/settings/src/values.rs
-index 9664389..ef3ed6d 100644
+index 73623aa..ef3ed6d 100644
 --- a/crates/settings/src/values.rs
 +++ b/crates/settings/src/values.rs
 @@ -201,6 +231,9 @@ mod tests {
@@ -2756,10 +2784,13 @@ index 9664389..ef3ed6d 100644
              "editor.find.cursorMoveOnType": false,
              "editor.find.findOnType": false,
              "editor.find.seedSearchStringFromSelection": "selection",
-@@ -229,6 +262,9 @@ mod tests {
+@@ -229,9 +262,9 @@ mod tests {
                  empty_selection_clipboard: false,
                  spread_paste: false,
                  scroll_beyond_last_line: false,
+-                word_wrap: WordWrap::Off,
+-                word_wrap_column: 80,
+-                wrapping_indent: WrappingIndent::Same,
 +                word_wrap: WordWrap::Bounded,
 +                word_wrap_column: 100,
 +                wrapping_indent: WrappingIndent::DeepIndent,
@@ -2771,7 +2802,7 @@ index 9664389..ef3ed6d 100644
 - [ ] **Step 2: Run it, confirm it fails**
 
 Run: `cargo test -p settings every_setting_is_read`
-Expect: a build error, `cannot find type WordWrap`: its import comes with the code in Step 3.
+Expect: FAIL, the parsed settings keep `word_wrap: Off`, `word_wrap_column: 80` and `wrapping_indent: Same`.
 
 - [ ] **Step 3: Implement**
 
@@ -2796,7 +2827,7 @@ index b2c0810..3ff06c4 100644
 
 ```diff
 diff --git a/crates/settings/src/values.rs b/crates/settings/src/values.rs
-index 9664389..ef3ed6d 100644
+index 73623aa..ef3ed6d 100644
 --- a/crates/settings/src/values.rs
 +++ b/crates/settings/src/values.rs
 @@ -3,7 +3,9 @@
@@ -2845,6 +2876,15 @@ index 9664389..ef3ed6d 100644
              "editor.find.cursorMoveOnType" => {
                  set(&mut editor.find.cursor_move_on_type, flag(value))
              }
+@@ -177,7 +207,7 @@ fn ligatures(value: &Value) -> Option<bool> {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use editor::{FindOptions, FontOptions, WordWrap, WrappingIndent};
++    use editor::{FindOptions, FontOptions};
+ 
+     use super::*;
+ 
 ```
 
 `crates/ui/src/commands.rs`:
@@ -3789,6 +3829,8 @@ Open the PR with `gh pr create`, using the `writing-commits-and-prs` skill: what
 ## Changes made while building
 
 - Builds ran in the Visual Studio dev shell (`msvcrt.lib` and `excpt.h` otherwise).
+- Task 4: the commit first left the test of `settings` without the three new fields of `EditorOptions`, so the workspace did not build its tests. The fix, defaults in that test with the imports in its module, went into the same commit, and this plan now has it in Task 4; Task 5's test then changes those defaults.
+- Task 6, Step 5: looked at on the tested code before it was split into tasks (same tree), from a screenshot: long lines wrap with one indent more, line numbers only on first rows.
 
 ## Self-review (2026-12-18)
 
