@@ -8,7 +8,7 @@ use buffer::TextBuffer;
 use encoding::Encoding;
 use gpui::{AppContext, AsyncWindowContext, Context, WeakEntity, Window};
 
-use super::{Loaded, ask, may_discard_for_reopen};
+use super::{Loaded, ask, may_discard_for_reopen, save_in};
 use crate::quick_access::Purpose;
 use crate::quick_pick::QuickItem;
 use crate::shell::Shell;
@@ -173,18 +173,21 @@ impl Shell {
         });
     }
 
-    /// VS Code's `setEncoding` in encode mode: the text has changes to save, and is saved. A file
-    /// that was never saved keeps the encoding for when it is.
+    /// VS Code's `setEncoding` in encode mode: the file is saved in the encoding, which the
+    /// document takes once it is written; a save that fails or is cancelled leaves it as it was.
+    /// A file that was never saved keeps the encoding for when it is.
     fn save_with(&mut self, encoding: Encoding, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.document.as_mut() else {
             return;
         };
-        doc.encoding = encoding;
-        if doc.path.is_some() {
-            doc.saved_version = u64::MAX;
-            self.save_file(window, cx);
+        if doc.path.is_none() {
+            doc.encoding = encoding;
+            cx.notify();
+            return;
         }
-        cx.notify();
+        self.start(window, cx, async move |shell, cx| {
+            save_in(&shell, false, Some(encoding), cx).await;
+        });
     }
 }
 
@@ -211,6 +214,8 @@ async fn reopen(shell: &WeakEntity<Shell>, encoding: Encoding, cx: &mut AsyncWin
     match loaded {
         Ok(loaded) => {
             let _ = shell.update_in(cx, |shell, window, cx| {
+                // The unsaved text the user gave up, and its backup, go now.
+                shell.throw_away_backup(cx);
                 shell.show(Some(path), loaded, window, cx);
             });
         }
@@ -307,6 +312,65 @@ mod tests {
         let bounds = cx.debug_bounds(name).unwrap();
         cx.simulate_click(bounds.center(), gpui::Modifiers::none());
         cx.run_until_parked();
+    }
+
+    fn dirty(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+        shell.read_with(cx, |shell, cx| {
+            shell.document.as_ref().unwrap().is_dirty(cx)
+        })
+    }
+
+    #[gpui::test]
+    fn a_save_with_an_encoding_that_does_not_happen_keeps_the_old_one(cx: &mut TestAppContext) {
+        let (_dir, path, shell, cx) = open("日本".as_bytes(), cx);
+        let windows_1252 = encoding_of("windows1252").unwrap();
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.save_with(windows_1252, window, cx))
+        });
+        cx.run_until_parked();
+        // The text has no Windows 1252: Save as UTF-8, or Cancel.
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert_eq!(fs::read(&path).unwrap(), "日本".as_bytes());
+        assert_eq!(encoding_label(&shell, cx), "UTF-8");
+        assert!(!dirty(&shell, cx));
+    }
+
+    #[gpui::test]
+    fn a_reopen_that_fails_keeps_the_backup(cx: &mut TestAppContext) {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "one").unwrap();
+        let user = dir.path().join("user");
+        cx.update(crate::keymap::install);
+        let (file, folder) = (path.clone(), user.clone());
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let mut shell = Shell::new(Arc::new(LocalBackend), None, window, cx);
+            shell.keep_backups_in(&folder);
+            shell.open(file, window, cx);
+            shell
+        });
+        cx.run_until_parked();
+        cx.simulate_input("x");
+        cx.run_until_parked();
+        shell.update(cx, |shell, cx| shell.back_up_now(cx));
+        cx.run_until_parked();
+        let backups = state::Backups::new(&user);
+        assert_eq!(backups.list().len(), 1);
+        fs::remove_file(&path).unwrap();
+        let windows_1252 = encoding_of("windows1252").unwrap();
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.reopen_with(windows_1252, window, cx))
+        });
+        cx.run_until_parked();
+        cx.simulate_prompt_answer("Discard Changes and Reopen");
+        cx.run_until_parked();
+        // Could not open 'a.txt'.
+        cx.simulate_prompt_answer("OK");
+        cx.run_until_parked();
+        assert!(text(&shell, cx).contains('x'));
+        assert!(dirty(&shell, cx));
+        assert_eq!(backups.list().len(), 1);
     }
 
     #[gpui::test]

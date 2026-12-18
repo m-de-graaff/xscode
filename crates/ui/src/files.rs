@@ -435,24 +435,33 @@ async fn may_discard_for_reopen(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowC
         "Do you want to revert the active text editor and reopen with a different encoding?";
     let detail = "This will discard any unsaved changes.";
     let buttons = ["Discard Changes and Reopen", "Cancel"];
-    if ask(cx, message, Some(detail), &buttons).await != 0 {
-        return false;
-    }
-    let _ = shell.update(cx, |shell, cx| shell.throw_away_backup(cx));
-    true
+    // The backup goes once the file is read again, not before: the read may fail.
+    ask(cx, message, Some(detail), &buttons).await == 0
 }
 
 /// Saves the file, under another name with `save_as`. Returns whether everything is saved: false
 /// after a cancelled question, and when the text changed during the save.
 async fn save(shell: &WeakEntity<Shell>, save_as: bool, cx: &mut AsyncWindowContext) -> bool {
+    save_in(shell, save_as, None, cx).await
+}
+
+/// Saves the file, in this encoding when one is given, which the document takes only once the
+/// file is written in it.
+async fn save_in(
+    shell: &WeakEntity<Shell>,
+    save_as: bool,
+    with: Option<Encoding>,
+    cx: &mut AsyncWindowContext,
+) -> bool {
     let start = shell.read_with(cx, |shell, cx| {
         let doc = shell.document.as_ref()?;
-        let needed = save_as || doc.on_disk == Expected::Missing || doc.is_dirty(cx);
+        let needed =
+            save_as || with.is_some() || doc.on_disk == Expected::Missing || doc.is_dirty(cx);
         needed.then(|| {
             (
                 doc.path.clone(),
                 doc.on_disk,
-                doc.encoding,
+                with.unwrap_or(doc.encoding),
                 doc.exact,
                 doc.name(),
             )
