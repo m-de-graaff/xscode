@@ -5,8 +5,8 @@
 use buffer::Eol;
 use editor::{
     AutoFindInSelection, BracketGuides, EditorOptions, FoldingStrategy, HighlightActiveIndentation,
-    LineNumbers, MatchBrackets, SeedSearchString, ShowFoldingControls, WordWrap, WrappingIndent,
-    WrappingStrategy,
+    LineNumbers, MatchBrackets, SeedSearchString, ShowFoldingControls, StickyModel, WordWrap,
+    WrappingIndent, WrappingStrategy,
 };
 use serde_json::{Map, Value};
 
@@ -103,9 +103,9 @@ impl Settings {
     }
 
     fn set(&mut self, name: &str, value: &Value) {
-        if let ("editor.find", Value::Object(object)) = (name, value) {
+        if let ("editor.find" | "editor.stickyScroll", Value::Object(object)) = (name, value) {
             for (key, value) in object {
-                self.set(&format!("editor.find.{key}"), value);
+                self.set(&format!("{name}.{key}"), value);
             }
             return;
         }
@@ -333,6 +333,24 @@ impl Settings {
             "editor.guides.highlightActiveBracketPair" => {
                 set(&mut editor.highlight_active_bracket_pair, flag(value));
             }
+            "editor.stickyScroll.enabled" => set(&mut editor.sticky_scroll.enabled, flag(value)),
+            // `clampedInt`: whole lines, from 1 to 20.
+            "editor.stickyScroll.maxLineCount" => set(
+                &mut editor.sticky_scroll.max_line_count,
+                number(value).map(|lines| lines.trunc().clamp(1.0, 20.0) as usize),
+            ),
+            "editor.stickyScroll.defaultModel" => {
+                let model = match value.as_str() {
+                    Some("outlineModel") => Some(StickyModel::Outline),
+                    Some("foldingProviderModel") => Some(StickyModel::FoldingProvider),
+                    Some("indentationModel") => Some(StickyModel::Indentation),
+                    _ => None,
+                };
+                set(&mut editor.sticky_scroll.default_model, model);
+            }
+            "editor.stickyScroll.scrollWithEditor" => {
+                set(&mut editor.sticky_scroll.scroll_with_editor, flag(value));
+            }
             _ => {}
         }
     }
@@ -399,7 +417,7 @@ fn ligatures(value: &Value) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use editor::{FindOptions, FontOptions};
+    use editor::{FindOptions, FontOptions, StickyScrollOptions};
 
     use super::*;
 
@@ -451,6 +469,10 @@ mod tests {
             "editor.guides.bracketPairs": "active",
             "editor.guides.bracketPairsHorizontal": false,
             "editor.guides.highlightActiveBracketPair": false,
+            "editor.stickyScroll.enabled": false,
+            "editor.stickyScroll.maxLineCount": 7,
+            "editor.stickyScroll.defaultModel": "indentationModel",
+            "editor.stickyScroll.scrollWithEditor": false,
             "files.eol": "\n",
             "files.autoSave": "afterDelay",
             "files.autoSaveDelay": 500,
@@ -508,6 +530,12 @@ mod tests {
                 bracket_pair_guides: BracketGuides::Active,
                 bracket_pair_guides_horizontal: BracketGuides::Off,
                 highlight_active_bracket_pair: false,
+                sticky_scroll: StickyScrollOptions {
+                    enabled: false,
+                    max_line_count: 7,
+                    default_model: StickyModel::Indentation,
+                    scroll_with_editor: false,
+                },
             },
             eol: Eol::Lf,
             files: FileOptions {
@@ -569,6 +597,33 @@ mod tests {
             SeedSearchString::Never
         );
         assert_eq!(find.auto_find_in_selection, AutoFindInSelection::Always);
+    }
+
+    /// As one object too; the number of lines is whole, from 1 to 20.
+    #[test]
+    fn sticky_scroll_settings_can_be_one_object() {
+        let sticky = |text: &str| Settings::parse(text).unwrap().editor.sticky_scroll;
+        let text = r#"{
+            "editor.stickyScroll": { "maxLineCount": 3.7, "defaultModel": "foldingProviderModel" }
+        }"#;
+        assert_eq!(
+            sticky(text),
+            StickyScrollOptions {
+                max_line_count: 3,
+                default_model: StickyModel::FoldingProvider,
+                ..StickyScrollOptions::default()
+            }
+        );
+        assert_eq!(
+            sticky(r#"{ "editor.stickyScroll.maxLineCount": 50 }"#).max_line_count,
+            20
+        );
+        assert_eq!(
+            sticky(r#"{ "editor.stickyScroll.maxLineCount": 0 }"#).max_line_count,
+            1
+        );
+        let text = r#"{ "editor.stickyScroll.defaultModel": "symbols" }"#;
+        assert_eq!(sticky(text).default_model, StickyModel::Outline);
     }
 
     #[test]

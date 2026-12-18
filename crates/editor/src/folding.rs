@@ -49,45 +49,57 @@ pub struct FoundFolds {
 }
 
 /// The markers of a language's regions. Text without a language has none.
-fn markers_of(language: Option<Language>) -> Option<FoldMarkers> {
+pub(crate) fn markers_of(language: Option<Language>) -> Option<FoldMarkers> {
     language.map(|_| FoldMarkers::slash_region())
 }
 
 impl FoldJob {
     pub fn run(self) -> FoundFolds {
-        let ranges = match &self.syntax {
-            Some(snapshot) => {
-                let mut raw: Vec<RawFold> = snapshot
-                    .folds(&self.buffer)
-                    .into_iter()
-                    .map(|fold| RawFold {
-                        start: fold.start,
-                        end: fold.end,
-                        kind: fold.kind.map(|kind| match kind {
-                            syntax::FoldKind::Comment => FoldKind::COMMENT,
-                            syntax::FoldKind::Imports => FoldKind::IMPORTS,
-                        }),
-                    })
-                    .collect();
-                // Regions between markers, as the language servers give them.
-                if let Some(markers) = &self.markers {
-                    raw.extend(region_ranges(&self.buffer, markers));
-                }
-                sanitize_ranges(&mut raw, self.limit)
-            }
-            None => indent_ranges(
-                &self.buffer,
-                self.tab_size,
-                false,
-                self.markers.as_ref(),
-                self.limit,
-            ),
-        };
+        let ranges = fold_ranges_of(
+            &self.buffer,
+            self.syntax.as_ref(),
+            self.tab_size,
+            self.markers.as_ref(),
+            self.limit,
+        );
         FoundFolds {
             version: self.version,
             generation: self.generation,
             ranges,
         }
+    }
+}
+
+/// The foldable ranges of a text: from its syntax tree, or from its indentation without one. At
+/// most `limit`, the deepest left out first.
+pub(crate) fn fold_ranges_of(
+    buffer: &TextBuffer,
+    syntax: Option<&Snapshot>,
+    tab_size: usize,
+    markers: Option<&FoldMarkers>,
+    limit: usize,
+) -> Vec<FoldRange> {
+    match syntax {
+        Some(snapshot) => {
+            let mut raw: Vec<RawFold> = snapshot
+                .folds(buffer)
+                .into_iter()
+                .map(|fold| RawFold {
+                    start: fold.start,
+                    end: fold.end,
+                    kind: fold.kind.map(|kind| match kind {
+                        syntax::FoldKind::Comment => FoldKind::COMMENT,
+                        syntax::FoldKind::Imports => FoldKind::IMPORTS,
+                    }),
+                })
+                .collect();
+            // Regions between markers, as the language servers give them.
+            if let Some(markers) = markers {
+                raw.extend(region_ranges(buffer, markers));
+            }
+            sanitize_ranges(&mut raw, limit)
+        }
+        None => indent_ranges(buffer, tab_size, false, markers, limit),
     }
 }
 

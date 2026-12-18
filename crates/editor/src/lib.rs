@@ -29,6 +29,7 @@ mod replace;
 mod scroll;
 mod scrollbar;
 mod search;
+mod sticky;
 mod typing;
 mod view_lines;
 mod words;
@@ -58,7 +59,7 @@ pub use motion::Motion;
 pub use options::{
     AutoFindInSelection, EditorOptions, FindOptions, FoldingStrategy, FontOptions,
     HighlightActiveIndentation, LineNumbers, MatchBrackets, SeedSearchString, ShowFoldingControls,
-    WordWrap, WrappingStrategy,
+    StickyModel, StickyScrollOptions, WordWrap, WrappingStrategy,
 };
 pub use replace::{ReplacePattern, ReplacePiece, with_case_preserved};
 pub use scroll::{
@@ -68,6 +69,9 @@ pub use scrollbar::Scrollbar;
 pub use search::{
     FindMatch, SearchData, SearchParams, escape_regex, find_matches, find_next_match,
     find_previous_match, is_multiline_regex_source, is_valid_match,
+};
+pub use sticky::{
+    FoundSticky, StickyCandidate, StickyElement, StickyJob, StickyLines, StickyRange,
 };
 pub use view_lines::{Affinity, ViewPosition, ViewRow};
 pub use words::WordStop;

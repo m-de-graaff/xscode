@@ -15,6 +15,7 @@ use crate::folding::Folding;
 use crate::guess::guess_indentation;
 use crate::multi_cursor::Occurrences;
 use crate::options::{WordWrap, WrappingStrategy};
+use crate::sticky::Sticky;
 use crate::view_lines::{Affinity, ViewLines, ViewPosition, ViewRow};
 use crate::wrap::{CharWidths, WrapOptions};
 
@@ -57,6 +58,8 @@ pub struct Editor {
     pub(crate) folding: Folding,
     /// The bracket pairs, from the syntax tree.
     pub(crate) brackets: BracketState,
+    /// The scopes whose first lines stick at the top.
+    pub(crate) sticky: Sticky,
 }
 
 impl Editor {
@@ -81,12 +84,14 @@ impl Editor {
             syntax: None,
             folding: Folding::default(),
             brackets: BracketState::default(),
+            sticky: Sticky::default(),
         }
         .with_folding()
     }
 
     fn with_folding(mut self) -> Self {
         self.folding_options_changed();
+        self.sticky_reset();
         self
     }
 
@@ -129,6 +134,15 @@ impl Editor {
             )
         };
         let refold = folding(&options) != folding(&self.settings);
+        let sticky = |options: &EditorOptions| {
+            let sticky = options.sticky_scroll;
+            (
+                sticky.enabled,
+                sticky.default_model,
+                options.folding_maximum_regions,
+            )
+        };
+        let restick = sticky(&options) != sticky(&self.settings);
         if options.find.loop_search != self.settings.find.loop_search {
             // As the find widget follows `editor.find.loop`.
             self.find.loop_search = options.find.loop_search;
@@ -137,7 +151,12 @@ impl Editor {
         if refold {
             self.folding_options_changed();
         }
+        if restick {
+            self.sticky_reset();
+        }
         if self.options.tab_size != tab_size {
+            // The indentation's scopes are measured in tabs.
+            self.sticky_text_changed();
             // The guides measure indentation in tabs.
             self.brackets_indentation_changed();
         }
