@@ -15,6 +15,11 @@ use crate::{Editor, ReplacePattern};
 
 /// `MATCHES_LIMIT`: more matches than this are not highlighted or counted.
 pub const MATCHES_LIMIT: usize = 19_999;
+/// `_MODEL_SYNC_LIMIT` in VS Code's `textModel.ts`: in a text with more characters, a change of
+/// the search waits [`RESEARCH_DELAY`] before it searches.
+pub(crate) const LARGE_TEXT: usize = 50 * 1024 * 1024;
+/// `RESEARCH_DELAY` in VS Code's `findModel.ts`.
+pub const RESEARCH_DELAY: std::time::Duration = std::time::Duration::from_millis(240);
 
 /// A selection this long or longer does not become the search string.
 const SEARCH_STRING_MAX_LENGTH: usize = 524_288;
@@ -170,6 +175,15 @@ pub(crate) struct FindModel {
     start: Position,
     /// The text version the matches belong to.
     version: u64,
+    /// A search that waits for [`RESEARCH_DELAY`], in a very large text.
+    pending: Option<PendingSearch>,
+}
+
+/// The arguments of `research`, for later.
+#[derive(Debug, Clone)]
+struct PendingSearch {
+    move_cursor: bool,
+    scope: Option<Option<Vec<Range>>>,
 }
 
 /// What to draw for find, from [`Editor::find_highlights`].
@@ -261,8 +275,39 @@ impl Editor {
             || changed.search_scope
         {
             let scope = changed.search_scope.then(|| self.find.search_scope.clone());
+            if self.buffer().len_chars() > self.large_text {
+                if let Some(model) = &mut self.find_model {
+                    model.pending = Some(PendingSearch { move_cursor, scope });
+                }
+            } else {
+                self.research(move_cursor, scope);
+            }
+        }
+    }
+
+    /// Whether a search waits: the view runs it with [`Editor::run_pending_find`] after
+    /// [`RESEARCH_DELAY`] without another change.
+    pub fn find_search_pending(&self) -> bool {
+        self.find_model
+            .as_ref()
+            .is_some_and(|model| model.pending.is_some())
+    }
+
+    /// Runs the search that waits, if one does.
+    pub fn run_pending_find(&mut self) {
+        let pending = self
+            .find_model
+            .as_mut()
+            .and_then(|model| model.pending.take());
+        if let Some(PendingSearch { move_cursor, scope }) = pending {
             self.research(move_cursor, scope);
         }
+    }
+
+    /// Before a find command: the search that waits, and the matches of the current text.
+    fn find_now(&mut self) {
+        self.run_pending_find();
+        self.refresh_find();
     }
 
     /// `CommonFindController.start`: opens the find widget, with the search string from the
@@ -329,6 +374,7 @@ impl Editor {
             scopes: None,
             start,
             version: self.version(),
+            pending: None,
         });
         self.research(false, Some(scope));
     }
@@ -493,7 +539,7 @@ impl Editor {
         if self.find_model.is_none() {
             return false;
         }
-        self.refresh_find();
+        self.find_now();
         let after = self.primary().range().end;
         self.move_to_next_match(after);
         true
@@ -504,7 +550,7 @@ impl Editor {
         if self.find_model.is_none() {
             return false;
         }
-        self.refresh_find();
+        self.find_now();
         let before = self.primary().range().start;
         self.move_to_prev_match(before);
         true
@@ -527,7 +573,7 @@ impl Editor {
         if self.find_model.is_none() {
             return false;
         }
-        self.refresh_find();
+        self.find_now();
         if self.find.matches_count == 0 {
             return true;
         }
@@ -557,7 +603,7 @@ impl Editor {
             return false;
         };
         let scopes = model.scopes.clone();
-        self.refresh_find();
+        self.find_now();
         if self.find.matches_count == 0 {
             return true;
         }
@@ -588,7 +634,7 @@ impl Editor {
             return false;
         };
         let scopes = model.scopes.clone();
-        self.refresh_find();
+        self.find_now();
         if self.find.matches_count == 0 {
             return true;
         }
@@ -1140,4 +1186,63 @@ fn offset_after_edits(offset: usize, edits: &[AppliedEdit], after_insert: bool) 
         };
     }
     offset.saturating_add_signed(delta)
+}
+
+#[cfg(test)]
+mod tests {
+    use buffer::{Eol, Selection, TextBuffer};
+
+    use super::*;
+    use crate::EditorOptions;
+
+    fn editor(text: &str, large_text: usize) -> Editor {
+        let buffer = TextBuffer::new(text, Eol::Lf);
+        let mut editor = Editor::new(buffer, EditorOptions::default());
+        editor.large_text = large_text;
+        editor.start_find_action();
+        editor
+    }
+
+    fn search_for(editor: &mut Editor, search: &str) {
+        let change = FindChange {
+            search_string: Some(search.into()),
+            ..FindChange::default()
+        };
+        editor.change_find(change, false);
+    }
+
+    fn matches(editor: &mut Editor) -> Vec<Range> {
+        editor.refresh_find();
+        editor
+            .find_highlights()
+            .map(|h| h.matches)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn in_a_very_large_text_a_new_search_waits_until_asked_for() {
+        // 8 characters, over a limit of 7. No word at the cursor to search for.
+        let mut editor = editor(" xxx\nab\n", 7);
+        search_for(&mut editor, "a");
+        assert!(editor.find_search_pending());
+        assert!(matches(&mut editor).is_empty());
+        editor.run_pending_find();
+        assert!(!editor.find_search_pending());
+        assert_eq!(matches(&mut editor), [Range::new(2, 1, 2, 2)]);
+        // A find command searches first.
+        search_for(&mut editor, "b");
+        assert!(editor.find_search_pending());
+        assert!(editor.find_next());
+        assert!(!editor.find_search_pending());
+        let found = Selection::new(Position::new(2, 2), Position::new(2, 3));
+        assert_eq!(editor.primary(), found);
+    }
+
+    #[test]
+    fn in_a_smaller_text_a_new_search_is_at_once() {
+        let mut editor = editor(" xxx\nab\n", 8);
+        search_for(&mut editor, "a");
+        assert!(!editor.find_search_pending());
+        assert_eq!(matches(&mut editor), [Range::new(2, 1, 2, 2)]);
+    }
 }

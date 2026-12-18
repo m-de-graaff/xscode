@@ -30,7 +30,7 @@ pub use display::{MAX_LINE_CHARS, display_columns, display_offset, display_text}
 pub use editor::Editor;
 pub use find::{
     FindArgs, FindChange, FindFocus, FindHighlights, FindStart, FindState, FindToggle,
-    MATCHES_LIMIT, Seed,
+    MATCHES_LIMIT, RESEARCH_DELAY, Seed,
 };
 pub use layout::{EditorLayout, LayoutInput};
 pub use motion::Motion;

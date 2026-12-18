@@ -39,6 +39,8 @@ pub struct Editor {
     pub(crate) find_model: Option<FindModel>,
     /// Find is changing the text or the cursors itself.
     pub(crate) find_quiet: bool,
+    /// Over this many characters, a change of the search waits. Smaller in tests.
+    pub(crate) large_text: usize,
 }
 
 impl Editor {
@@ -57,6 +59,7 @@ impl Editor {
             find: FindState::default(),
             find_model: None,
             find_quiet: false,
+            large_text: crate::find::LARGE_TEXT,
         }
     }
 

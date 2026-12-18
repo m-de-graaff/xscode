@@ -2,10 +2,10 @@
 //! VS Code 1.150.0's `src/vs/editor/contrib/find/browser/findWidget.ts`, `findWidget.css` and
 //! `findController.ts`; the work itself is `editor::find`.
 
-use editor::{FindArgs, FindFocus, FindToggle, MATCHES_LIMIT};
+use editor::{FindArgs, FindFocus, FindToggle, MATCHES_LIMIT, RESEARCH_DELAY};
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, Focusable, KeyDownEvent, MouseButton, SharedString,
-    Subscription, Window, div, prelude::*, px, rgb, rgba, svg,
+    Subscription, Task, Window, div, prelude::*, px, rgb, rgba, svg,
 };
 use settings::Value;
 
@@ -90,6 +90,8 @@ pub struct FindFields {
     /// in VS Code, a field is set again only when its string in the state changed: with
     /// `editor.find.findOnType` off, what is typed stays until Enter searches for it.
     shown: (String, String),
+    /// Runs the search that waits in a very large text.
+    waiting: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -134,6 +136,7 @@ impl FindFields {
             find,
             replace,
             shown: (String::new(), String::new()),
+            waiting: None,
             _subscriptions: subscriptions,
         }
     }
@@ -261,6 +264,7 @@ impl EditorView {
     /// After a find command: the inputs show the find state, the keyboard goes where the
     /// command says, and the match comes into view.
     fn after_find(&mut self, focus: FindFocus, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_later(cx);
         let state = self.editor.find_state();
         let (search, replace) = (state.search_string.clone(), state.replace_string.clone());
         let FindFields {
@@ -311,7 +315,23 @@ impl EditorView {
     ) {
         self.find_selections = Some(self.editor.selections());
         self.editor.change_find(change, move_cursor);
+        self.search_later(cx);
         self.reveal_find(cx);
+    }
+
+    /// In a very large text a new search waits, as in VS Code: it runs after `RESEARCH_DELAY`
+    /// without another change. A newer search replaces the waiting one.
+    fn search_later(&mut self, cx: &mut Context<Self>) {
+        if !self.editor.find_search_pending() {
+            return;
+        }
+        self.find_fields.waiting = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(RESEARCH_DELAY).await;
+            let _ = view.update(cx, |view, cx| {
+                view.editor.run_pending_find();
+                view.reveal_find(cx);
+            });
+        }));
     }
 
     fn find_input_focused(&mut self, cx: &mut Context<Self>) {
