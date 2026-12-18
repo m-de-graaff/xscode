@@ -1,6 +1,6 @@
 //! JSON with comments, as VS Code reads its own files: a comma too many or too few is fine.
 
-use jsonc_parser::cst::CstRootNode;
+use jsonc_parser::cst::{CstInputValue, CstRootNode};
 use jsonc_parser::{ParseOptions, parse_to_serde_value};
 use serde_json::Value;
 
@@ -16,8 +16,13 @@ pub(crate) fn parse(text: &str) -> Result<Option<Value>, String> {
 }
 
 /// A settings text with one setting changed, or added at the end, as VS Code's `setProperty`
-/// writes it: the rest, comments too, stays as it is.
-pub fn set_setting(text: &str, key: &str, value: bool) -> Result<String, String> {
+/// writes it: the rest, comments too, stays as it is. The value is a flag or a text.
+pub fn set_setting(text: &str, key: &str, value: &Value) -> Result<String, String> {
+    let value = match value {
+        Value::Bool(flag) => CstInputValue::Bool(*flag),
+        Value::String(text) => CstInputValue::String(text.clone()),
+        _ => return Err(format!("'{key}' takes a flag or a text.")),
+    };
     let (bom, text) = match text.strip_prefix('\u{feff}') {
         Some(text) => ("\u{feff}", text),
         None => ("", text),
@@ -28,9 +33,9 @@ pub fn set_setting(text: &str, key: &str, value: bool) -> Result<String, String>
         Some(value) => value.as_object().ok_or(UNWRITABLE)?,
     };
     match object.get(key) {
-        Some(property) => property.set_value(value.into()),
+        Some(property) => property.set_value(value),
         None => {
-            object.append(key, value.into());
+            object.append(key, value);
         }
     }
     Ok(format!("{bom}{root}"))
@@ -75,16 +80,24 @@ mod tests {
         let key = "editor.stickyScroll.enabled";
         let text = "{\n    // mine\n    \"a\": 1\n}";
         let added = "{\n    // mine\n    \"a\": 1,\n    \"editor.stickyScroll.enabled\": false\n}";
-        assert_eq!(set_setting(text, key, false).as_deref(), Ok(added));
+        assert_eq!(set_setting(text, key, &json!(false)).as_deref(), Ok(added));
         let changed = added.replace("false", "true");
         assert_eq!(
-            set_setting(added, key, true).as_deref(),
+            set_setting(added, key, &json!(true)).as_deref(),
             Ok(changed.as_str())
         );
-        let empty = set_setting("", key, false).unwrap();
+        let empty = set_setting("", key, &json!(false)).unwrap();
         assert_eq!(parse(&empty), Ok(Some(json!({ key: false }))));
-        assert!(set_setting("[1]", key, false).is_err());
-        assert!(set_setting("{ \"a\": ", key, false).is_err());
+        assert!(set_setting("[1]", key, &json!(false)).is_err());
+        assert!(set_setting("{ \"a\": ", key, &json!(false)).is_err());
+    }
+
+    #[test]
+    fn a_setting_can_be_a_text() {
+        let key = "workbench.sideBar.location";
+        let text = set_setting("{}", key, &json!("right")).unwrap();
+        assert_eq!(parse(&text), Ok(Some(json!({ key: "right" }))));
+        assert!(set_setting("{}", key, &json!(1)).is_err());
     }
 
     #[test]

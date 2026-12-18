@@ -1,0 +1,82 @@
+//! What the window's layout keeps between runs: which parts show, their sizes, and where the panel
+//! is. Follows the layout state keys of VS Code 1.150.0's `src/vs/workbench/browser/layout.ts`
+//! (`LayoutStateKeys`): `sideBar.hidden`, `sideBar.size`, `panel.hidden`, `panel.position`,
+//! `panel.size`, `panel.lastNonMaximizedHeight` and `Width`, `panel.wasLastMaximized`. VS Code
+//! keeps most of them per workspace; there are no workspaces before P21, so this app keeps one set.
+
+use serde::{Deserialize, Serialize};
+
+/// Where the panel is, as kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelPosition {
+    Left,
+    Bottom,
+    Top,
+    Right,
+}
+
+/// Sizes in logical pixels: the size of a part's cell, its gaps included. `None` is a size never
+/// set, which takes VS Code's default for the window.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayoutState {
+    pub side_bar_hidden: bool,
+    pub side_bar_width: Option<f32>,
+    pub panel_hidden: bool,
+    /// `None` until a command moves the panel: `workbench.panel.defaultLocation` decides then.
+    pub panel_position: Option<PanelPosition>,
+    /// The panel's height below or above the editor, and its width beside it.
+    pub panel_height: Option<f32>,
+    pub panel_width: Option<f32>,
+    /// The panel filled the editor's place when it was last hidden.
+    pub panel_was_last_maximized: bool,
+}
+
+impl Default for LayoutState {
+    /// A new window: the side bar shows and the panel does not.
+    fn default() -> Self {
+        Self {
+            side_bar_hidden: false,
+            side_bar_width: None,
+            panel_hidden: true,
+            panel_position: None,
+            panel_height: None,
+            panel_width: None,
+            panel_was_last_maximized: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_state_reads_back() {
+        let state = LayoutState {
+            side_bar_hidden: true,
+            side_bar_width: Some(250.0),
+            panel_hidden: false,
+            panel_position: Some(PanelPosition::Right),
+            panel_height: Some(200.0),
+            panel_width: Some(400.0),
+            panel_was_last_maximized: true,
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(json.contains(r#""panel_position":"right""#), "{json}");
+        assert_eq!(serde_json::from_str::<LayoutState>(&json).unwrap(), state);
+    }
+
+    #[test]
+    fn missing_fields_have_their_defaults() {
+        let state: LayoutState = serde_json::from_str(r#"{ "panel_hidden": false }"#).unwrap();
+        assert_eq!(
+            state,
+            LayoutState {
+                panel_hidden: false,
+                ..LayoutState::default()
+            }
+        );
+    }
+}
