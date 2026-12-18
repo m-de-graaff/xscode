@@ -164,6 +164,15 @@ pub const EDITOR_BRACKETS: [u32; 3] = [SYNTAX_TYPE, SYNTAX_CONSTANT, SYNTAX_FUNC
 /// A closing bracket that closes nothing, and the opening bracket of a pair without one: the
 /// palette's red at 80 %, as VS Code's.
 pub const EDITOR_BRACKET_UNEXPECTED: u32 = SYNTAX_INVALID << 8 | 0xcc;
+/// Behind the lines that stick at the top, and behind their numbers: the editor's own, as VS
+/// Code's default.
+pub const EDITOR_STICKY_BACKGROUND: u32 = EDITOR_BG;
+pub const EDITOR_STICKY_GUTTER_BACKGROUND: u32 = EDITOR_BG;
+/// Behind the sticky line under the mouse.
+pub const EDITOR_STICKY_HOVER: u32 = SURFACE_HOVER;
+/// The shadow below the sticky lines: the palette's darkest, as VS Code's dark default is black.
+/// No border, as in VS Code's dark and light themes.
+pub const EDITOR_STICKY_SHADOW: u32 = SURFACE_BASE;
 
 // ── Syntax highlighting (Graphite) ───────
 
@@ -421,6 +430,13 @@ pub struct Colors {
     /// is set.
     pub bracket_guides: [u32; 6],
     pub bracket_guides_active: [u32; 6],
+    /// The lines that stick at the top: behind them, behind their numbers, behind the one under
+    /// the mouse, the line below them and the shadow below that. A border of 0 is none.
+    pub sticky_bg: u32,
+    pub sticky_gutter_bg: u32,
+    pub sticky_hover: u32,
+    pub sticky_border: u32,
+    pub sticky_shadow: u32,
 
     /// The find widget.
     pub widget_bg: u32,
@@ -491,6 +507,11 @@ impl Colors {
             bracket_match_border: opaque(EDITOR_BRACKET_MATCH_BORDER),
             bracket_guides: guides(palette_brackets(), [0; 6], 0.3),
             bracket_guides_active: guides(palette_brackets(), [0; 6], 1.0),
+            sticky_bg: opaque(EDITOR_STICKY_BACKGROUND),
+            sticky_gutter_bg: opaque(EDITOR_STICKY_GUTTER_BACKGROUND),
+            sticky_hover: opaque(EDITOR_STICKY_HOVER),
+            sticky_border: 0,
+            sticky_shadow: opaque(EDITOR_STICKY_SHADOW),
             widget_bg: opaque(POPOVER_BG),
             widget_fg: opaque(TEXT_PRIMARY),
             widget_border: opaque(BORDER_DEFAULT),
@@ -587,6 +608,11 @@ impl Colors {
                 six("editorBracketPairGuide.activeBackground"),
                 1.0,
             ),
+            sticky_bg: color("editorStickyScroll.background"),
+            sticky_gutter_bg: color("editorStickyScrollGutter.background"),
+            sticky_hover: color("editorStickyScrollHover.background"),
+            sticky_border: color("editorStickyScroll.border"),
+            sticky_shadow: color("editorStickyScroll.shadow"),
             widget_bg: color("editorWidget.background"),
             widget_fg: color("editorWidget.foreground"),
             widget_border: color("editorWidget.border"),

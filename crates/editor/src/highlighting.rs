@@ -17,6 +17,7 @@ impl Editor {
         self.brackets_reset();
         // The ranges come from the tree now, or from the indentation.
         self.folding_options_changed();
+        self.sticky_reset();
     }
 
     /// The language the text is colored as.

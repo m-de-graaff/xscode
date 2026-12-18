@@ -15,9 +15,10 @@ use editor::{
 use gpui::{
     App, Axis, BorderStyle, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase,
     Edges, ElementInputHandler, Entity, FocusHandle, Focusable, Hitbox, HitboxBehavior,
-    IntoElement, KeyContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, Render, ScrollDelta, ScrollEvent, ShapedLine, SharedString, Task, TextAlign,
-    TextRun, Window, canvas, div, fill, point, prelude::*, px, quad, rgba, size,
+    IntoElement, KeyContext, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, Render, ScrollDelta, ScrollEvent, ShapedLine,
+    SharedString, Task, TextAlign, TextRun, Window, canvas, div, fill, point, prelude::*, px, quad,
+    rgba, size,
 };
 use syntax::{Scope, Span};
 
@@ -28,6 +29,7 @@ use crate::editor_font::EditorFont;
 use crate::editor_input::Composing;
 use crate::editor_mouse::Selecting;
 use crate::editor_shapes::{Strip, selection_quads};
+use crate::editor_sticky::{Gutter, StickyFrame, StickyState, paint_sticky};
 use crate::editor_syntax;
 use crate::find_widget::{self, FindFields};
 use crate::keymap::RunCommand;
@@ -113,8 +115,8 @@ pub struct EditorView {
     /// Scrolls when the text is drawn next: only then are its size and font known.
     reveal: Option<Reveal>,
     /// Where to scroll after the lines wrapped again, to keep the line at the top.
-    keep_top: Option<f64>,
-    focus: FocusHandle,
+    pub(crate) keep_top: Option<f64>,
+    pub(crate) focus: FocusHandle,
     /// Whether keys go to this editor: it has the focus, and its window is the active one.
     focused: bool,
     /// The same, or its find widget has it: VS Code's `hasWidgetFocus`.
@@ -133,6 +135,8 @@ pub struct EditorView {
     pub(crate) folding: Option<Task<()>>,
     /// The folding control or "⋯" the mouse went down on.
     pub(crate) fold_press: Option<FoldTarget>,
+    /// The lines that stick at the top.
+    pub(crate) sticky: StickyState,
 }
 
 /// Everything one frame paints.
@@ -171,6 +175,8 @@ struct Frame {
     margin: Hitbox,
     numbers_area: Hitbox,
     text: Hitbox,
+    /// The lines that stick at the top, over the text.
+    sticky: Option<Rc<StickyFrame>>,
     bars: Vec<Bar>,
 }
 
@@ -199,6 +205,7 @@ impl EditorView {
             bracketing: None,
             folding: None,
             fold_press: None,
+            sticky: StickyState::new(cx.focus_handle()),
         }
     }
 
@@ -311,6 +318,7 @@ impl EditorView {
                 HitboxBehavior::Normal,
             ),
             text: window.insert_hitbox(content, HitboxBehavior::Normal),
+            sticky: None,
             bars: Vec::new(),
         };
         let mut strips = vec![Vec::new(); selections.len()];
@@ -613,6 +621,17 @@ impl EditorView {
         };
         // Again, now that the width of these lines is known.
         self.resize(&layout, view_height, &font, row_count);
+        let gutter = Gutter {
+            numbers_left,
+            numbers_width: frame.numbers_width,
+            chevron_x,
+            chevron_size,
+            controls,
+        };
+        frame.sticky = self
+            .prepaint_sticky(bounds, content, &gutter, theme, window)
+            .map(Rc::new);
+        self.sticky.frame = frame.sticky.clone();
         frame.bars = self.bars(content, window);
         frame
     }
@@ -738,8 +757,16 @@ impl EditorView {
     /// The editor has the focus also when its find widget has it; its text only when it has.
     fn key_context(&self, window: &Window) -> KeyContext {
         let mut context = KeyContext::default();
-        for key in ["editorFocus", "inputFocus", "textInputFocus"] {
-            context.add(key);
+        context.add("editorFocus");
+        // A sticky line is no input.
+        if self.sticky.focused {
+            context.add("stickyScrollFocused");
+        } else {
+            context.add("inputFocus");
+            context.add("textInputFocus");
+        }
+        if self.sticky_visible() {
+            context.add("stickyScrollVisible");
         }
         if self.focus.is_focused(window) {
             context.add("editorTextFocus");
@@ -826,13 +853,19 @@ impl EditorView {
         };
         let Some(font) = &self.font else { return };
         let (line_height, size) = (f64::from(font.line_height), self.scroll.size());
-        // One line more, so that the cursor does not stick to the bottom edge.
-        let below = match reveal {
-            Reveal::Minimal | Reveal::MinimalVertical => 0,
-            _ => 1,
+        // Room for the sticky lines above, as many lines less one below, and one line more so
+        // that the cursor does not stick to the bottom edge. The mouse reveals no more than it
+        // must.
+        let minimal = matches!(reveal, Reveal::Minimal | Reveal::MinimalVertical);
+        let sticky = &self.editor.options().sticky_scroll;
+        let context = if minimal || !sticky.enabled {
+            0.0
+        } else {
+            (size.view_height / line_height / 2.0).min(sticky.max_line_count as f64)
         };
-        let start = (first.row - 1) as f64 * line_height;
-        let end = (last.row + below) as f64 * line_height;
+        let below = if minimal { 0.0 } else { 1.0 };
+        let start = (first.row - 1) as f64 * line_height - context * line_height;
+        let end = last.row as f64 * line_height + ((context - 1.0).max(0.0) + below) * line_height;
         let (mut left, mut top) = (self.scroll.left(), self.scroll.top());
         let in_view = start >= top && end <= top + size.view_height;
         if reveal == Reveal::LastInCenter && !in_view {
@@ -1019,7 +1052,7 @@ fn cursor_bounds(
 }
 
 /// GPUI keeps the result for the next frame, so a line that stays in view is shaped once.
-fn shape(text: String, font: &EditorFont, color: u32, window: &Window) -> ShapedLine {
+pub(crate) fn shape(text: String, font: &EditorFont, color: u32, window: &Window) -> ShapedLine {
     let run = font.run(text.len(), color);
     shape_runs(text, font, &[run], window)
 }
@@ -1143,6 +1176,9 @@ fn paint(
             }
         },
     );
+    if let Some(sticky) = &frame.sticky {
+        paint_sticky(sticky, &colors, window, cx);
+    }
     window.handle_input(&focus, ElementInputHandler::new(bounds, view.clone()), cx);
     paint_scrollbars(view, &frame, window, cx);
     handle_mouse(view, frame, window);
@@ -1189,9 +1225,13 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
         numbers_area,
         margin,
         fold_targets,
+        sticky,
         ..
     } = frame;
     let fold_targets = Rc::new(fold_targets);
+    if let Some(sticky) = sticky {
+        handle_sticky_mouse(view, sticky, window);
+    }
 
     let (target, area) = (view.clone(), editor.clone());
     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
@@ -1292,6 +1332,60 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
     });
 }
 
+/// Clicks on the sticky lines, and Shift over them.
+fn handle_sticky_mouse(view: &Entity<EditorView>, sticky: Rc<StickyFrame>, window: &mut Window) {
+    let (target, frame) = (view.clone(), sticky.clone());
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+            return;
+        }
+        let pressed = frame.target_at(event.position, window);
+        if pressed.is_some() {
+            target.update(cx, |view, _| view.sticky.press = pressed);
+        }
+    });
+
+    let (target, frame) = (view.clone(), sticky.clone());
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+            return;
+        }
+        let released = frame.target_at(event.position, window);
+        target.update(cx, |view, cx| {
+            let pressed = view.sticky.press.take();
+            if let Some(released) = released.filter(|released| pressed == Some(*released)) {
+                view.click_sticky(
+                    &frame,
+                    released,
+                    event.position,
+                    event.modifiers,
+                    window,
+                    cx,
+                );
+            }
+        });
+    });
+
+    let (target, frame) = (view.clone(), sticky.clone());
+    let before = sticky.target_at(window.mouse_position(), window);
+    let gutter_before = sticky.gutter.is_hovered(window);
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        let now = frame.target_at(event.position, window);
+        if event.modifiers.shift
+            && let Some(now) = now
+        {
+            target.update(cx, |view, cx| view.show_sticky_end(Some(now.index), cx));
+        }
+        // The hovered line has another background, and the chevrons show over the gutter.
+        if now != before || frame.gutter.is_hovered(window) != gutter_before {
+            cx.notify(target.entity_id());
+        }
+    });
+}
+
 impl Focusable for EditorView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus.clone()
@@ -1309,9 +1403,11 @@ impl Render for EditorView {
             self.restart_blink(cx);
         }
         self.widget_focused = self.focus.contains_focused(window, cx) && window.is_window_active();
+        self.check_sticky_focus(window);
         self.parse(cx);
         self.find_brackets(cx);
         self.find_folds(cx);
+        self.find_sticky(cx);
         let (view, painted): (Entity<Self>, Entity<Self>) = (cx.entity(), cx.entity());
         div()
             .debug_selector(|| "editor".into())
@@ -1319,6 +1415,11 @@ impl Render for EditorView {
             // This also takes the focus when the mouse goes down here.
             .track_focus(&self.focus)
             .on_key_down(find_widget::on_key_down(cx))
+            .on_modifiers_changed(
+                cx.listener(|view, event: &ModifiersChangedEvent, window, cx| {
+                    view.sticky_modifiers(event.modifiers, window, cx);
+                }),
+            )
             .on_action(cx.listener(|view, command: &RunCommand, window, cx| {
                 if !view.run(&command.id, &command.args, window, cx) {
                     // Perhaps one for the window.
@@ -1337,6 +1438,8 @@ impl Render for EditorView {
                 .size_full(),
             )
             .children(find_widget::find_widget(self, window, cx))
+            // What has the keyboard while a sticky line has it.
+            .child(div().track_focus(&self.sticky.focus))
     }
 }
 
@@ -1548,12 +1651,13 @@ pub mod tests {
     fn moving_the_cursor_scrolls_it_into_view(cx: &mut TestAppContext) {
         let (view, cx) = open(&ten_thousand_lines(), cx);
         cx.simulate_keystrokes("pagedown");
-        // 25 whole lines in view, so line 24, with the line below it.
-        assert_eq!(scroll(&view, cx).top(), 0.0);
+        // 25 whole lines in view, so line 24, with the 4 lines below it that sticky scroll's 5
+        // lines above it come with, and one more.
+        assert_eq!(scroll(&view, cx).top(), 29.0 * 19.0 - 477.0);
         cx.simulate_keystrokes("down");
-        assert_eq!(scroll(&view, cx).top(), 26.0 * 19.0 - 477.0);
+        assert_eq!(scroll(&view, cx).top(), 30.0 * 19.0 - 477.0);
         cx.simulate_keystrokes("ctrl-end");
-        assert_eq!(scroll(&view, cx).top(), 10_001.0 * 19.0 - 477.0);
+        assert_eq!(scroll(&view, cx).top(), 10_005.0 * 19.0 - 477.0);
         cx.simulate_keystrokes("ctrl-home");
         assert_eq!(scroll(&view, cx).top(), 0.0);
         // All text is selected, and nothing scrolls.

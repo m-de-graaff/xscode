@@ -512,6 +512,28 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         "editorBracketPairGuide.activeBackground6",
         [Hex(0x00000000); 4],
     ),
+    // Sticky scroll: `editorColors.ts` and `miscColors.ts`.
+    (
+        "scrollbar.shadow",
+        [Hex(0x000000ff), Hex(0xddddddff), Unset, Unset],
+    ),
+    (
+        "editorStickyScroll.background",
+        [Ref("editor.background"); 4],
+    ),
+    (
+        "editorStickyScrollGutter.background",
+        [Ref("editor.background"); 4],
+    ),
+    (
+        "editorStickyScrollHover.background",
+        [Hex(0x2a2d2eff), Hex(0xf0f0f0ff), Unset, Hex(0x0f4a851a)],
+    ),
+    (
+        "editorStickyScroll.border",
+        [Unset, Unset, Ref("contrastBorder"), Ref("contrastBorder")],
+    ),
+    ("editorStickyScroll.shadow", [Ref("scrollbar.shadow"); 4]),
 ];
 
 /// The default of a color, `None` when it has none or is not known.

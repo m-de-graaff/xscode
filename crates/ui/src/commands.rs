@@ -269,6 +269,10 @@ const COMMANDS: &[(&str, Command)] = &[
         Edit(|e| e.fold_level(7), Reveal::LastInCenter),
     ),
     (
+        "editor.action.toggleStickyScroll",
+        Command::Window(Shell::toggle_sticky_scroll),
+    ),
+    (
         "workbench.action.files.newUntitledFile",
         Command::Window(Shell::new_file),
     ),
@@ -328,7 +332,7 @@ impl EditorView {
             // Alt+F4 has to work always, as in every window.
             return id != "workbench.action.closeWindow";
         }
-        if self.run_find(id, args, window, cx) {
+        if self.run_sticky(id, window, cx) || self.run_find(id, args, window, cx) {
             return true;
         }
         match find(id) {
@@ -464,7 +468,8 @@ mod tests {
             let find_command = crate::find_widget::FIND_COMMANDS
                 .iter()
                 .any(|(known, _)| *known == id);
-            assert!(find(id).is_some() || find_command, "{id}");
+            let sticky_command = crate::editor_sticky::STICKY_COMMANDS.contains(&id);
+            assert!(find(id).is_some() || find_command || sticky_command, "{id}");
         }
         assert!(find("cursorNowhere").is_none());
     }
@@ -472,7 +477,13 @@ mod tests {
     #[test]
     fn every_id_is_there_once() {
         let find_ids = crate::find_widget::FIND_COMMANDS.iter().map(|(id, _)| *id);
-        let mut ids: Vec<&str> = COMMANDS.iter().map(|(id, _)| *id).chain(find_ids).collect();
+        let sticky_ids = crate::editor_sticky::STICKY_COMMANDS;
+        let mut ids: Vec<&str> = COMMANDS
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(find_ids)
+            .chain(sticky_ids)
+            .collect();
         let count = ids.len();
         ids.sort_unstable();
         ids.dedup();

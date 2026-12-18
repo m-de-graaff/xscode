@@ -108,6 +108,8 @@ pub struct EditorOptions {
     pub bracket_pair_guides_horizontal: BracketGuides,
     /// `editor.guides.highlightActiveBracketPair`.
     pub highlight_active_bracket_pair: bool,
+    /// `editor.stickyScroll.*`.
+    pub sticky_scroll: StickyScrollOptions,
 }
 
 impl Default for EditorOptions {
@@ -148,8 +150,45 @@ impl Default for EditorOptions {
             bracket_pair_guides: BracketGuides::Off,
             bracket_pair_guides_horizontal: BracketGuides::Active,
             highlight_active_bracket_pair: true,
+            sticky_scroll: StickyScrollOptions::default(),
         }
     }
+}
+
+/// `editor.stickyScroll.*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StickyScrollOptions {
+    /// `enabled`.
+    pub enabled: bool,
+    /// `maxLineCount`: at most this many lines stick, from 1 to 20.
+    pub max_line_count: usize,
+    /// `defaultModel`.
+    pub default_model: StickyModel,
+    /// `scrollWithEditor`: the lines scroll sideways with the text.
+    pub scroll_with_editor: bool,
+}
+
+impl Default for StickyScrollOptions {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_line_count: 5,
+            default_model: StickyModel::Outline,
+            scroll_with_editor: true,
+        }
+    }
+}
+
+/// `editor.stickyScroll.defaultModel`: where the scopes come from first. Each falls back on the
+/// ones after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StickyModel {
+    /// `outlineModel`: the symbols of the outline.
+    Outline,
+    /// `foldingProviderModel`: the foldable ranges of the syntax tree.
+    FoldingProvider,
+    /// `indentationModel`: the foldable ranges of the indentation.
+    Indentation,
 }
 
 /// `editor.foldingStrategy`: where the foldable ranges come from.

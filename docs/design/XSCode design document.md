@@ -216,6 +216,7 @@ Each subsystem is its own crate with no UI dependency, so it is testable without
 - **Folding, brackets, indent guides, sticky scroll:** all derived from the tree-sitter tree, with indentation-based fallbacks for languages without a grammar.
 - **Folding and indent guides, as built in P16:** folding queries of our own for each grammar, comments and imports included, and VS Code's ranges by indentation for other files; VS Code's folding model, commands, keys and chevrons, ported; the ranges are found on a background thread 200 ms after a change, and move with the edits until then. Indent guides and the active guide as VS Code draws them. `editor.wrappingStrategy` `advanced` measures each char in the font and keeps VS Code's monospace break rules.
 - **Brackets, as built in P17:** each language's brackets as VS Code's language configurations have them, found in the text and dropped inside the strings, comments and regular expressions of the tree; VS Code's pairing, levels, colors, bracket matching commands and bracket pair guides, ported; the pairs are found on a background thread after each parse and move with the edits until then. Auto-closing, surrounding and the other language configuration rules come in a phase of their own.
+- **Sticky scroll, as built in P18:** the scopes come from the outline of the tree, made as TypeScript's navigation tree, rust-analyzer's file structure and the JSON language service make theirs, else from the foldable ranges of the tree, else from the indentation, as `editor.stickyScroll.defaultModel` orders them; found on a background thread a moment after each change; VS Code's model, widget, mouse, keys and toggle, ported. Go to Definition from a sticky line waits for language servers.
 
 ### Workbench (`ui`, `workbench`)
 
@@ -315,6 +316,7 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | Our app, P15 (color themes, a colored Rust file in XSCode's palette) | 879 (656–993) | – | 63 | 68 | – | 0.32 | – |
 | Our app, P16 (folding and indent guides, a Rust file) | 681 (624–949) | – | 63 | 63 | – | 0.07 | – |
 | Our app, P17 (bracket pairs and colors, a Rust file) | 608 (570–834) | – | 63 | 65 | – | 0.13 | – |
+| Our app, P18 (sticky scroll, a Rust file) | 126 (114–150) | – | 51 | 51 | – | 0.25 | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 
