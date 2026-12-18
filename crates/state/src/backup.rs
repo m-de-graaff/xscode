@@ -3,9 +3,11 @@
 //! `<folder>/<scheme>/<hash>`, whose first line names the text and its meta, and the text after
 //! it in UTF-8.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -162,6 +164,9 @@ pub struct Meta {
     /// The file's encoding, by its `files.encoding` name. VS Code finds it again from the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encoding: Option<String>,
+    /// Some bytes of the file were not valid text in its encoding: saving loses them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lossy: bool,
     /// Always empty: text files have no type id.
     #[serde(rename = "typeId", default)]
     pub type_id: String,
@@ -175,10 +180,19 @@ pub struct Backup {
     pub text: String,
 }
 
-/// The backups of the main window.
+/// The backups of the main window. Clones share the order of the writes.
 #[derive(Debug, Clone)]
 pub struct Backups {
     folder: PathBuf,
+    order: Arc<Mutex<Order>>,
+}
+
+/// Writes and deletes of backups happen one at a time, and in the order of their tickets.
+#[derive(Debug, Default)]
+struct Order {
+    next: u64,
+    /// The ticket of the last write or delete of each backup.
+    done: HashMap<PathBuf, u64>,
 }
 
 impl Backups {
@@ -186,7 +200,34 @@ impl Backups {
     pub fn new(user_data_dir: &Path) -> Self {
         Self {
             folder: user_data_dir.join(BACKUPS_DIR).join(MAIN_WINDOW),
+            order: Arc::default(),
         }
+    }
+
+    /// A place in the order of writes and deletes. Take it when the text is taken: a write or
+    /// delete with a later ticket wins over one with an earlier one, whichever finishes first.
+    pub fn ticket(&self) -> u64 {
+        let mut order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
+        order.next += 1;
+        order.next
+    }
+
+    /// Runs `work` on the backup of `resource` unless something with a later ticket was done to
+    /// it already. Returns whether it ran.
+    fn in_turn(
+        &self,
+        ticket: u64,
+        resource: &Resource,
+        work: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<bool> {
+        let mut order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
+        let path = self.path(resource);
+        if order.done.get(&path).is_some_and(|done| *done > ticket) {
+            return Ok(false);
+        }
+        work(&path)?;
+        order.done.insert(path, ticket);
+        Ok(true)
     }
 
     /// `toBackupResource`: where the backup of `resource` is.
@@ -202,7 +243,31 @@ impl Backups {
         meta: &Meta,
         text: impl IntoIterator<Item = &'a str>,
     ) -> io::Result<()> {
-        let path = self.path(resource);
+        self.write_in_turn(self.ticket(), resource, meta, text)
+            .map(|_| ())
+    }
+
+    /// [`Backups::write`], unless something with a later ticket was done to the backup already.
+    /// Returns whether it wrote.
+    pub fn write_in_turn<'a>(
+        &self,
+        ticket: u64,
+        resource: &Resource,
+        meta: &Meta,
+        text: impl IntoIterator<Item = &'a str>,
+    ) -> io::Result<bool> {
+        self.in_turn(ticket, resource, |path| {
+            self.write_file(resource, path, meta, text)
+        })
+    }
+
+    fn write_file<'a>(
+        &self,
+        resource: &Resource,
+        path: &Path,
+        meta: &Meta,
+        text: impl IntoIterator<Item = &'a str>,
+    ) -> io::Result<()> {
         let folder = path.parent().unwrap_or(&self.folder);
         fs::create_dir_all(folder)?;
         let mut preamble = resource.to_uri();
@@ -223,7 +288,7 @@ impl Backups {
                 .map_err(|err| err.into_error())?
                 .sync_all()?;
         }
-        fs::rename(&temp, &path)
+        fs::rename(&temp, path)
     }
 
     /// Reads a backup. `None` when there is none, or when it is not a backup: empty, or without
@@ -278,10 +343,16 @@ impl Backups {
 
     /// `discardBackup`. Missing backups are no error.
     pub fn discard(&self, resource: &Resource) -> io::Result<()> {
-        match fs::remove_file(self.path(resource)) {
+        self.discard_in_turn(self.ticket(), resource).map(|_| ())
+    }
+
+    /// [`Backups::discard`], unless something with a later ticket was done to the backup
+    /// already. Returns whether it ran.
+    pub fn discard_in_turn(&self, ticket: u64, resource: &Resource) -> io::Result<bool> {
+        self.in_turn(ticket, resource, |path| match fs::remove_file(path) {
             Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
             _ => Ok(()),
-        }
+        })
     }
 }
 
