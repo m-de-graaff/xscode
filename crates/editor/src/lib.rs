@@ -51,6 +51,7 @@ pub use motion::Motion;
 pub use options::{
     AutoFindInSelection, EditorOptions, FindOptions, FoldingStrategy, FontOptions,
     HighlightActiveIndentation, LineNumbers, SeedSearchString, ShowFoldingControls, WordWrap,
+    WrappingStrategy,
 };
 pub use replace::{ReplacePattern, ReplacePiece, with_case_preserved};
 pub use scroll::{
@@ -63,4 +64,6 @@ pub use search::{
 };
 pub use view_lines::{Affinity, ViewPosition, ViewRow};
 pub use words::WordStop;
-pub use wrap::{BREAK_AFTER, BREAK_BEFORE, LineBreaks, WrapOptions, WrappingIndent, line_breaks};
+pub use wrap::{
+    BREAK_AFTER, BREAK_BEFORE, CharWidths, LineBreaks, WrapOptions, WrappingIndent, line_breaks,
+};

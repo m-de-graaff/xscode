@@ -42,6 +42,7 @@ fn breaks(
         keep_all,
         break_before: factory.before.into(),
         break_after: factory.after.into(),
+        widths: None,
     };
     line_breaks(text, &options)
 }
@@ -559,4 +560,34 @@ fn cjk_word_break_normal() {
 #[test]
 fn cjk_word_break_keep_all() {
     assert_breaks(&DEFAULT, 4, 8, "你好1111", WrappingIndent::Same, true);
+}
+
+// Not from VS Code: `editor.wrappingStrategy` `advanced` measures chars.
+
+#[test]
+fn measured_widths_move_the_breaks() {
+    let text = "iiii mmmm iiii";
+    let simple = WrapOptions::new(10);
+    assert_eq!(
+        annotated(text, line_breaks(text, &simple).as_ref()),
+        "iiii mmmm |iiii"
+    );
+    // `m` drawn twice as wide as `n`, `i` half as wide.
+    let measure = |c: char| match c {
+        'm' => 2.0,
+        'i' => 0.5,
+        _ => 1.0,
+    };
+    let advanced = WrapOptions {
+        widths: Some(editor::CharWidths {
+            key: "test".into(),
+            measure: std::rc::Rc::new(measure),
+        }),
+        ..WrapOptions::new(10)
+    };
+    // 2 + 1 = 3 columns before "mmmm", which takes 8.
+    assert_eq!(
+        annotated(text, line_breaks(text, &advanced).as_ref()),
+        "iiii |mmmm |iiii"
+    );
 }

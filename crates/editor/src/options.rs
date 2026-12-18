@@ -66,6 +66,14 @@ pub struct EditorOptions {
     pub word_wrap_column: usize,
     /// `editor.wrappingIndent`.
     pub wrapping_indent: WrappingIndent,
+    /// `editor.wrappingStrategy`.
+    pub wrapping_strategy: WrappingStrategy,
+    /// `editor.wordBreak` `keepAll`: no breaks within Chinese, Japanese and Korean text.
+    pub word_break_keep_all: bool,
+    /// `editor.wordWrapBreakBeforeCharacters`.
+    pub break_before: String,
+    /// `editor.wordWrapBreakAfterCharacters`.
+    pub break_after: String,
     /// `editor.find.*`.
     pub find: FindOptions,
     /// `editor.folding`.
@@ -106,6 +114,10 @@ impl Default for EditorOptions {
             word_wrap: WordWrap::Off,
             word_wrap_column: 80,
             wrapping_indent: WrappingIndent::Same,
+            wrapping_strategy: WrappingStrategy::Simple,
+            word_break_keep_all: false,
+            break_before: crate::BREAK_BEFORE.into(),
+            break_after: crate::BREAK_AFTER.into(),
             find: FindOptions::default(),
             folding: true,
             folding_strategy: FoldingStrategy::Auto,
@@ -386,4 +398,12 @@ mod tests {
         assert_eq!(column(WordWrap::Bounded, 120), Some(100));
         assert_eq!(WordWrap::On.column(80, 0.0, 14.0, 7.0), Some(1));
     }
+}
+
+/// `editor.wrappingStrategy`: count columns, or measure how wide chars are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WrappingStrategy {
+    #[default]
+    Simple,
+    Advanced,
 }

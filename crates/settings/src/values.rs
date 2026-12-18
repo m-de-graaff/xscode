@@ -5,7 +5,7 @@
 use buffer::Eol;
 use editor::{
     AutoFindInSelection, EditorOptions, FoldingStrategy, HighlightActiveIndentation, LineNumbers,
-    SeedSearchString, ShowFoldingControls, WordWrap, WrappingIndent,
+    SeedSearchString, ShowFoldingControls, WordWrap, WrappingIndent, WrappingStrategy,
 };
 use serde_json::{Map, Value};
 
@@ -213,6 +213,28 @@ impl Settings {
                 };
                 set(&mut editor.wrapping_indent, indent);
             }
+            "editor.wrappingStrategy" => {
+                let strategy = match value.as_str() {
+                    Some("simple") => Some(WrappingStrategy::Simple),
+                    Some("advanced") => Some(WrappingStrategy::Advanced),
+                    _ => None,
+                };
+                set(&mut editor.wrapping_strategy, strategy);
+            }
+            "editor.wordBreak" => {
+                let keep_all = match value.as_str() {
+                    Some("normal") => Some(false),
+                    Some("keepAll") => Some(true),
+                    _ => None,
+                };
+                set(&mut editor.word_break_keep_all, keep_all);
+            }
+            "editor.wordWrapBreakBeforeCharacters" => {
+                set(&mut editor.break_before, value.as_str().map(str::to_owned))
+            }
+            "editor.wordWrapBreakAfterCharacters" => {
+                set(&mut editor.break_after, value.as_str().map(str::to_owned))
+            }
             "editor.find.cursorMoveOnType" => {
                 set(&mut editor.find.cursor_move_on_type, flag(value))
             }
@@ -371,6 +393,10 @@ mod tests {
             "editor.wordWrap": "bounded",
             "editor.wordWrapColumn": 100,
             "editor.wrappingIndent": "deepIndent",
+            "editor.wrappingStrategy": "advanced",
+            "editor.wordBreak": "keepAll",
+            "editor.wordWrapBreakBeforeCharacters": "(",
+            "editor.wordWrapBreakAfterCharacters": " ,",
             "editor.find.cursorMoveOnType": false,
             "editor.find.findOnType": false,
             "editor.find.seedSearchStringFromSelection": "selection",
@@ -415,6 +441,10 @@ mod tests {
                 word_wrap: WordWrap::Bounded,
                 word_wrap_column: 100,
                 wrapping_indent: WrappingIndent::DeepIndent,
+                wrapping_strategy: WrappingStrategy::Advanced,
+                word_break_keep_all: true,
+                break_before: "(".into(),
+                break_after: " ,".into(),
                 find: FindOptions {
                     cursor_move_on_type: false,
                     find_on_type: false,

@@ -8,8 +8,8 @@ use std::time::Duration;
 use buffer::{Position, Range, Selection, TextBuffer};
 use editor::{
     Affinity, Editor, EditorLayout, EditorOptions, LayoutInput, LineNumbers, MAX_LINE_CHARS,
-    Scroll, ScrollSize, Scrollbar, ShowFoldingControls, ViewPosition, ViewRow, display_offset_from,
-    display_text_from, visible_lines, wheel_pixels, wheel_scroll,
+    Scroll, ScrollSize, Scrollbar, ShowFoldingControls, ViewPosition, ViewRow, WrappingStrategy,
+    display_offset_from, display_text_from, visible_lines, wheel_pixels, wheel_scroll,
 };
 use gpui::{
     App, Axis, BorderStyle, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase,
@@ -235,7 +235,7 @@ impl EditorView {
         self.text_area = Some(content);
         let view_height = f64::from(bounds.size.height.as_f32());
         let line_height = f64::from(font.line_height);
-        self.wrap(&layout, &font);
+        self.wrap(&layout, &font, window);
         // Cheap: a clone shares the text.
         let buffer = self.editor.buffer().clone();
         let row_count = self.editor.view_row_count();
@@ -544,7 +544,7 @@ impl EditorView {
 
     /// Wraps the lines for the width of the view, as `editor.wordWrap` says. The line at the top
     /// stays there.
-    fn wrap(&mut self, layout: &EditorLayout, font: &EditorFont) {
+    fn wrap(&mut self, layout: &EditorLayout, font: &EditorFont, window: &Window) {
         let char_width = f64::from(font.char_width);
         let column = self.editor.word_wrap().column(
             self.editor.options().word_wrap_column,
@@ -553,7 +553,9 @@ impl EditorView {
             char_width,
         );
         let full_width = f64::from(font.full_width_char_width) / char_width;
-        let options = column.map(|column| self.editor.wrap_options(column, full_width));
+        let widths = (self.editor.options().wrapping_strategy == WrappingStrategy::Advanced)
+            .then(|| font.char_widths(window));
+        let options = column.map(|column| self.editor.wrap_options(column, full_width, widths));
         let line_height = f64::from(font.line_height);
         let top_row = (self.scroll.top() / line_height) as usize + 1;
         let top = self.editor.to_model(ViewPosition {

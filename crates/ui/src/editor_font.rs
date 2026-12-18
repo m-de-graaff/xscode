@@ -1,9 +1,12 @@
 //! The editor's font: which installed family is used, and how wide its characters are. Follows
 //! VS Code 1.150.0's `src/vs/editor/browser/config/fontMeasurements.ts`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use editor::FontOptions;
+use editor::{CharWidths, FontOptions};
 use gpui::{
     Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Pixels, SharedString,
     StrikethroughStyle, TextRun, UnderlineStyle, Window, px, rgba,
@@ -68,6 +71,27 @@ impl EditorFont {
             line_height: options.line_height_px(),
             font,
             size,
+        }
+    }
+
+    /// How many columns wide each char is drawn in this font, for `editor.wrappingStrategy`
+    /// `advanced`: its advance over that of `n`, measured once per char.
+    pub fn char_widths(&self, window: &Window) -> CharWidths {
+        let text_system = window.text_system().clone();
+        let (id, size, column) = (
+            text_system.resolve_font(&self.font),
+            self.size,
+            self.char_width,
+        );
+        let measured = RefCell::new(HashMap::new());
+        let measure = move |c: char| {
+            *measured.borrow_mut().entry(c).or_insert_with(|| {
+                f64::from(text_system.layout_width(id, size, c).as_f32() / column)
+            })
+        };
+        CharWidths {
+            key: format!("{:?} {:?} {}", self.font, self.size, self.char_width),
+            measure: Rc::new(measure),
         }
     }
 

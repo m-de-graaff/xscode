@@ -13,9 +13,9 @@ use crate::find::{FindModel, FindState};
 use crate::folding::Folding;
 use crate::guess::guess_indentation;
 use crate::multi_cursor::Occurrences;
-use crate::options::WordWrap;
+use crate::options::{WordWrap, WrappingStrategy};
 use crate::view_lines::{Affinity, ViewLines, ViewPosition, ViewRow};
-use crate::wrap::WrapOptions;
+use crate::wrap::{CharWidths, WrapOptions};
 
 /// How many cursor positions [`Editor::cursor_undo`] remembers.
 const CURSOR_UNDO_LIMIT: usize = 50;
@@ -265,12 +265,23 @@ impl Editor {
     }
 
     /// The options to wrap at `column` with, in a font where full-width characters are this many
-    /// times as wide as `n`.
-    pub fn wrap_options(&self, column: usize, full_width_columns: f64) -> WrapOptions {
+    /// times as wide as `n`. `widths` measures chars in the font, for `editor.wrappingStrategy`
+    /// `advanced`; it is left out with `simple`.
+    pub fn wrap_options(
+        &self,
+        column: usize,
+        full_width_columns: f64,
+        widths: Option<CharWidths>,
+    ) -> WrapOptions {
+        let options = &self.options;
         WrapOptions {
             tab_size: self.tab_size(),
             full_width_columns,
-            indent: self.options.wrapping_indent,
+            indent: options.wrapping_indent,
+            keep_all: options.word_break_keep_all,
+            break_before: options.break_before.clone(),
+            break_after: options.break_after.clone(),
+            widths: widths.filter(|_| options.wrapping_strategy == WrappingStrategy::Advanced),
             ..WrapOptions::new(column)
         }
     }
