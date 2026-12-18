@@ -156,6 +156,14 @@ pub const EDITOR_FOLD_BACKGROUND: u32 = 0xa78bfa0f;
 pub const EDITOR_FOLD_PLACEHOLDER: u32 = TEXT_MUTED;
 /// The chevrons in the gutter.
 pub const EDITOR_FOLDING_CONTROL: u32 = ICON_DEFAULT;
+/// The box around a bracket and its match: gray, as VS Code's default `#888`.
+pub const EDITOR_BRACKET_MATCH_BORDER: u32 = BORDER_FOCUS;
+/// The colors of bracket pairs, by level: VS Code's default dark theme cycles gold, orchid and
+/// blue, and these are the palette's colors nearest to them.
+pub const EDITOR_BRACKETS: [u32; 3] = [SYNTAX_TYPE, SYNTAX_CONSTANT, SYNTAX_FUNCTION];
+/// A closing bracket that closes nothing, and the opening bracket of a pair without one: the
+/// palette's red at 80 %, as VS Code's.
+pub const EDITOR_BRACKET_UNEXPECTED: u32 = SYNTAX_INVALID << 8 | 0xcc;
 
 // ── Syntax highlighting (Graphite) ───────
 
@@ -401,6 +409,18 @@ pub struct Colors {
     pub fold_placeholder: u32,
     /// The chevrons in the gutter.
     pub folding_control: u32,
+    /// The colors of bracket pairs by level, `editorBracketHighlight.foreground1` to `6`; the
+    /// transparent ones are skipped.
+    pub brackets: [u32; 6],
+    pub bracket_unexpected: u32,
+    /// The box around a bracket and its match.
+    pub bracket_match: u32,
+    pub bracket_match_border: u32,
+    /// The guides of bracket pairs by level, and of the active pair: `editorBracketPairGuide.*`, or
+    /// else the color of the brackets, at 30 % for the inactive guides. Transparent when neither
+    /// is set.
+    pub bracket_guides: [u32; 6],
+    pub bracket_guides_active: [u32; 6],
 
     /// The find widget.
     pub widget_bg: u32,
@@ -465,6 +485,12 @@ impl Colors {
             fold_background: EDITOR_FOLD_BACKGROUND,
             fold_placeholder: opaque(EDITOR_FOLD_PLACEHOLDER),
             folding_control: opaque(EDITOR_FOLDING_CONTROL),
+            brackets: palette_brackets(),
+            bracket_unexpected: EDITOR_BRACKET_UNEXPECTED,
+            bracket_match: EDITOR_BRACKET_MATCH,
+            bracket_match_border: opaque(EDITOR_BRACKET_MATCH_BORDER),
+            bracket_guides: guides(palette_brackets(), [0; 6], 0.3),
+            bracket_guides_active: guides(palette_brackets(), [0; 6], 1.0),
             widget_bg: opaque(POPOVER_BG),
             widget_fg: opaque(TEXT_PRIMARY),
             widget_border: opaque(BORDER_DEFAULT),
@@ -489,6 +515,7 @@ impl Colors {
     /// The colors of a VS Code theme, by VS Code's color ids.
     pub fn new(theme: &ColorTheme) -> Colors {
         let color = |id: &str| theme.color(id).map_or(0, |color| color.0);
+        let six = |prefix: &str| std::array::from_fn(|i| color(&format!("{prefix}{}", i + 1)));
         let title_bar_bg = color("titleBar.activeBackground");
         let current_line = color("editor.lineHighlightBackground");
         // `currentLineHighlight.ts`: the border shows without a background, or when the theme
@@ -546,6 +573,20 @@ impl Colors {
             fold_background: color("editor.foldBackground"),
             fold_placeholder: color("editor.foldPlaceholderForeground"),
             folding_control: color("editorGutter.foldingControlForeground"),
+            brackets: six("editorBracketHighlight.foreground"),
+            bracket_unexpected: color("editorBracketHighlight.unexpectedBracket.foreground"),
+            bracket_match: color("editorBracketMatch.background"),
+            bracket_match_border: color("editorBracketMatch.border"),
+            bracket_guides: guides(
+                six("editorBracketHighlight.foreground"),
+                six("editorBracketPairGuide.background"),
+                0.3,
+            ),
+            bracket_guides_active: guides(
+                six("editorBracketHighlight.foreground"),
+                six("editorBracketPairGuide.activeBackground"),
+                1.0,
+            ),
             widget_bg: color("editorWidget.background"),
             widget_fg: color("editorWidget.foreground"),
             widget_border: color("editorWidget.border"),
@@ -570,6 +611,57 @@ impl Colors {
             option_hover: color("inputOption.hoverBackground"),
         }
     }
+}
+
+impl Colors {
+    /// The color of brackets at `level`: the colors that are not transparent, in turn, as VS
+    /// Code's `colorizedBracketPairsDecorationProvider.ts` has them.
+    pub fn bracket(&self, level: usize) -> Option<u32> {
+        let colors: Vec<u32> = self.brackets.into_iter().filter(|&c| visible(c)).collect();
+        cycle(&colors, level)
+    }
+
+    /// The color of a bracket pair guide at `level`: of the levels whose inactive and active
+    /// colors are both set, in turn, as `indentGuides.ts` has them.
+    pub fn bracket_guide(&self, level: usize, active: bool) -> Option<u32> {
+        let colors: Vec<(u32, u32)> = self
+            .bracket_guides
+            .into_iter()
+            .zip(self.bracket_guides_active)
+            .filter(|&(inactive, active)| visible(inactive) && visible(active))
+            .collect();
+        cycle(&colors, level).map(|(inactive, on)| if active { on } else { inactive })
+    }
+}
+
+/// VS Code makes 30 classes, one per level, each with one of the colors in turn.
+fn cycle<T: Copy>(colors: &[T], level: usize) -> Option<T> {
+    (!colors.is_empty()).then(|| colors[level % 30 % colors.len()])
+}
+
+fn visible(color: u32) -> bool {
+    color & 0xff != 0
+}
+
+/// The palette's bracket colors, the rest transparent.
+fn palette_brackets() -> [u32; 6] {
+    let mut colors = [0; 6];
+    for (color, rgb) in colors.iter_mut().zip(EDITOR_BRACKETS) {
+        *color = opaque(rgb);
+    }
+    colors
+}
+
+/// The guide colors: each guide's own, or else the bracket color at `alpha`.
+fn guides(brackets: [u32; 6], own: [u32; 6], alpha: f32) -> [u32; 6] {
+    std::array::from_fn(|i| {
+        let color = if visible(own[i]) {
+            own[i]
+        } else {
+            Color(brackets[i]).transparent(alpha).0
+        };
+        if visible(color) { color } else { 0 }
+    })
 }
 
 /// `Color.isLighter`: VS Code's title bar picks its hover by it.
@@ -648,5 +740,39 @@ mod tests {
             colors.title_bar_inactive_fg,
             theme.color("foreground").unwrap().0
         );
+    }
+
+    #[test]
+    fn brackets_cycle_through_the_colors_that_are_set() {
+        // Dark Modern sets no bracket colors: VS Code's gold, orchid and blue, then again.
+        let theme = theme::find(&theme::built_in_themes(), "Dark Modern")
+            .unwrap()
+            .load()
+            .unwrap();
+        let colors = Colors::new(&theme);
+        let levels: Vec<Option<u32>> = (0..4).map(|level| colors.bracket(level)).collect();
+        let (gold, orchid, blue) = (0xffd700ff, 0xda70d6ff, 0x179fffff);
+        assert_eq!(levels, [Some(gold), Some(orchid), Some(blue), Some(gold)]);
+        assert_eq!(colors.bracket_unexpected, 0xff1212cc);
+        assert_eq!(
+            (colors.bracket_match, colors.bracket_match_border),
+            (0x0064001a, 0x888888ff)
+        );
+        // The guides: the bracket colors, at 30 % when the pair is not the active one.
+        assert_eq!(colors.bracket_guide(1, false), Some(0xda70d64d));
+        assert_eq!(colors.bracket_guide(4, true), Some(orchid));
+        // The palette's own.
+        let palette = Colors::palette();
+        assert_eq!(palette.bracket(2), Some(opaque(SYNTAX_FUNCTION)));
+        assert_eq!(palette.bracket_guide(0, true), Some(opaque(SYNTAX_TYPE)));
+    }
+
+    #[test]
+    fn no_bracket_colors_when_all_are_transparent() {
+        let mut colors = Colors::palette();
+        colors.brackets = [0xffd70000; 6];
+        assert_eq!(colors.bracket(0), None);
+        colors.bracket_guides = [0; 6];
+        assert_eq!(colors.bracket_guide(0, true), None);
     }
 }

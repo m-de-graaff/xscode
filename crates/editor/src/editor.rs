@@ -5,6 +5,7 @@ use buffer::{Position, Selection, TextBuffer, TextModel};
 use syntax::Syntax;
 
 use crate::EditorOptions;
+use crate::bracket_pairs::BracketState;
 use crate::column_select::ColumnSelect;
 use crate::cursor::Cursor;
 use crate::cursors::Cursors;
@@ -54,6 +55,8 @@ pub struct Editor {
     pub(crate) syntax: Option<Syntax>,
     /// The foldable ranges, and which are folded.
     pub(crate) folding: Folding,
+    /// The bracket pairs, from the syntax tree.
+    pub(crate) brackets: BracketState,
 }
 
 impl Editor {
@@ -77,6 +80,7 @@ impl Editor {
             large_text: crate::find::LARGE_TEXT,
             syntax: None,
             folding: Folding::default(),
+            brackets: BracketState::default(),
         }
         .with_folding()
     }
@@ -98,6 +102,7 @@ impl Editor {
     /// Takes new settings. What was detected in the text stays, unless the user changed how to
     /// indent.
     pub fn set_options(&mut self, options: EditorOptions) {
+        let tab_size = self.options.tab_size;
         let indentation = |options: &EditorOptions| {
             (
                 options.detect_indentation,
@@ -131,6 +136,10 @@ impl Editor {
         self.settings = options;
         if refold {
             self.folding_options_changed();
+        }
+        if self.options.tab_size != tab_size {
+            // The guides measure indentation in tabs.
+            self.brackets_indentation_changed();
         }
     }
 
