@@ -101,8 +101,11 @@ pub(crate) fn can_wrap(buffer: &TextBuffer) -> bool {
 }
 
 fn breaks_of(line: &str, options: &WrapOptions) -> Option<LineBreaks> {
-    // Most lines are short ASCII without tabs: no row can be too long.
-    let plain = line.len() <= options.column && line.bytes().all(|b| (b' '..=b'~').contains(&b));
+    // Most lines are short ASCII without tabs: no row can be too long, unless the chars are
+    // measured in the font.
+    let plain = options.widths.is_none()
+        && line.len() <= options.column
+        && line.bytes().all(|b| (b' '..=b'~').contains(&b));
     if plain {
         None
     } else {
