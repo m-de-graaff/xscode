@@ -11,8 +11,8 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt, App, AppContext, BoxShadow, Context, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, StyledText,
-    Subscription, Window, div, point, px, rgba,
+    ParentElement, Render, ScrollEvent, SharedString, StatefulInteractiveElement, Styled,
+    StyledText, Subscription, Window, div, point, px, rgba,
 };
 
 use crate::active_theme;
@@ -94,6 +94,8 @@ pub struct QuickPick {
     active: usize,
     /// The first row in view.
     scroll: usize,
+    /// Pixels the wheel moved that do not make a whole row yet.
+    wheel_rest: f32,
     /// Each opening animates anew.
     pub id: usize,
     _subscriptions: Vec<Subscription>,
@@ -126,6 +128,7 @@ impl QuickPick {
             shown: Vec::new(),
             active: 0,
             scroll: 0,
+            wheel_rest: 0.0,
             id,
             _subscriptions: vec![changed],
         };
@@ -236,6 +239,7 @@ impl QuickPick {
         };
         self.active = 0;
         self.scroll = 0;
+        self.wheel_rest = 0.0;
     }
 
     /// Whether the rows are in the order given: nothing filters them.
@@ -253,6 +257,20 @@ impl QuickPick {
             self.scroll = self.active;
         } else if self.active >= self.scroll + rows {
             self.scroll = self.active + 1 - rows;
+        }
+    }
+
+    /// The wheel scrolls the list by whole rows; the keyboard's row stays.
+    fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let pixels = self.wheel_rest + event.delta.pixel_delta(px(ROW_HEIGHT)).y.as_f32();
+        let rows = (pixels / ROW_HEIGHT).trunc();
+        self.wheel_rest = pixels - rows * ROW_HEIGHT;
+        let last = self.shown.len().saturating_sub(self.rows_in_view());
+        // Up the wheel, toward the first row.
+        let scroll = (self.scroll as f32 - rows).clamp(0.0, last as f32) as usize;
+        if scroll != self.scroll {
+            self.scroll = scroll;
+            cx.notify();
         }
     }
 
@@ -448,6 +466,10 @@ impl Render for QuickPick {
         let list = (!rows.is_empty()).then(|| {
             div()
                 .debug_selector(|| "quick-input-list".into())
+                .on_scroll(cx.listener(|pick, event: &ScrollEvent, _, cx| {
+                    pick.wheel(event, cx);
+                    cx.stop_propagation();
+                }))
                 .flex()
                 .flex_col()
                 .px(px(6.0))
@@ -609,6 +631,36 @@ mod tests {
         assert_eq!(active(cx), Some(0));
         cx.simulate_keystrokes("ctrl-end");
         assert_eq!(active(cx), Some(2));
+    }
+
+    #[gpui::test]
+    fn the_wheel_scrolls_the_rows(cx: &mut TestAppContext) {
+        let labels: Vec<String> = (1..=30).map(|n| format!("row {n}")).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let (pick, cx) = pick(&labels, cx);
+        cx.simulate_resize(gpui::size(px(1200.0), px(800.0)));
+        cx.run_until_parked();
+        let list = cx.debug_bounds("quick-input-list").unwrap();
+        let wheel = |lines: f32, cx: &mut VisualTestContext| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: list.center(),
+                delta: gpui::ScrollDelta::Lines(point(0.0, lines)),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        let first = |cx: &mut VisualTestContext| pick.read_with(cx, |pick, _| pick.scroll);
+        wheel(-3.0, cx);
+        assert_eq!(first(cx), 3);
+        // No further than the last row at the bottom.
+        wheel(-30.0, cx);
+        assert_eq!(first(cx), 10);
+        wheel(5.0, cx);
+        assert_eq!(first(cx), 5);
+        wheel(30.0, cx);
+        assert_eq!(first(cx), 0);
+        // The keyboard's row stays where it was.
+        assert_eq!(pick.read_with(cx, |pick, _| pick.active_item()), Some(0));
     }
 
     #[gpui::test]
