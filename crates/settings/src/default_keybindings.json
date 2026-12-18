@@ -82,6 +82,7 @@
     { "key": "ctrl+shift+f3", "command": "editor.action.previousSelectionMatchFindAction", "when": "editorFocus" },
     { "key": "ctrl+shift+l", "command": "editor.action.selectHighlights", "when": "editorFocus" },
     { "key": "ctrl+h", "command": "editor.action.startFindReplaceAction", "when": "editorFocus || editorIsOpen" },
+    { "key": "alt+z", "command": "editor.action.toggleWordWrap" },
     { "key": "shift+escape", "command": "closeFindWidget", "when": "editorFocus && findWidgetVisible" },
     { "key": "escape", "command": "closeFindWidget", "when": "editorFocus && findWidgetVisible" },
     { "key": "ctrl+alt+enter", "command": "editor.action.replaceAll", "when": "editorFocus && findWidgetVisible" },

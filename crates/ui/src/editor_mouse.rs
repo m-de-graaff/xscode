@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use buffer::Position;
-use editor::{Unit, display_columns, display_offset, drag_scroll_speed};
+use editor::{Unit, ViewRow, display_columns_from, display_offset_from, drag_scroll_speed};
 use gpui::{
     Context, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Task, Window,
     px,
@@ -19,6 +19,8 @@ const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(16);
 /// A place in the text under the mouse.
 pub struct Place {
     pub at: Position,
+    /// At a break of a wrapped line, the place is the end of the row above.
+    row_end: bool,
     /// The line, and how many cells lie to the left. Can lie outside the text.
     cell: (usize, usize),
 }
@@ -41,45 +43,53 @@ impl EditorView {
     /// or end of a line out of view.
     pub fn place_at(&self, pointer: Point<Pixels>, window: &Window) -> Option<Place> {
         let (area, font) = (self.text_area?, self.font.as_ref()?);
-        let buffer = self.editor.buffer();
         let x = f64::from((pointer.x - area.left()).as_f32()) + self.scroll.left();
         let y = f64::from((pointer.y - area.top()).as_f32()) + self.scroll.top();
         let wanted = (y.max(0.0) / f64::from(font.line_height)) as usize + 1;
-        let line = wanted.min(buffer.line_count());
-        let end = buffer.line_max_column(line);
-        let on_line = pointer.y >= area.top() && pointer.y < area.bottom() && wanted == line;
-        let column = if on_line {
-            self.column_at(line, px(x as f32), window)
+        let row_number = wanted.min(self.editor.view_row_count());
+        let row = self.editor.view_row(row_number);
+        let line = row.line;
+        let on_row = pointer.y >= area.top() && pointer.y < area.bottom() && wanted == row_number;
+        let view_column = if on_row {
+            self.column_at(&row, px(x as f32), window)
         } else if pointer.y < area.top() {
-            1
+            row.min_column()
         } else {
-            end
+            row.max_column()
         };
-        // Characters are not always drawn as wide as they count.
-        let cells = if on_line && column < end {
+        let column = row.column(view_column);
+        let row_end =
+            view_column == row.max_column() && column < self.editor.buffer().line_max_column(line);
+        // Characters are not always drawn as wide as they count. Rectangles go by the columns of
+        // whole lines, also where lines wrap.
+        let cells = if on_row && column < row.end_column {
             self.editor.visible_column(line, column)
-        } else {
+        } else if row.start_column == 1 && row.indent == 0 {
             (x.max(0.0) / f64::from(font.char_width)).round() as usize
+        } else {
+            self.editor.visible_column(line, row.end_column)
         };
         Some(Place {
             at: Position::new(line, column),
+            row_end,
             cell: (line, cells),
         })
     }
 
-    /// The column nearest to a distance from the start of a line.
-    fn column_at(&self, line: usize, x: Pixels, window: &Window) -> usize {
+    /// The view column nearest to a distance from the start of a row.
+    fn column_at(&self, row: &ViewRow, x: Pixels, window: &Window) -> usize {
         let tab_size = self.editor.options().tab_size;
-        let Some((text, shaped)) = self.shape_line(line, window) else {
-            return 1;
+        let Some((text, shaped)) = self.shape_row(row, window) else {
+            return row.min_column();
         };
         if x <= px(0.0) {
-            return 1;
+            return row.min_column();
         }
         let offset = shaped.index_for_x(x).unwrap_or(shaped.len());
-        let (before, after) = display_columns(&text, tab_size, offset);
+        let start = row.start_visible;
+        let (before, after) = display_columns_from(&text, tab_size, start, offset);
         let [left, right] = [before, after]
-            .map(|column| shaped.x_for_index(display_offset(&text, tab_size, column)));
+            .map(|column| shaped.x_for_index(display_offset_from(&text, tab_size, start, column)));
         if x - left < right - x { before } else { after }
     }
 
@@ -94,7 +104,7 @@ impl EditorView {
         if self.composing.is_some() {
             return;
         }
-        let Some(Place { at, cell }) = self.place_at(event.position, window) else {
+        let Some(Place { at, row_end, cell }) = self.place_at(event.position, window) else {
             return;
         };
         let Modifiers { alt, shift, .. } = event.modifiers;
@@ -119,6 +129,9 @@ impl EditorView {
             self.editor.toggle_cursor(at, unit);
         } else {
             self.editor.select_at_last(at, unit, shift);
+        }
+        if row_end && !columns {
+            self.editor.keep_at_row_end(at);
         }
         self.selecting = Some(Selecting {
             button: event.button,
@@ -194,7 +207,7 @@ impl EditorView {
         else {
             return;
         };
-        let Some(Place { at, cell }) = self.place_at(pointer, window) else {
+        let Some(Place { at, row_end, cell }) = self.place_at(pointer, window) else {
             return;
         };
         let before = self.editor.selections();
@@ -204,6 +217,9 @@ impl EditorView {
             self.editor.select_at_last(at, unit, true);
         } else {
             self.editor.select_at(at, unit, true);
+        }
+        if row_end && !columns {
+            self.editor.keep_at_row_end(at);
         }
         if self.editor.selections() != before {
             // The mouse is there already, or the text is scrolling towards it.
@@ -343,6 +359,22 @@ mod tests {
             let (line, column) = expected;
             assert_selected(&view, cx, &[sel(line, column, line, column)]);
         }
+    }
+
+    #[gpui::test]
+    fn clicks_in_wrapped_rows_go_to_their_part_of_the_line(cx: &mut TestAppContext) {
+        let (view, cx) = open(&"x".repeat(200), cx);
+        cx.simulate_keystrokes("alt-z");
+        // Rows of 91 columns: the second row starts at column 92.
+        down(cx, at(2, 3), 1, NONE);
+        up(cx, at(2, 3));
+        assert_selected(&view, cx, &[sel(1, 94, 1, 94)]);
+        // After the end of the first row, at 70 + 91 x 8.4 = 834 px, the cursor stays in it.
+        down(cx, point(px(836.0), px(9.0)), 1, NONE);
+        up(cx, point(px(836.0), px(9.0)));
+        assert_selected(&view, cx, &[sel(1, 92, 1, 92)]);
+        let row = cx.update(|_, cx| view.read(cx).editor.view_heads()[0].row);
+        assert_eq!(row, 1);
     }
 
     #[gpui::test]

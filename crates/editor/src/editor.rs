@@ -11,6 +11,9 @@ use crate::edit::EditKind;
 use crate::find::{FindModel, FindState};
 use crate::guess::guess_indentation;
 use crate::multi_cursor::Occurrences;
+use crate::options::WordWrap;
+use crate::view_lines::{Affinity, ViewLines, ViewPosition, ViewRow};
+use crate::wrap::WrapOptions;
 
 /// How many cursor positions [`Editor::cursor_undo`] remembers.
 const CURSOR_UNDO_LIMIT: usize = 50;
@@ -39,6 +42,12 @@ pub struct Editor {
     pub(crate) find_model: Option<FindModel>,
     /// Find is changing the text or the cursors itself.
     pub(crate) find_quiet: bool,
+    /// The rows the lines are drawn in.
+    pub(crate) view: ViewLines,
+    /// Word wrap as Alt+Z set it for this editor, over `editor.wordWrap`.
+    word_wrap_override: Option<WordWrap>,
+    /// Over this many characters, a change of the search waits. Smaller in tests.
+    pub(crate) large_text: usize,
 }
 
 impl Editor {
@@ -57,6 +66,9 @@ impl Editor {
             find: FindState::default(),
             find_model: None,
             find_quiet: false,
+            view: ViewLines::default(),
+            word_wrap_override: None,
+            large_text: crate::find::LARGE_TEXT,
         }
     }
 
@@ -211,6 +223,99 @@ impl Editor {
     }
 
     /// `editor.action.selectAll`.
+    /// `editor.wordWrap`, or what Alt+Z made of it.
+    pub fn word_wrap(&self) -> WordWrap {
+        self.word_wrap_override.unwrap_or(self.options.word_wrap)
+    }
+
+    /// `editor.action.toggleWordWrap`: wraps lines that did not, and the other way round. Again,
+    /// it goes back to the setting. Follows VS Code's `toggleWordWrap.ts`.
+    pub fn toggle_word_wrap(&mut self) {
+        self.word_wrap_override = match self.word_wrap_override {
+            Some(_) => None,
+            None if self.options.word_wrap == WordWrap::Off => Some(WordWrap::On),
+            None => Some(WordWrap::Off),
+        };
+    }
+
+    /// The options to wrap at `column` with, in a font where full-width characters are this many
+    /// times as wide as `n`.
+    pub fn wrap_options(&self, column: usize, full_width_columns: f64) -> WrapOptions {
+        WrapOptions {
+            tab_size: self.tab_size(),
+            full_width_columns,
+            indent: self.options.wrapping_indent,
+            ..WrapOptions::new(column)
+        }
+    }
+
+    /// Wraps long lines with these options, or stops wrapping with `None`. Very large texts do not
+    /// wrap, as in VS Code. Returns whether the rows changed.
+    pub fn set_wrap(&mut self, options: Option<WrapOptions>) -> bool {
+        self.view.set_options(self.model.buffer(), options)
+    }
+
+    /// Whether long lines wrap.
+    pub fn wrapping(&self) -> bool {
+        self.view.options().is_some()
+    }
+
+    /// Whether this text is small enough to wrap.
+    pub fn can_wrap(&self) -> bool {
+        crate::view_lines::can_wrap(self.buffer())
+    }
+
+    /// How many rows the lines take.
+    pub fn view_row_count(&self) -> usize {
+        self.view.row_count(self.buffer())
+    }
+
+    /// A row, from 1.
+    pub fn view_row(&self, row: usize) -> ViewRow {
+        self.view.row(self.buffer(), row)
+    }
+
+    /// The first row of a line.
+    pub fn first_view_row(&self, line: usize) -> usize {
+        self.view.first_row(line)
+    }
+
+    /// The text drawn in a row: its indentation as spaces, then at most `max_chars` of the line.
+    pub fn view_row_text(&self, row: &ViewRow, max_chars: usize) -> String {
+        self.view.row_text(self.buffer(), row, max_chars)
+    }
+
+    /// Where a place of the text is drawn. At a break, `affinity` picks the row.
+    pub fn to_view(&self, at: Position, affinity: Affinity) -> ViewPosition {
+        self.view.to_view(self.buffer(), at, affinity)
+    }
+
+    /// The place of the text at a place in the rows.
+    pub fn to_model(&self, at: ViewPosition) -> Position {
+        self.view.to_model(self.buffer(), at)
+    }
+
+    /// Where each cursor is drawn, the primary first.
+    pub fn view_heads(&self) -> Vec<ViewPosition> {
+        self.cursors
+            .all()
+            .iter()
+            .map(|cursor| self.to_view(cursor.head, head_affinity(cursor)))
+            .collect()
+    }
+
+    /// Shows cursors at `at` at the end of the row before, where a line breaks there: a click
+    /// after the end of a row.
+    pub fn keep_at_row_end(&mut self, at: Position) {
+        let mut cursors = self.cursors.all().to_vec();
+        for cursor in &mut cursors {
+            if cursor.head == at {
+                cursor.row_end = true;
+            }
+        }
+        self.cursors.set(cursors);
+    }
+
     pub fn select_all(&mut self) {
         let buffer = self.model.buffer();
         let last = buffer.line_count();
@@ -255,5 +360,14 @@ pub(crate) fn line_end_or_next(buffer: &TextBuffer, line: usize) -> Position {
         Position::new(line + 1, 1)
     } else {
         Position::new(line, buffer.line_max_column(line))
+    }
+}
+
+/// The row a cursor shows in, where its line breaks at the cursor.
+pub(crate) fn head_affinity(cursor: &Cursor) -> Affinity {
+    if cursor.row_end {
+        Affinity::Left
+    } else {
+        Affinity::Right
     }
 }

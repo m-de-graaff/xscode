@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use buffer::{Position, Range, Selection, TextBuffer};
 use editor::{
-    Editor, EditorLayout, EditorOptions, LayoutInput, LineNumbers, MAX_LINE_CHARS, Scroll,
-    ScrollSize, Scrollbar, display_offset, display_text, visible_lines, wheel_pixels, wheel_scroll,
+    Affinity, Editor, EditorLayout, EditorOptions, LayoutInput, LineNumbers, MAX_LINE_CHARS,
+    Scroll, ScrollSize, Scrollbar, ViewPosition, ViewRow, display_offset_from, display_text_from,
+    visible_lines, wheel_pixels, wheel_scroll,
 };
 use gpui::{
     App, Axis, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase,
@@ -101,6 +102,8 @@ pub struct EditorView {
     pub composing: Option<Composing>,
     /// Scrolls when the text is drawn next: only then are its size and font known.
     reveal: Option<Reveal>,
+    /// Where to scroll after the lines wrapped again, to keep the line at the top.
+    keep_top: Option<f64>,
     focus: FocusHandle,
     /// Whether keys go to this editor: it has the focus, and its window is the active one.
     focused: bool,
@@ -146,6 +149,7 @@ impl EditorView {
             selecting: None,
             composing: None,
             reveal: None,
+            keep_top: None,
             focus: cx.focus_handle(),
             focused: false,
             cursor_visible: true,
@@ -169,13 +173,11 @@ impl EditorView {
             .font
             .get_or_insert_with(|| EditorFont::resolve(&options.font, window))
             .clone();
-        // Cheap: a clone shares the text.
-        let buffer = self.editor.buffer().clone();
         let layout = EditorLayout::compute(LayoutInput {
             width: bounds.size.width.as_f32(),
             glyph_margin_width: font.line_height,
             line_numbers: options.line_numbers != LineNumbers::Off,
-            line_count: buffer.line_count(),
+            line_count: self.editor.buffer().line_count(),
             min_digits: EditorLayout::MIN_DIGITS,
             digit_width: font.digit_width,
             decorations_width: EditorLayout::DECORATIONS_WIDTH,
@@ -188,21 +190,31 @@ impl EditorView {
         self.text_area = Some(content);
         let view_height = f64::from(bounds.size.height.as_f32());
         let line_height = f64::from(font.line_height);
+        self.wrap(&layout, &font);
+        // Cheap: a clone shares the text.
+        let buffer = self.editor.buffer().clone();
+        let row_count = self.editor.view_row_count();
         self.editor
             .set_view_lines((view_height / line_height) as usize);
-        self.resize(&layout, view_height, &font, buffer.line_count());
+        self.resize(&layout, view_height, &font, row_count);
+        if let Some(top) = self.keep_top.take() {
+            self.scroll.scroll_to(self.scroll.left(), top);
+        }
         if let Some(reveal) = self.reveal.take() {
             let width = self.reveal(reveal, window);
             self.max_line_width = self.max_line_width.max(width);
-            self.resize(&layout, view_height, &font, buffer.line_count());
+            self.resize(&layout, view_height, &font, row_count);
             self.scroll_to_reveal(reveal, window);
         }
 
         let text_left = content.left() - px(self.scroll.left() as f32);
         let numbers_left = bounds.left() + px(layout.line_numbers_left);
         let selections = self.editor.selections();
+        let heads = self.editor.view_heads();
         let primary = selections[0].head.line;
         let only_cursors = selections.iter().all(|s| s.range().is_empty());
+        // With wrapping at the edge of the view, all rows of the cursor's line are current.
+        let whole_lines = self.editor.wrapping() && self.editor.word_wrap().at_viewport();
         let mut frame = Frame {
             line_height: px(font.line_height),
             content,
@@ -228,22 +240,38 @@ impl EditorView {
             bars: Vec::new(),
         };
         let mut strips = vec![Vec::new(); selections.len()];
-        let visible = visible_lines(&self.scroll, line_height, buffer.line_count());
+        let visible = visible_lines(&self.scroll, line_height, row_count);
+        let lines_in_view = if visible.is_empty() {
+            1..1
+        } else {
+            let first = self.editor.view_row(visible.start).line;
+            first..self.editor.view_row(visible.end - 1).line + 1
+        };
         // The matches change with the text; search again before they are drawn.
         self.editor.refresh_find();
+        // A range from the row it starts in to the row it ends in.
+        let to_rows = |range: &Range| {
+            let start = self.editor.to_view(range.start, Affinity::Right);
+            (
+                start,
+                self.editor.to_view(range.end, Affinity::Left).max(start),
+            )
+        };
+        let selection_rows: Vec<_> = selections.iter().map(|s| to_rows(&s.range())).collect();
         let highlights = self.editor.find_highlights().unwrap_or_default();
-        let in_view =
-            |range: &&Range| range.end.line >= visible.start && range.start.line < visible.end;
-        let mut find_ranges: Vec<(Range, u32)> = highlights
+        let in_view = |range: &&Range| {
+            range.end.line >= lines_in_view.start && range.start.line < lines_in_view.end
+        };
+        let mut find_ranges: Vec<((ViewPosition, ViewPosition), u32)> = highlights
             .matches
             .iter()
             .filter(in_view)
-            .map(|range| (*range, colors::EDITOR_SEARCH_MATCH))
+            .map(|range| (to_rows(range), colors::EDITOR_SEARCH_MATCH))
             .collect();
         find_ranges.extend(
             highlights
                 .current
-                .map(|range| (range, colors::EDITOR_SEARCH_MATCH_ACTIVE)),
+                .map(|range| (to_rows(&range), colors::EDITOR_SEARCH_MATCH_ACTIVE)),
         );
         let mut find_lines: Vec<(Range, u32)> = highlights
             .scopes
@@ -257,10 +285,13 @@ impl EditorView {
                 .map(|range| (range, colors::EDITOR_CURRENT_LINE)),
         );
         let mut width = 0.0_f64;
-        for line in visible.clone() {
+        for row in visible.clone() {
+            let view_row = self.editor.view_row(row);
+            let line = view_row.line;
             // Subtract as f64: both numbers can be too large for f32, the result is not.
-            let y = bounds.top() + px(((line - 1) as f64 * line_height - self.scroll.top()) as f32);
-            if let Some(number) = line_numbers.at(line, primary, buffer.line_count()) {
+            let y = bounds.top() + px(((row - 1) as f64 * line_height - self.scroll.top()) as f32);
+            let number = line_numbers.at(line, primary, buffer.line_count());
+            if let Some(number) = number.filter(|_| view_row.index == 0) {
                 let color = if line == primary {
                     colors::EDITOR_LINE_NUMBER_ACTIVE
                 } else {
@@ -270,71 +301,74 @@ impl EditorView {
                 let origin = window.pixel_snap_point(point(numbers_left, y));
                 frame.numbers.push((origin, number));
             }
-            // Without a font there is no line, but the font is there by now.
-            let Some((text, shaped)) = self.shape_line(line, window) else {
+            // Without a font there is no row, but the font is there by now.
+            let Some((text, shaped)) = self.shape_row(&view_row, window) else {
                 continue;
             };
             width = width.max(f64::from(shaped.width().as_f32()));
             let origin = window.pixel_snap_point(point(text_left, y));
-            let x = |column| origin.x + shaped.x_for_index(display_offset(&text, tab_size, column));
+            let start = view_row.start_visible;
+            let x = |column| {
+                origin.x + shaped.x_for_index(display_offset_from(&text, tab_size, start, column))
+            };
+            // The line break counts as one character, after the last row of a line.
+            let row_end = if view_row.end_column == buffer.line_max_column(line) {
+                origin.x + shaped.width() + px(font.char_width)
+            } else {
+                origin.x + shaped.width()
+            };
+            let current_row = || {
+                let row = point(content.left(), origin.y);
+                Bounds::new(row, size(content.size.width, frame.line_height))
+            };
             for (index, selection) in selections.iter().enumerate() {
-                let range = selection.range();
-                if selection.head.line == line {
-                    let cursor = cursor_bounds(x(selection.head.column), origin.y, content, &font);
-                    frame.cursors.push(cursor);
-                    if only_cursors {
-                        let row = point(content.left(), origin.y);
-                        let row = Bounds::new(row, size(content.size.width, frame.line_height));
-                        frame.current_lines.push(row);
-                    }
+                let current = if whole_lines {
+                    selection.head.line == line
+                } else {
+                    heads[index].row == row
+                };
+                if only_cursors && current {
+                    frame.current_lines.push(current_row());
                 }
-                if range.is_empty() || !(range.start.line..=range.end.line).contains(&line) {
+                if heads[index].row == row {
+                    let cursor = cursor_bounds(x(heads[index].column), origin.y, content, &font);
+                    frame.cursors.push(cursor);
+                }
+                let (start, end) = selection_rows[index];
+                if selection.range().is_empty() || !(start.row..=end.row).contains(&row) {
                     continue;
                 }
-                let starts_here = line == range.start.line;
-                let ends_here = line == range.end.line;
-                if ends_here && range.end.column == 1 {
+                let (starts_here, ends_here) = (row == start.row, row == end.row);
+                if ends_here && end.column == 1 {
                     continue;
                 }
                 let left = if starts_here {
-                    x(range.start.column)
+                    x(start.column)
                 } else {
                     origin.x
                 };
-                let right = if ends_here {
-                    x(range.end.column)
-                } else {
-                    // The line break counts as one character.
-                    origin.x + shaped.width() + px(font.char_width)
-                };
+                let right = if ends_here { x(end.column) } else { row_end };
                 let top = origin.y;
                 strips[index].push(Strip { top, left, right });
             }
-            let row = |color| {
-                let row = point(content.left(), origin.y);
-                (
-                    Bounds::new(row, size(content.size.width, frame.line_height)),
-                    color,
-                )
-            };
             for (range, color) in &find_lines {
                 if (range.start.line..=range.end.line).contains(&line) {
-                    frame.find_lines.push(row(*color));
+                    frame.find_lines.push((current_row(), *color));
                 }
             }
-            for (range, color) in &find_ranges {
-                if !(range.start.line..=range.end.line).contains(&line) {
+            for ((start, end), color) in &find_ranges {
+                if !(start.row..=end.row).contains(&row) {
                     continue;
                 }
-                let left = if line == range.start.line {
-                    x(range.start.column)
+                let left = if row == start.row {
+                    x(start.column)
                 } else {
                     origin.x
                 };
-                let right = if line == range.end.line {
-                    x(range.end.column)
+                let right = if row == end.row {
+                    x(end.column)
                 } else {
-                    origin.x + shaped.width() + px(font.char_width)
+                    row_end
                 };
                 // An empty match, such as one of `^`, shows as a thin line.
                 let width = (right - left).max(px(2.0));
@@ -342,10 +376,14 @@ impl EditorView {
                 frame.find_matches.push((bounds, *color));
             }
             if let Some(Composing { before, after }) = self.composing
-                && line == primary
+                && heads[0].row == row
             {
                 let column = selections[0].head.column;
-                let (left, right) = (x(column.saturating_sub(before).max(1)), x(column + after));
+                let view_column = |column| view_row.view_column(column);
+                let (left, right) = (
+                    x(view_column(column.saturating_sub(before).max(1))),
+                    x(view_column(column + after)),
+                );
                 let top = origin.y + frame.line_height - px(1.0);
                 let underline = Bounds::new(point(left, top), size(right - left, px(1.0)));
                 frame.composing = Some(underline);
@@ -361,33 +399,62 @@ impl EditorView {
             frame.selections.extend(quads);
         }
         // With the whole text in view, its width is known again.
-        self.max_line_width = if visible == (1..buffer.line_count() + 1) {
+        self.max_line_width = if visible == (1..row_count + 1) {
             width
         } else {
             self.max_line_width.max(width)
         };
         // Again, now that the width of these lines is known.
-        self.resize(&layout, view_height, &font, buffer.line_count());
+        self.resize(&layout, view_height, &font, row_count);
         frame.bars = self.bars(content, window);
         frame
     }
 
-    /// A line as it is drawn, and the part of its text that is.
-    pub fn shape_line(&self, line: usize, window: &Window) -> Option<(String, ShapedLine)> {
-        let font = self.font.as_ref()?;
-        // One more than is drawn, so the cut shows.
-        let text = self.editor.buffer().line_prefix(line, MAX_LINE_CHARS + 1);
-        let display = display_text(&text, self.editor.options().tab_size);
-        let shaped = shape(display, font, colors::EDITOR_FG, window);
-        Some((text.into(), shaped))
+    /// Wraps the lines for the width of the view, as `editor.wordWrap` says. The line at the top
+    /// stays there.
+    fn wrap(&mut self, layout: &EditorLayout, font: &EditorFont) {
+        let char_width = f64::from(font.char_width);
+        let column = self.editor.word_wrap().column(
+            self.editor.options().word_wrap_column,
+            f64::from(layout.content_width),
+            VERTICAL_SCROLLBAR_WIDTH,
+            char_width,
+        );
+        let full_width = f64::from(font.full_width_char_width) / char_width;
+        let options = column.map(|column| self.editor.wrap_options(column, full_width));
+        let line_height = f64::from(font.line_height);
+        let top_row = (self.scroll.top() / line_height) as usize + 1;
+        let top = self.editor.to_model(ViewPosition {
+            row: top_row,
+            column: 1,
+        });
+        let below_top = self.scroll.top() - (top_row - 1) as f64 * line_height;
+        if self.editor.set_wrap(options) {
+            self.max_line_width = 0.0;
+            let row = self.editor.to_view(top, Affinity::Right).row;
+            self.keep_top = Some((row - 1) as f64 * line_height + below_top);
+        }
     }
 
-    /// How far a place is from the start of its line, and the width of that line.
-    fn x_at(&self, at: Position, window: &Window) -> (f64, f64) {
-        let Some((text, shaped)) = self.shape_line(at.line, window) else {
+    /// A row as it is drawn, and the part of its text that is: the indentation of a wrapped row
+    /// as spaces, and the part of the line in the row.
+    pub fn shape_row(&self, row: &ViewRow, window: &Window) -> Option<(String, ShapedLine)> {
+        let font = self.font.as_ref()?;
+        // One more than is drawn, so the cut shows.
+        let text = self.editor.view_row_text(row, MAX_LINE_CHARS + 1);
+        let display = display_text_from(&text, self.editor.options().tab_size, row.start_visible);
+        let shaped = shape(display, font, colors::EDITOR_FG, window);
+        Some((text, shaped))
+    }
+
+    /// How far a place in the rows is from the start of its row, and the width of that row.
+    fn x_at(&self, at: ViewPosition, window: &Window) -> (f64, f64) {
+        let row = self.editor.view_row(at.row);
+        let Some((text, shaped)) = self.shape_row(&row, window) else {
             return (0.0, 0.0);
         };
-        let offset = display_offset(&text, self.editor.options().tab_size, at.column);
+        let tab_size = self.editor.options().tab_size;
+        let offset = display_offset_from(&text, tab_size, row.start_visible, at.column);
         let x = shaped.x_for_index(offset);
         (f64::from(x.as_f32()), f64::from(shaped.width().as_f32()))
     }
@@ -395,8 +462,14 @@ impl EditorView {
     /// The top left corner of a place in the window, and the line height.
     pub fn point_at(&self, at: Position, window: &Window) -> Option<(Point<Pixels>, Pixels)> {
         let (area, font) = (self.text_area?, self.font.as_ref()?);
+        // The primary cursor can show at the end of the row before.
+        let at = if at == self.editor.primary().head {
+            self.editor.view_heads()[0]
+        } else {
+            self.editor.to_view(at, Affinity::Right)
+        };
         let x = self.x_at(at, window).0 - self.scroll.left();
-        let y = (at.line - 1) as f64 * f64::from(font.line_height) - self.scroll.top();
+        let y = (at.row - 1) as f64 * f64::from(font.line_height) - self.scroll.top();
         let origin = area.origin + point(px(x as f32), px(y as f32));
         Some((origin, px(font.line_height)))
     }
@@ -455,23 +528,27 @@ impl EditorView {
         });
     }
 
-    /// The places that must come into view: from the first to the last.
-    fn revealed(&self, reveal: Reveal) -> Option<(Position, Position)> {
+    /// The places that must come into view, in rows: from the first to the last.
+    fn revealed(&self, reveal: Reveal) -> Option<(ViewPosition, ViewPosition)> {
         let selections = self.editor.selections();
         let ends = |selection: &Selection| {
             let range = selection.range();
-            (range.start, range.end)
+            let start = self.editor.to_view(range.start, Affinity::Right);
+            (
+                start,
+                self.editor.to_view(range.end, Affinity::Left).max(start),
+            )
         };
         match reveal {
             Reveal::Nothing => None,
             Reveal::All | Reveal::Minimal | Reveal::MinimalVertical if selections.len() == 1 => {
-                let head = selections[0].head;
+                let head = self.editor.view_heads()[0];
                 Some((head, head))
             }
             Reveal::All | Reveal::Minimal | Reveal::MinimalVertical => {
-                let starts = selections.iter().map(|selection| ends(selection).0);
-                let last = selections.iter().map(|selection| ends(selection).1);
-                starts.min().zip(last.max())
+                let all: Vec<_> = selections.iter().map(ends).collect();
+                let first = all.iter().map(|(start, _)| *start).min();
+                first.zip(all.iter().map(|(_, end)| *end).max())
             }
             Reveal::Top => selections.iter().map(ends).min(),
             Reveal::Bottom => selections.iter().map(ends).max(),
@@ -479,10 +556,15 @@ impl EditorView {
         }
     }
 
-    /// The width of the line that must come into view, so that there is room to scroll there.
+    /// The width of the row that must come into view, so that there is room to scroll there.
     fn reveal(&self, reveal: Reveal, window: &Window) -> f64 {
         let last = self.revealed(reveal).map(|(_, last)| last);
         last.map_or(0.0, |last| self.x_at(last, window).1)
+    }
+
+    /// Whether lines wrap at the edge of the view, so that nothing scrolls sideways.
+    fn wraps_at_viewport(&self) -> bool {
+        self.editor.wrapping() && self.editor.word_wrap().at_viewport()
     }
 
     /// Scrolls as little as needed. Follows `_computeScrollTopToRevealRange` and
@@ -498,8 +580,8 @@ impl EditorView {
             Reveal::Minimal | Reveal::MinimalVertical => 0,
             _ => 1,
         };
-        let start = (first.line - 1) as f64 * line_height;
-        let end = (last.line + below) as f64 * line_height;
+        let start = (first.row - 1) as f64 * line_height;
+        let end = (last.row + below) as f64 * line_height;
         let (mut left, mut top) = (self.scroll.left(), self.scroll.top());
         let in_view = start >= top && end <= top + size.view_height;
         if reveal == Reveal::LastInCenter && !in_view {
@@ -507,7 +589,8 @@ impl EditorView {
         } else if first == last || end - start <= size.view_height {
             top = editor::reveal(top, size.view_height, start..end);
         }
-        if first.line == last.line && reveal != Reveal::MinimalVertical {
+        let sideways = reveal != Reveal::MinimalVertical && !self.wraps_at_viewport();
+        if first.row == last.row && sideways {
             let view = size.view_width - VERTICAL_SCROLLBAR_WIDTH;
             let start = (self.x_at(first, window).0 - REVEAL_LEFT).max(0.0);
             let end = self.x_at(last, window).0 + REVEAL_RIGHT;
@@ -642,13 +725,18 @@ impl EditorView {
         layout: &EditorLayout,
         view_height: f64,
         font: &EditorFont,
-        line_count: usize,
+        row_count: usize,
     ) {
         let line_height = f64::from(font.line_height);
         let view_width = f64::from(layout.content_width);
-        let content_width = self.max_line_width
-            + SCROLL_BEYOND_LAST_COLUMN * f64::from(font.char_width)
-            + VERTICAL_SCROLLBAR_WIDTH;
+        // `_computeContentWidth` in VS Code's `viewLayout.ts`.
+        let content_width = if self.wraps_at_viewport() {
+            self.max_line_width
+        } else {
+            self.max_line_width
+                + SCROLL_BEYOND_LAST_COLUMN * f64::from(font.char_width)
+                + VERTICAL_SCROLLBAR_WIDTH
+        };
         let below_last_line = if self.editor.options().scroll_beyond_last_line {
             (view_height - line_height).max(0.0)
         } else if content_width > view_width {
@@ -660,7 +748,7 @@ impl EditorView {
             view_width,
             view_height,
             content_width,
-            content_height: line_count as f64 * line_height + below_last_line,
+            content_height: row_count as f64 * line_height + below_last_line,
         });
     }
 }
@@ -1020,6 +1108,30 @@ pub mod tests {
         let (view, cx) = open(&ten_thousand_lines(), cx);
         wheel(cx, 0.0, -1e5, Modifiers::default());
         assert_eq!(scroll(&view, cx).top(), 9_999.0 * 19.0);
+    }
+
+    #[gpui::test]
+    fn alt_z_wraps_long_lines_at_the_edge_of_the_view(cx: &mut TestAppContext) {
+        let (view, cx) = open(&"x".repeat(200), cx);
+        cx.simulate_keystrokes("alt-z");
+        // 852 - 19 - numbers 3 x 8.4 = 25 - 26 = 782 px of text, (782 - 14 - 2) / 8.4: 91
+        // columns, so rows of 91, 91 and 18.
+        let rows = cx.update(|_, cx| view.read(cx).editor.view_row_count());
+        assert_eq!(rows, 3);
+        let size = scroll(&view, cx).size();
+        assert_eq!(size.content_height, 3.0 * 19.0 + 477.0 - 19.0);
+        wheel(cx, -3.0, 0.0, Modifiers::default());
+        assert_eq!(scroll(&view, cx).left(), 0.0);
+        // End goes to the end of the row, and the cursor stays in it.
+        cx.simulate_keystrokes("end");
+        let (head, row) = cx.update(|_, cx| {
+            let editor = &view.read(cx).editor;
+            (editor.primary().head, editor.view_heads()[0].row)
+        });
+        assert_eq!((head, row), (Position::new(1, 92), 1));
+        cx.simulate_keystrokes("alt-z");
+        let rows = cx.update(|_, cx| view.read(cx).editor.view_row_count());
+        assert_eq!(rows, 1);
     }
 
     #[gpui::test]

@@ -2,6 +2,8 @@
 //! `src/vs/editor/common/config/fontInfo.ts` and `editorOptions.ts`. The `settings` crate
 //! reads them from `settings.json`.
 
+use crate::wrap::WrappingIndent;
+
 const DEFAULT_FAMILIES: [&str; 2] = ["Consolas", "Courier New"];
 const DEFAULT_FONT_SIZE: f32 = 14.0;
 const GOLDEN_LINE_HEIGHT_RATIO: f32 = 1.35;
@@ -58,6 +60,12 @@ pub struct EditorOptions {
     /// `editor.multiCursorPaste` is `spread`: one line per cursor when the numbers match.
     pub spread_paste: bool,
     pub scroll_beyond_last_line: bool,
+    /// `editor.wordWrap`.
+    pub word_wrap: WordWrap,
+    /// `editor.wordWrapColumn`: where lines wrap with `wordWrapColumn` and `bounded`.
+    pub word_wrap_column: usize,
+    /// `editor.wrappingIndent`.
+    pub wrapping_indent: WrappingIndent,
     /// `editor.find.*`.
     pub find: FindOptions,
 }
@@ -77,7 +85,50 @@ impl Default for EditorOptions {
             empty_selection_clipboard: true,
             spread_paste: true,
             scroll_beyond_last_line: true,
+            word_wrap: WordWrap::Off,
+            word_wrap_column: 80,
+            wrapping_indent: WrappingIndent::Same,
             find: FindOptions::default(),
+        }
+    }
+}
+
+/// `editor.wordWrap`: where long lines wrap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordWrap {
+    /// They do not.
+    Off,
+    /// At the edge of the view.
+    On,
+    /// At `editor.wordWrapColumn`.
+    WordWrapColumn,
+    /// At the edge of the view or `editor.wordWrapColumn`, whichever comes first.
+    Bounded,
+}
+
+impl WordWrap {
+    /// Whether lines wrap at the edge of the view: `isViewportWrapping`.
+    pub fn at_viewport(self) -> bool {
+        matches!(self, Self::On | Self::Bounded)
+    }
+
+    /// The column lines wrap at, in a view this many pixels wide, or `None` when they do not.
+    /// Follows `computeLayout` in VS Code's `editorOptions.ts`, without the minimap and the word
+    /// wrap indicator: two pixels stay free for the cursor.
+    pub fn column(
+        self,
+        word_wrap_column: usize,
+        content_width: f64,
+        scrollbar_width: f64,
+        char_width: f64,
+    ) -> Option<usize> {
+        let viewport = ((content_width - scrollbar_width - 2.0) / char_width).floor();
+        let viewport = viewport.max(1.0) as usize;
+        match self {
+            Self::Off => None,
+            Self::On => Some(viewport),
+            Self::WordWrapColumn => Some(word_wrap_column),
+            Self::Bounded => Some(viewport.min(word_wrap_column)),
         }
     }
 }
@@ -267,5 +318,18 @@ mod tests {
         assert_eq!(numbers(LineNumbers::Relative), [1, 9, 1, 2, 3].map(Some));
         let interval = [None, Some(9), Some(10), None, Some(12)];
         assert_eq!(numbers(LineNumbers::Interval), interval);
+    }
+
+    #[test]
+    fn lines_wrap_at_the_view_or_the_column() {
+        // 7 pixels per character, 14 for the scrollbar, 2 for the cursor: 100 columns.
+        let width = 7.0 * 100.0 + 16.0;
+        let column = |wrap: WordWrap, at| wrap.column(at, width, 14.0, 7.0);
+        assert_eq!(column(WordWrap::Off, 80), None);
+        assert_eq!(column(WordWrap::On, 80), Some(100));
+        assert_eq!(column(WordWrap::WordWrapColumn, 120), Some(120));
+        assert_eq!(column(WordWrap::Bounded, 80), Some(80));
+        assert_eq!(column(WordWrap::Bounded, 120), Some(100));
+        assert_eq!(WordWrap::On.column(80, 0.0, 14.0, 7.0), Some(1));
     }
 }

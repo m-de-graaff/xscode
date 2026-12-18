@@ -22,20 +22,26 @@ mod scroll;
 mod scrollbar;
 mod search;
 mod typing;
+mod view_lines;
 mod words;
+mod wrap;
 
 pub use clipboard::Clip;
 pub use cursor::Unit;
-pub use display::{MAX_LINE_CHARS, display_columns, display_offset, display_text};
+pub use display::{
+    MAX_LINE_CHARS, display_columns, display_columns_from, display_offset, display_offset_from,
+    display_text, display_text_from,
+};
 pub use editor::Editor;
 pub use find::{
     FindArgs, FindChange, FindFocus, FindHighlights, FindStart, FindState, FindToggle,
-    MATCHES_LIMIT, Seed,
+    MATCHES_LIMIT, RESEARCH_DELAY, Seed,
 };
 pub use layout::{EditorLayout, LayoutInput};
 pub use motion::Motion;
 pub use options::{
     AutoFindInSelection, EditorOptions, FindOptions, FontOptions, LineNumbers, SeedSearchString,
+    WordWrap,
 };
 pub use replace::{ReplacePattern, ReplacePiece, with_case_preserved};
 pub use scroll::{
@@ -46,4 +52,6 @@ pub use search::{
     FindMatch, SearchData, SearchParams, escape_regex, find_matches, find_next_match,
     find_previous_match, is_multiline_regex_source, is_valid_match,
 };
+pub use view_lines::{Affinity, ViewPosition, ViewRow};
 pub use words::WordStop;
+pub use wrap::{BREAK_AFTER, BREAK_BEFORE, LineBreaks, WrapOptions, WrappingIndent, line_breaks};

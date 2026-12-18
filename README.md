@@ -36,8 +36,9 @@ only draws.
 - Editing with VS Code's keys and mouse: several cursors, rectangles, words, clipboard, undo
 - VS Code's `settings.json` and `keybindings.json` for what is built so far (Ctrl+, and Ctrl+K Ctrl+S open them)
 - Find and replace in the file with VS Code's widget and keys (Ctrl+F, Ctrl+H), with regular expressions, case, whole word and Find in Selection
+- Word wrap as in VS Code (`editor.wordWrap`, `wordWrapColumn`, `wrappingIndent`, Alt+Z), and files of 100 MB that open, scroll and search without stalling
 
-**Next:** word wrap and large files. See the [roadmap](#roadmap).
+**Next:** auto-save and backups. See the [roadmap](#roadmap).
 
 ## Build and run
 
@@ -72,12 +73,12 @@ Measured with this repo open and one source file showing:
 
 | | VS Code 1.150.0 | Target | XSCode today |
 | --- | ---: | ---: | ---: |
-| Startup to window | 7728 ms | ≤ 3860 ms | 520 ms |
+| Startup to window | 7728 ms | ≤ 3860 ms | 652 ms |
 | Idle memory | 1118 MiB | ≤ 279 MiB | 68 MiB |
-| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.21 |
+| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.36 |
 
 **This is not a like-for-like comparison.** XSCode does very little of what VS Code does, so its
-numbers will rise as features land. The table shows how much room is left. The VS Code figures
+numbers will rise as features land. With a 100 MB file open: 794 ms to the window, 177 MiB idle. The table shows how much room is left. The VS Code figures
 are also rough: they come from a shortened run with other programs open.
 
 Scrolling through 10,000 lines at 60 Hz had a median frame of 16.6 ms, with 0 of 601 frames late.
@@ -120,7 +121,7 @@ flowchart LR
 | --- | --- | --- |
 | [`app`](crates/app) | The Windows program | Working |
 | [`ui`](crates/ui) | Window, drawing and input, on GPUI | Working |
-| [`editor`](crates/editor) | Cursors, typing, clipboard, find and replace, settings, layout and scrolling rules; later word wrap | Working |
+| [`editor`](crates/editor) | Cursors, typing, clipboard, find and replace, word wrap, settings, layout and scrolling rules | Working |
 | [`buffer`](crates/buffer) | Text in a rope, edits, undo and redo | Working |
 | [`encoding`](crates/encoding) | Bytes of a file to text and back, and guessing the encoding | Working |
 | [`backend`](crates/backend) | Reading and writing files; later everything that touches a project, local or remote | Local files |
@@ -139,7 +140,7 @@ has the details.
 | | Milestone | State |
 | --- | --- | --- |
 | M0 | Setup, CI and VS Code baselines | Done |
-| M1 | Foundation: editing, files, settings, find and replace, auto-save | In progress: 7 of 9 phases done |
+| M1 | Foundation: editing, files, settings, find and replace, auto-save | In progress: 8 of 9 phases done |
 | M2 | Syntax highlighting, folding, VS Code color and icon themes | |
 | M3 | Workbench: explorer, tabs, splits, command palette, search | |
 | M4 | WSL agent | |

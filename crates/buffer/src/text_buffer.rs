@@ -134,6 +134,26 @@ impl TextBuffer {
         self.rope.slice(start..start + self.line_len(line)).into()
     }
 
+    /// The lines from `line` on, in order and without their line breaks. Much faster than
+    /// [`TextBuffer::line`] for each of many lines in a row.
+    ///
+    /// # Panics
+    /// When there is no such line. Lines start at 1.
+    pub fn lines_from(&self, line: usize) -> impl Iterator<Item = Cow<'_, str>> {
+        assert!(line >= 1 && line <= self.line_count(), "no line {line}");
+        let (chunks, byte, _, _) = self.rope.chunks_at_line_break(line - 1);
+        // `chunks_at_line_break` starts at the chunk that holds the line start.
+        let first = self.rope.line_to_byte(line - 1) - byte;
+        Lines {
+            chunks,
+            current: "",
+            skip: first,
+            pending: None,
+            after_cr: false,
+            done: false,
+        }
+    }
+
     /// The first `max_chars` chars of a line without its line break, or the whole line when it is
     /// shorter. For a very long line this copies only what is asked for.
     ///
@@ -236,6 +256,78 @@ impl TextBuffer {
 
     fn line_start(&self, line: usize) -> usize {
         self.rope.line_to_char(line - 1)
+    }
+}
+
+/// The lines of a rope from one on, found by scanning its chunks once.
+struct Lines<'a> {
+    chunks: ropey::iter::Chunks<'a>,
+    /// What is left of the chunk being scanned.
+    current: &'a str,
+    /// Bytes of the first chunk before the first line.
+    skip: usize,
+    /// The start of a line that began in an earlier chunk.
+    pending: Option<String>,
+    /// The last chunk ended in `\r`: a `\n` at the start of the next one belongs to it.
+    after_cr: bool,
+    done: bool,
+}
+
+impl<'a> Iterator for Lines<'a> {
+    type Item = Cow<'a, str>;
+
+    fn next(&mut self) -> Option<Cow<'a, str>> {
+        if self.done {
+            return None;
+        }
+        loop {
+            if self.current.is_empty() {
+                match self.chunks.next() {
+                    Some(chunk) => {
+                        let skip = std::mem::take(&mut self.skip);
+                        self.current = &chunk[skip..];
+                        if self.after_cr {
+                            self.after_cr = false;
+                            if let Some(rest) = self.current.strip_prefix('\n') {
+                                self.current = rest;
+                            }
+                        }
+                        continue;
+                    }
+                    None => {
+                        self.done = true;
+                        return Some(self.pending.take().map_or(Cow::Borrowed(""), Cow::Owned));
+                    }
+                }
+            }
+            let text = self.current;
+            match text.find(['\n', '\r']) {
+                Some(at) => {
+                    let line = &text[..at];
+                    let is_cr = text.as_bytes()[at] == b'\r';
+                    let mut rest = &text[at + 1..];
+                    if is_cr {
+                        if let Some(after) = rest.strip_prefix('\n') {
+                            rest = after;
+                        } else if rest.is_empty() {
+                            self.after_cr = true;
+                        }
+                    }
+                    self.current = rest;
+                    return Some(match self.pending.take() {
+                        Some(mut start) => {
+                            start.push_str(line);
+                            Cow::Owned(start)
+                        }
+                        None => Cow::Borrowed(line),
+                    });
+                }
+                None => {
+                    self.pending.get_or_insert_with(String::new).push_str(text);
+                    self.current = "";
+                }
+            }
+        }
     }
 }
 

@@ -317,11 +317,11 @@ fn matches_line_by_line(
     limit: usize,
 ) -> Vec<FindMatch> {
     let mut found = Vec::new();
-    for line in range.start.line..=range.end.line {
+    let lines = buffer.lines_from(range.start.line);
+    for (line, content) in (range.start.line..=range.end.line).zip(lines) {
         if found.len() >= limit {
             break;
         }
-        let content = buffer.line(line);
         let to = if line == range.end.line {
             byte_at(&content, range.end.column)
         } else {

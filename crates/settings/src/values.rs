@@ -3,7 +3,9 @@
 //! `src/vs/editor/common/services/modelService.ts`.
 
 use buffer::Eol;
-use editor::{AutoFindInSelection, EditorOptions, LineNumbers, SeedSearchString};
+use editor::{
+    AutoFindInSelection, EditorOptions, LineNumbers, SeedSearchString, WordWrap, WrappingIndent,
+};
 use serde_json::{Map, Value};
 
 use crate::json;
@@ -89,6 +91,34 @@ impl Settings {
                 _ => {}
             },
             "editor.scrollBeyondLastLine" => set(&mut editor.scroll_beyond_last_line, flag(value)),
+            "editor.wordWrap" => {
+                let wrap = match value {
+                    Value::Bool(true) => Some(WordWrap::On),
+                    Value::Bool(false) => Some(WordWrap::Off),
+                    _ => match value.as_str() {
+                        Some("off") => Some(WordWrap::Off),
+                        Some("on") => Some(WordWrap::On),
+                        Some("wordWrapColumn") => Some(WordWrap::WordWrapColumn),
+                        Some("bounded") => Some(WordWrap::Bounded),
+                        _ => None,
+                    },
+                };
+                set(&mut editor.word_wrap, wrap);
+            }
+            "editor.wordWrapColumn" => set(
+                &mut editor.word_wrap_column,
+                number(value).map(|column| column.clamp(1.0, 1e9) as usize),
+            ),
+            "editor.wrappingIndent" => {
+                let indent = match value.as_str() {
+                    Some("none") => Some(WrappingIndent::None),
+                    Some("same") => Some(WrappingIndent::Same),
+                    Some("indent") => Some(WrappingIndent::Indent),
+                    Some("deepIndent") => Some(WrappingIndent::DeepIndent),
+                    _ => None,
+                };
+                set(&mut editor.wrapping_indent, indent);
+            }
             "editor.find.cursorMoveOnType" => {
                 set(&mut editor.find.cursor_move_on_type, flag(value))
             }
@@ -201,6 +231,9 @@ mod tests {
             "editor.emptySelectionClipboard": false,
             "editor.multiCursorPaste": "full",
             "editor.scrollBeyondLastLine": false,
+            "editor.wordWrap": "bounded",
+            "editor.wordWrapColumn": 100,
+            "editor.wrappingIndent": "deepIndent",
             "editor.find.cursorMoveOnType": false,
             "editor.find.findOnType": false,
             "editor.find.seedSearchStringFromSelection": "selection",
@@ -229,6 +262,9 @@ mod tests {
                 empty_selection_clipboard: false,
                 spread_paste: false,
                 scroll_beyond_last_line: false,
+                word_wrap: WordWrap::Bounded,
+                word_wrap_column: 100,
+                wrapping_indent: WrappingIndent::DeepIndent,
                 find: FindOptions {
                     cursor_move_on_type: false,
                     find_on_type: false,

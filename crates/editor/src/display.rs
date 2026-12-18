@@ -11,8 +11,14 @@ pub const MAX_LINE_CHARS: usize = 10_000;
 /// The text to draw for a line: tabs as spaces, control characters visible, and cut with `…` when
 /// it is very long. The result has no line breaks or control characters.
 pub fn display_text(line: &str, tab_size: usize) -> String {
+    display_text_from(line, tab_size, 0)
+}
+
+/// `display_text` for text that starts at visible column `start`, such as a wrapped row: its tabs
+/// reach the tab stops of the whole line.
+pub fn display_text_from(line: &str, tab_size: usize, start: usize) -> String {
     let mut text = String::with_capacity(line.len());
-    let mut visible = 0;
+    let mut visible = start;
     for (index, c) in line.chars().enumerate() {
         if index == MAX_LINE_CHARS {
             text.push('…');
@@ -63,15 +69,30 @@ fn push_char(text: &mut String, c: char, visible: usize, tab_size: usize) -> usi
 
 /// Where a column starts in the display text, in bytes. Columns that are cut off start at the `…`.
 pub fn display_offset(line: &str, tab_size: usize, column: usize) -> usize {
+    display_offset_from(line, tab_size, 0, column)
+}
+
+/// `display_offset` for text that starts at visible column `start`.
+pub fn display_offset_from(line: &str, tab_size: usize, start: usize, column: usize) -> usize {
     let column = column.min(MAX_LINE_CHARS + 1);
-    display_text(&line[..byte_at(line, column)], tab_size).len()
+    display_text_from(&line[..byte_at(line, column)], tab_size, start).len()
 }
 
 /// The columns before and after the character that is drawn at a byte of the display text. Behind
 /// the text both are the end of the line.
 pub fn display_columns(line: &str, tab_size: usize, offset: usize) -> (usize, usize) {
+    display_columns_from(line, tab_size, 0, offset)
+}
+
+/// `display_columns` for text that starts at visible column `start`.
+pub fn display_columns_from(
+    line: &str,
+    tab_size: usize,
+    start: usize,
+    offset: usize,
+) -> (usize, usize) {
     let mut text = String::new();
-    let (mut visible, mut column) = (0, 1);
+    let (mut visible, mut column) = (start, 1);
     for c in line.chars().take(MAX_LINE_CHARS) {
         visible += push_char(&mut text, c, visible, tab_size.max(1));
         if text.len() > offset {
@@ -93,6 +114,18 @@ mod tests {
         assert_eq!(display_text("ab\tx", 4), "ab  x");
         assert_eq!(display_text("abcd\tx", 4), "abcd    x");
         assert_eq!(display_text("a\tx", 2), "a x");
+    }
+
+    #[test]
+    fn tabs_of_a_wrapped_row_reach_the_tab_stops_of_its_line() {
+        // A row that starts at visible column 6 of its line, after 2 columns of indentation.
+        assert_eq!(
+            display_text_from("  \tx", 4, 6),
+            "  \u{20}\u{20}\u{20}\u{20}x"
+        );
+        assert_eq!(display_text_from("  a\tx", 4, 6), "  a   x");
+        assert_eq!(display_offset_from("  a\tx", 4, 6, 5), 6);
+        assert_eq!(display_columns_from("  a\tx", 4, 6, 5), (4, 5));
     }
 
     #[test]

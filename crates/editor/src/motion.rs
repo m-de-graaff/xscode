@@ -6,6 +6,8 @@ use buffer::{Position, TextBuffer};
 use crate::Editor;
 use crate::columns::{column_at_visible, next_grapheme, previous_grapheme, visible_column};
 use crate::cursor::Cursor;
+use crate::editor::head_affinity;
+use crate::view_lines::{Affinity, ViewRow};
 use crate::words::{word_end_left, word_end_right, word_start_left, word_start_right};
 
 /// Where the cursors go. The VS Code command is in the comment; with `select` it is that name plus
@@ -67,16 +69,13 @@ impl Editor {
                 (true, false) => range.start,
                 (true, true) => range.end,
             };
-            let (to, leftover) = vertical(
-                buffer,
-                self.tab_size(),
-                from,
-                cursor.leftover,
-                down,
-                count,
-                true,
-            );
-            cursor.moved(select, to, leftover)
+            let row_end = cursor.row_end && from == head;
+            let (to, leftover, row_end) =
+                self.vertical_rows(from, row_end, cursor.leftover, down, count, true);
+            Cursor {
+                row_end,
+                ..cursor.moved(select, to, leftover)
+            }
         };
         let separators = &self.options().word_separators;
         let to = match motion {
@@ -88,6 +87,7 @@ impl Editor {
             Motion::Down => return vertical_move(true, 1),
             Motion::PageUp => return vertical_move(false, self.page_lines),
             Motion::PageDown => return vertical_move(true, self.page_lines),
+            Motion::LineStart if let Some(to) = self.row_start(&cursor) => to,
             Motion::LineStart => {
                 let text_start = buffer.first_non_whitespace_column(head.line).unwrap_or(1);
                 let column = if head.column == text_start {
@@ -96,6 +96,12 @@ impl Editor {
                     text_start
                 };
                 Position::new(head.line, column)
+            }
+            Motion::LineEnd if let Some(to) = self.row_end(&cursor) => {
+                return Cursor {
+                    row_end: true,
+                    ..cursor.moved(select, to, 0)
+                };
             }
             Motion::LineEnd => Position::new(head.line, buffer.line_max_column(head.line)),
             Motion::Top => Position::new(1, 1),
@@ -114,6 +120,101 @@ impl Editor {
             Motion::WordStartRight => word_start_right(buffer, separators, head),
         };
         cursor.moved(select, to, 0)
+    }
+}
+
+impl Editor {
+    /// `count` rows up or down, as [`vertical`] does for lines, and whether the cursor shows at
+    /// the end of its row. Follows `MoveOperations.up` and `down`, which move in rows.
+    pub(crate) fn vertical_rows(
+        &self,
+        from: Position,
+        row_end: bool,
+        leftover: isize,
+        down: bool,
+        count: usize,
+        to_edge: bool,
+    ) -> (Position, isize, bool) {
+        let (buffer, tab_size) = (self.buffer(), self.tab_size());
+        if !self.wrapping() {
+            let (to, leftover) = vertical(buffer, tab_size, from, leftover, down, count, to_edge);
+            return (to, leftover, false);
+        }
+        let text = |row: &ViewRow| self.view_row_text(row, usize::MAX);
+        let visible =
+            |row: &ViewRow, column| visible_column(&text(row), row.view_column(column), tab_size);
+        let affinity = if row_end {
+            Affinity::Left
+        } else {
+            Affinity::Right
+        };
+        let here = self.to_view(from, affinity);
+        let wanted = visible(&self.view_row(here.row), from.column).saturating_add_signed(leftover);
+        let rows = self.view_row_count();
+        let target = if down {
+            Some(here.row + count).filter(|row| *row <= rows)
+        } else {
+            here.row.checked_sub(count).filter(|row| *row >= 1)
+        };
+        let last = buffer.line_count();
+        let edge = if down {
+            Position::new(last, buffer.line_max_column(last))
+        } else {
+            Position::new(1, 1)
+        };
+        let (to, row) = match target {
+            Some(target) => {
+                let row = self.view_row(target);
+                let column = column_at_visible(&text(&row), wanted, tab_size);
+                let column = column.clamp(row.min_column(), row.max_column());
+                (Position::new(row.line, row.column(column)), row)
+            }
+            None if to_edge => (edge, self.view.row_at(buffer, edge, Affinity::Right)),
+            None => {
+                let row = self.view_row(if down { rows } else { 1 });
+                let column = here.column.clamp(row.min_column(), row.max_column());
+                (Position::new(row.line, row.column(column)), row)
+            }
+        };
+        let at_row_end = to.column == row.end_column && row.index + 1 < self.view.rows_of(row.line);
+        if from == edge {
+            return (to, 0, at_row_end);
+        }
+        (
+            to,
+            wanted as isize - visible(&row, to.column) as isize,
+            at_row_end,
+        )
+    }
+
+    /// Home in a wrapped row after the first: the start of its text, or of the row from there.
+    /// Follows `_moveToLineStart`; `None` is Home in the whole line.
+    fn row_start(&self, cursor: &Cursor) -> Option<Position> {
+        let row = self
+            .view
+            .row_at(self.buffer(), cursor.head, head_affinity(cursor));
+        if !self.wrapping() || row.index == 0 {
+            return None;
+        }
+        let text = self.view_row_text(&row, usize::MAX);
+        let text_start = text.chars().position(|c| c != ' ' && c != '\t');
+        let column = row.view_column(cursor.head.column);
+        if text_start.map(|index| index + 1) == Some(column) {
+            return None;
+        }
+        let text_start = text_start.map_or(row.min_column(), |index| index + 1);
+        Some(Position::new(row.line, row.column(text_start)))
+    }
+
+    /// End in a wrapped row before the last: the end of the row. Follows `_moveToLineEnd`;
+    /// `None` is End in the whole line.
+    fn row_end(&self, cursor: &Cursor) -> Option<Position> {
+        let row = self
+            .view
+            .row_at(self.buffer(), cursor.head, head_affinity(cursor));
+        let last_row = row.index + 1 == self.view.rows_of(row.line);
+        let at_end = row.view_column(cursor.head.column) == row.max_column();
+        (self.wrapping() && !last_row && !at_end).then(|| Position::new(row.line, row.end_column))
     }
 }
 
