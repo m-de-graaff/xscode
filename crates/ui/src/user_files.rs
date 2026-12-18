@@ -8,6 +8,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use buffer::{Edit, TextBuffer};
 use gpui::{Context, Window, prelude::*};
 use settings::{AutoSave, Settings, set_setting, user_rules};
 
@@ -172,12 +173,13 @@ impl Shell {
     }
 
     /// `updateValue` in the user's settings: writes the file and applies it. An open
-    /// `settings.json` with changes that are not saved stays as it is, as in VS Code.
+    /// `settings.json` with changes that are not saved stays as it is, as in VS Code; one with
+    /// none takes the change and is saved, as `ConfigurationEditing` edits the open model.
     fn set_user_setting(
         &mut self,
         key: &'static str,
         value: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(files) = &self.user_files else {
@@ -194,6 +196,25 @@ impl Shell {
             self.start(window, cx, async move |_, cx| {
                 ask(cx, message, None, &["OK"]).await;
             });
+            return;
+        }
+        if let Some(doc) = open {
+            let view = doc.view.clone();
+            let text = view.read(cx).editor.buffer().text();
+            match set_setting(&text, key, value) {
+                Ok(changed) => {
+                    view.update(cx, |view, cx| {
+                        let edit = edit_between(view.editor.buffer(), &text, &changed);
+                        view.editor.edit(&[edit]);
+                        cx.notify();
+                    });
+                    // Saving applies the settings.
+                    self.save_file(window, cx);
+                }
+                Err(error) => self.start(window, cx, async move |_, cx| {
+                    ask(cx, &error, None, &["OK"]).await;
+                }),
+            }
             return;
         }
         self.start(window, cx, async move |shell, cx| {
@@ -239,6 +260,35 @@ impl Shell {
             open(&shell, path, false, cx).await;
         });
     }
+}
+
+/// The one edit that makes `old`, the text of `buffer`, into `new`: what is between their common
+/// start and their common end, never between a CR and its LF.
+fn edit_between(buffer: &TextBuffer, old: &str, new: &str) -> Edit {
+    let old: Vec<char> = old.chars().collect();
+    let new: Vec<char> = new.chars().collect();
+    let mut start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    if start > 0 && old[start - 1] == '\r' {
+        start -= 1;
+    }
+    let most = old.len().min(new.len()) - start;
+    let mut end = old[start..]
+        .iter()
+        .rev()
+        .zip(new[start..].iter().rev())
+        .take(most)
+        .take_while(|(a, b)| a == b)
+        .count();
+    if end > 0 && old.len() - end > start && old[old.len() - end - 1] == '\r' {
+        end -= 1;
+    }
+    let from = buffer.position_at(start);
+    let to = buffer.position_at(old.len() - end);
+    let range = buffer::Range::new(from.line, from.column, to.line, to.column);
+    Edit::new(
+        range,
+        new[start..new.len() - end].iter().collect::<String>(),
+    )
 }
 
 /// Changes one setting in the file, or makes the file with it.

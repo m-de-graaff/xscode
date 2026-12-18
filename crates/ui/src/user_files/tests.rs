@@ -298,3 +298,21 @@ fn settings_with_a_mistake_or_unsaved_changes_are_not_written(cx: &mut TestAppCo
         "{message}"
     );
 }
+
+/// An open `settings.json` with nothing unsaved takes the change and is saved, as VS Code's
+/// `ConfigurationEditing` edits its open model: what it shows is what is on disk, and saving it
+/// later keeps the setting.
+#[gpui::test]
+fn toggling_with_the_settings_file_open_changes_it_there(cx: &mut TestAppContext) {
+    let (dir, shell, cx) = start(cx, Some("{\n    \"editor.tabSize\": 2\n}"), None);
+    cx.simulate_keystrokes("ctrl-,");
+    cx.run_until_parked();
+    run(&shell, "editor.action.toggleStickyScroll", cx);
+    let expected = "{\n    \"editor.tabSize\": 2,\n    \"editor.stickyScroll.enabled\": false\n}";
+    assert_eq!(text(&shell, cx), expected);
+    assert_eq!(fs::read_to_string(path(&dir, SETTINGS)).unwrap(), expected);
+    assert!(!shell.read_with(cx, |shell, cx| {
+        shell.document.as_ref().unwrap().is_dirty(cx)
+    }));
+    assert!(!options(&shell, cx).sticky_scroll.enabled);
+}
