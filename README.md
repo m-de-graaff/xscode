@@ -35,8 +35,9 @@ only draws.
 - Scrolling with the wheel, the touchpad and draggable scrollbars
 - Editing with VS Code's keys and mouse: several cursors, rectangles, words, clipboard, undo
 - VS Code's `settings.json` and `keybindings.json` for what is built so far (Ctrl+, and Ctrl+K Ctrl+S open them)
+- Find and replace in the file with VS Code's widget and keys (Ctrl+F, Ctrl+H), with regular expressions, case, whole word and Find in Selection
 
-**Next:** find and replace. See the [roadmap](#roadmap).
+**Next:** word wrap and large files. See the [roadmap](#roadmap).
 
 ## Build and run
 
@@ -71,9 +72,9 @@ Measured with this repo open and one source file showing:
 
 | | VS Code 1.150.0 | Target | XSCode today |
 | --- | ---: | ---: | ---: |
-| Startup to window | 7728 ms | ≤ 3860 ms | 522 ms |
+| Startup to window | 7728 ms | ≤ 3860 ms | 520 ms |
 | Idle memory | 1118 MiB | ≤ 279 MiB | 68 MiB |
-| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.39 |
+| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.21 |
 
 **This is not a like-for-like comparison.** XSCode does very little of what VS Code does, so its
 numbers will rise as features land. The table shows how much room is left. The VS Code figures
@@ -87,7 +88,7 @@ has the results for all three test projects.
 
 ## Architecture
 
-This is the design. Today the app only has the window, the editor view, the text buffer, local files and settings.
+This is the design. Today the app only has the window, the editor view, the text buffer, local files, settings and find.
 
 ```mermaid
 flowchart LR
@@ -119,7 +120,7 @@ flowchart LR
 | --- | --- | --- |
 | [`app`](crates/app) | The Windows program | Working |
 | [`ui`](crates/ui) | Window, drawing and input, on GPUI | Working |
-| [`editor`](crates/editor) | Cursors, typing, clipboard, settings, layout and scrolling rules; later find and word wrap | Working |
+| [`editor`](crates/editor) | Cursors, typing, clipboard, find and replace, settings, layout and scrolling rules; later word wrap | Working |
 | [`buffer`](crates/buffer) | Text in a rope, edits, undo and redo | Working |
 | [`encoding`](crates/encoding) | Bytes of a file to text and back, and guessing the encoding | Working |
 | [`backend`](crates/backend) | Reading and writing files; later everything that touches a project, local or remote | Local files |
@@ -138,7 +139,7 @@ has the details.
 | | Milestone | State |
 | --- | --- | --- |
 | M0 | Setup, CI and VS Code baselines | Done |
-| M1 | Foundation: editing, files, settings, find and replace, auto-save | In progress: 6 of 9 phases done |
+| M1 | Foundation: editing, files, settings, find and replace, auto-save | In progress: 7 of 9 phases done |
 | M2 | Syntax highlighting, folding, VS Code color and icon themes | |
 | M3 | Workbench: explorer, tabs, splits, command palette, search | |
 | M4 | WSL agent | |

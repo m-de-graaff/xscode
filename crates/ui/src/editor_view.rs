@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use buffer::{Position, Selection, TextBuffer};
+use buffer::{Position, Range, Selection, TextBuffer};
 use editor::{
     Editor, EditorLayout, EditorOptions, LayoutInput, LineNumbers, MAX_LINE_CHARS, Scroll,
     ScrollSize, Scrollbar, display_offset, display_text, visible_lines, wheel_pixels, wheel_scroll,
@@ -22,6 +22,7 @@ use crate::editor_font::EditorFont;
 use crate::editor_input::Composing;
 use crate::editor_mouse::Selecting;
 use crate::editor_shapes::{Strip, selection_quads};
+use crate::find_widget::{self, FindFields};
 use crate::keymap::RunCommand;
 
 pub const VERTICAL_SCROLLBAR_WIDTH: f64 = 14.0;
@@ -105,6 +106,10 @@ pub struct EditorView {
     focused: bool,
     cursor_visible: bool,
     blink: Option<Task<()>>,
+    /// The find and replace inputs.
+    pub find_fields: FindFields,
+    /// The selections before a find command, to see whether it moved them.
+    pub find_selections: Option<Vec<Selection>>,
 }
 
 /// Everything one frame paints.
@@ -117,6 +122,10 @@ struct Frame {
     current_lines: Vec<Bounds<Pixels>>,
     selections: Vec<(Bounds<Pixels>, Corners<Pixels>)>,
     cursors: Vec<Bounds<Pixels>>,
+    /// Whole lines: the scope of Find in Selection, and the lines of the current match.
+    find_lines: Vec<(Bounds<Pixels>, u32)>,
+    /// The matches of the find widget, and the current one.
+    find_matches: Vec<(Bounds<Pixels>, u32)>,
     /// The line under text that an input method is composing.
     composing: Option<Bounds<Pixels>>,
     editor: Hitbox,
@@ -141,6 +150,8 @@ impl EditorView {
             focused: false,
             cursor_visible: true,
             blink: None,
+            find_fields: FindFields::new(cx),
+            find_selections: None,
         }
     }
 
@@ -201,6 +212,8 @@ impl EditorView {
             current_lines: Vec::new(),
             selections: Vec::new(),
             cursors: Vec::new(),
+            find_lines: Vec::new(),
+            find_matches: Vec::new(),
             composing: None,
             // Order matters: later hitboxes lie on top.
             editor: window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -216,6 +229,33 @@ impl EditorView {
         };
         let mut strips = vec![Vec::new(); selections.len()];
         let visible = visible_lines(&self.scroll, line_height, buffer.line_count());
+        // The matches change with the text; search again before they are drawn.
+        self.editor.refresh_find();
+        let highlights = self.editor.find_highlights().unwrap_or_default();
+        let in_view =
+            |range: &&Range| range.end.line >= visible.start && range.start.line < visible.end;
+        let mut find_ranges: Vec<(Range, u32)> = highlights
+            .matches
+            .iter()
+            .filter(in_view)
+            .map(|range| (*range, colors::EDITOR_SEARCH_MATCH))
+            .collect();
+        find_ranges.extend(
+            highlights
+                .current
+                .map(|range| (range, colors::EDITOR_SEARCH_MATCH_ACTIVE)),
+        );
+        let mut find_lines: Vec<(Range, u32)> = highlights
+            .scopes
+            .iter()
+            .filter(in_view)
+            .map(|range| (*range, colors::EDITOR_SELECTION_INACTIVE))
+            .collect();
+        find_lines.extend(
+            highlights
+                .range_highlight
+                .map(|range| (range, colors::EDITOR_CURRENT_LINE)),
+        );
         let mut width = 0.0_f64;
         for line in visible.clone() {
             // Subtract as f64: both numbers can be too large for f32, the result is not.
@@ -269,6 +309,37 @@ impl EditorView {
                 };
                 let top = origin.y;
                 strips[index].push(Strip { top, left, right });
+            }
+            let row = |color| {
+                let row = point(content.left(), origin.y);
+                (
+                    Bounds::new(row, size(content.size.width, frame.line_height)),
+                    color,
+                )
+            };
+            for (range, color) in &find_lines {
+                if (range.start.line..=range.end.line).contains(&line) {
+                    frame.find_lines.push(row(*color));
+                }
+            }
+            for (range, color) in &find_ranges {
+                if !(range.start.line..=range.end.line).contains(&line) {
+                    continue;
+                }
+                let left = if line == range.start.line {
+                    x(range.start.column)
+                } else {
+                    origin.x
+                };
+                let right = if line == range.end.line {
+                    x(range.end.column)
+                } else {
+                    origin.x + shaped.width() + px(font.char_width)
+                };
+                // An empty match, such as one of `^`, shows as a thin line.
+                let width = (right - left).max(px(2.0));
+                let bounds = Bounds::new(point(left, origin.y), size(width, frame.line_height));
+                frame.find_matches.push((bounds, *color));
             }
             if let Some(Composing { before, after }) = self.composing
                 && line == primary
@@ -330,6 +401,11 @@ impl EditorView {
         Some((origin, px(font.line_height)))
     }
 
+    /// Whether keys go to the text of this editor.
+    pub fn focused(&self) -> bool {
+        self.focused
+    }
+
     /// Draws again after a command, with the cursor visible.
     pub fn changed(&mut self, reveal: Reveal, cx: &mut Context<Self>) {
         self.composing = None;
@@ -339,15 +415,17 @@ impl EditorView {
     }
 
     /// What is true for the when-clauses of keybindings, as in VS Code's `editorContextKeys.ts`.
-    fn key_context(&self) -> KeyContext {
+    /// The editor has the focus also when its find widget has it; its text only when it has.
+    fn key_context(&self, window: &Window) -> KeyContext {
         let mut context = KeyContext::default();
-        for key in [
-            "editorFocus",
-            "editorTextFocus",
-            "inputFocus",
-            "textInputFocus",
-        ] {
+        for key in ["editorFocus", "inputFocus", "textInputFocus"] {
             context.add(key);
+        }
+        if self.focus.is_focused(window) {
+            context.add("editorTextFocus");
+        }
+        if self.editor.find_state().is_revealed {
+            context.add("findWidgetVisible");
         }
         let selections = self.editor.selections();
         if selections.len() > 1 {
@@ -646,6 +724,9 @@ fn paint(
             for line in &frame.current_lines {
                 window.paint_quad(fill(*line, rgba(colors::EDITOR_CURRENT_LINE)));
             }
+            for (bounds, color) in frame.find_lines.iter().chain(&frame.find_matches) {
+                window.paint_quad(fill(*bounds, rgba(*color)));
+            }
             let color = if focused {
                 colors::EDITOR_SELECTION
             } else {
@@ -805,11 +886,12 @@ impl Render for EditorView {
         let (view, painted): (Entity<Self>, Entity<Self>) = (cx.entity(), cx.entity());
         div()
             .debug_selector(|| "editor".into())
-            .key_context(self.key_context())
+            .key_context(self.key_context(window))
             // This also takes the focus when the mouse goes down here.
             .track_focus(&self.focus)
-            .on_action(cx.listener(|view, command: &RunCommand, _, cx| {
-                if !view.run(&command.id, &command.args, cx) {
+            .on_key_down(find_widget::on_key_down(cx))
+            .on_action(cx.listener(|view, command: &RunCommand, window, cx| {
+                if !view.run(&command.id, &command.args, window, cx) {
                     // Perhaps one for the window.
                     cx.propagate();
                 }
@@ -824,6 +906,7 @@ impl Render for EditorView {
                 )
                 .size_full(),
             )
+            .children(find_widget::find_widget(self, window, cx))
     }
 }
 

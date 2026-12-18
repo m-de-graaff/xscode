@@ -9,6 +9,7 @@ mod cursors;
 mod display;
 mod edit;
 mod editor;
+mod find;
 mod guess;
 mod indent;
 mod layout;
@@ -16,8 +17,10 @@ mod motion;
 mod multi_cursor;
 mod options;
 mod pointer;
+mod replace;
 mod scroll;
 mod scrollbar;
+mod search;
 mod typing;
 mod words;
 
@@ -25,11 +28,22 @@ pub use clipboard::Clip;
 pub use cursor::Unit;
 pub use display::{MAX_LINE_CHARS, display_columns, display_offset, display_text};
 pub use editor::Editor;
+pub use find::{
+    FindArgs, FindChange, FindFocus, FindHighlights, FindStart, FindState, FindToggle,
+    MATCHES_LIMIT, Seed,
+};
 pub use layout::{EditorLayout, LayoutInput};
 pub use motion::Motion;
-pub use options::{EditorOptions, FontOptions, LineNumbers};
+pub use options::{
+    AutoFindInSelection, EditorOptions, FindOptions, FontOptions, LineNumbers, SeedSearchString,
+};
+pub use replace::{ReplacePattern, ReplacePiece, with_case_preserved};
 pub use scroll::{
     Scroll, ScrollSize, drag_scroll_speed, reveal, visible_lines, wheel_pixels, wheel_scroll,
 };
 pub use scrollbar::Scrollbar;
+pub use search::{
+    FindMatch, SearchData, SearchParams, escape_regex, find_matches, find_next_match,
+    find_previous_match, is_multiline_regex_source, is_valid_match,
+};
 pub use words::WordStop;

@@ -42,7 +42,8 @@ crates we choose directly.
 | `onig` | 6.5.3 | 2026-04-27 | MIT | 32856261 |  | keep |
 | `nucleo` | 0.5.0 | 2024-04-02 | MPL-2.0 | 677695 | no release in 12 months | keep |
 | `regex` | 1.13.2 | 2026-11-18 | MIT OR Apache-2.0 | 399215660 |  | keep |
-| `fancy-regex` | 0.21.0 | 2026-12-03 | MIT | 138255195 |  | keep |
+| `fancy-regex` | 0.21.0 | 2026-12-03 | MIT | 138255195 |  | not needed (P11) |
+| `regress` | 0.12.0 | 2026-08-23 | MIT OR Apache-2.0 | 18793377 |  | keep |
 | `notify` | 9.0.0 | 2026-11-21 | CC0-1.0 | 72959770 |  | keep |
 | `ignore` | 0.4.35 | 2026-11-22 | Unlicense OR MIT | 66288470 |  | keep |
 | `grep-searcher` | 0.1.18 | 2026-11-22 | Unlicense OR MIT | 14347804 |  | keep |

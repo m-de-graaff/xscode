@@ -3,7 +3,7 @@
 //! `src/vs/editor/common/services/modelService.ts`.
 
 use buffer::Eol;
-use editor::{EditorOptions, LineNumbers};
+use editor::{AutoFindInSelection, EditorOptions, LineNumbers, SeedSearchString};
 use serde_json::{Map, Value};
 
 use crate::json;
@@ -41,6 +41,12 @@ impl Settings {
     }
 
     fn set(&mut self, name: &str, value: &Value) {
+        if let ("editor.find", Value::Object(object)) = (name, value) {
+            for (key, value) in object {
+                self.set(&format!("editor.find.{key}"), value);
+            }
+            return;
+        }
         let editor = &mut self.editor;
         match name {
             "files.eol" => match value.as_str() {
@@ -83,6 +89,38 @@ impl Settings {
                 _ => {}
             },
             "editor.scrollBeyondLastLine" => set(&mut editor.scroll_beyond_last_line, flag(value)),
+            "editor.find.cursorMoveOnType" => {
+                set(&mut editor.find.cursor_move_on_type, flag(value))
+            }
+            "editor.find.findOnType" => set(&mut editor.find.find_on_type, flag(value)),
+            "editor.find.seedSearchStringFromSelection" => {
+                let seed = match value {
+                    Value::Bool(true) => Some(SeedSearchString::Always),
+                    Value::Bool(false) => Some(SeedSearchString::Never),
+                    _ => match value.as_str() {
+                        Some("never") => Some(SeedSearchString::Never),
+                        Some("always") => Some(SeedSearchString::Always),
+                        Some("selection") => Some(SeedSearchString::Selection),
+                        _ => None,
+                    },
+                };
+                set(&mut editor.find.seed_search_string_from_selection, seed);
+            }
+            "editor.find.autoFindInSelection" => {
+                let auto = match value {
+                    Value::Bool(true) => Some(AutoFindInSelection::Always),
+                    Value::Bool(false) => Some(AutoFindInSelection::Never),
+                    _ => match value.as_str() {
+                        Some("never") => Some(AutoFindInSelection::Never),
+                        Some("always") => Some(AutoFindInSelection::Always),
+                        Some("multiline") => Some(AutoFindInSelection::Multiline),
+                        _ => None,
+                    },
+                };
+                set(&mut editor.find.auto_find_in_selection, auto);
+            }
+            "editor.find.loop" => set(&mut editor.find.loop_search, flag(value)),
+            "editor.find.closeOnResult" => set(&mut editor.find.close_on_result, flag(value)),
             _ => {}
         }
     }
@@ -139,7 +177,7 @@ fn ligatures(value: &Value) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use editor::FontOptions;
+    use editor::{FindOptions, FontOptions};
 
     use super::*;
 
@@ -163,6 +201,12 @@ mod tests {
             "editor.emptySelectionClipboard": false,
             "editor.multiCursorPaste": "full",
             "editor.scrollBeyondLastLine": false,
+            "editor.find.cursorMoveOnType": false,
+            "editor.find.findOnType": false,
+            "editor.find.seedSearchStringFromSelection": "selection",
+            "editor.find.autoFindInSelection": "multiline",
+            "editor.find.loop": false,
+            "editor.find.closeOnResult": true,
             "files.eol": "\n",
         }"#;
         let expected = Settings {
@@ -185,6 +229,14 @@ mod tests {
                 empty_selection_clipboard: false,
                 spread_paste: false,
                 scroll_beyond_last_line: false,
+                find: FindOptions {
+                    cursor_move_on_type: false,
+                    find_on_type: false,
+                    seed_search_string_from_selection: SeedSearchString::Selection,
+                    auto_find_in_selection: AutoFindInSelection::Multiline,
+                    loop_search: false,
+                    close_on_result: true,
+                },
             },
             eol: Eol::Lf,
         };
@@ -202,6 +254,8 @@ mod tests {
             "editor.indentSize": "tabSize",
             "editor.insertSpaces": null,
             "editor.multiCursorPaste": "some",
+            "editor.find.seedSearchStringFromSelection": "word",
+            "editor.find.loop": 0,
             "files.eol": "auto"
         }"#;
         assert_eq!(Settings::parse(text), Ok(Settings::default()));
@@ -222,5 +276,20 @@ mod tests {
         assert!(!editor.insert_spaces);
         assert_eq!(editor.font.weight, 600.0);
         assert_eq!(editor.line_numbers, LineNumbers::Off);
+    }
+
+    #[test]
+    fn find_settings_can_be_one_object() {
+        let text = r#"{
+            "editor.find": { "loop": false, "seedSearchStringFromSelection": false },
+            "editor.find.autoFindInSelection": true
+        }"#;
+        let find = Settings::parse(text).unwrap().editor.find;
+        assert!(!find.loop_search);
+        assert_eq!(
+            find.seed_search_string_from_selection,
+            SeedSearchString::Never
+        );
+        assert_eq!(find.auto_find_in_selection, AutoFindInSelection::Always);
     }
 }
