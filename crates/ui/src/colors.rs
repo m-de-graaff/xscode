@@ -150,6 +150,12 @@ pub const EDITOR_SEARCH_MATCH_ACTIVE: u32 = 0xfbbf2466;
 pub const EDITOR_BRACKET_MATCH: u32 = 0xa78bfa26;
 pub const EDITOR_GHOST_TEXT: u32 = 0x85858f;
 pub const EDITOR_BREAKPOINT: u32 = 0xf87171;
+/// Behind the first line of a folded range: the selection at 30 %, as VS Code's default.
+pub const EDITOR_FOLD_BACKGROUND: u32 = 0xa78bfa0f;
+/// The "⋯" after the first line of a folded range.
+pub const EDITOR_FOLD_PLACEHOLDER: u32 = TEXT_MUTED;
+/// The chevrons in the gutter.
+pub const EDITOR_FOLDING_CONTROL: u32 = ICON_DEFAULT;
 
 // ── Syntax highlighting (Graphite) ───────
 
@@ -387,6 +393,14 @@ pub struct Colors {
     pub scrollbar_slider: u32,
     pub scrollbar_slider_hover: u32,
     pub scrollbar_slider_active: u32,
+    pub indent_guide: u32,
+    pub indent_guide_active: u32,
+    /// Behind the first line of a folded range.
+    pub fold_background: u32,
+    /// The "⋯" after it.
+    pub fold_placeholder: u32,
+    /// The chevrons in the gutter.
+    pub folding_control: u32,
 
     /// The find widget.
     pub widget_bg: u32,
@@ -446,6 +460,11 @@ impl Colors {
             scrollbar_slider: SCROLLBAR_THUMB,
             scrollbar_slider_hover: SCROLLBAR_HOVER,
             scrollbar_slider_active: SCROLLBAR_ACTIVE,
+            indent_guide: opaque(EDITOR_INDENT_GUIDE),
+            indent_guide_active: opaque(EDITOR_INDENT_GUIDE_ACTIVE),
+            fold_background: EDITOR_FOLD_BACKGROUND,
+            fold_placeholder: opaque(EDITOR_FOLD_PLACEHOLDER),
+            folding_control: opaque(EDITOR_FOLDING_CONTROL),
             widget_bg: opaque(POPOVER_BG),
             widget_fg: opaque(TEXT_PRIMARY),
             widget_border: opaque(BORDER_DEFAULT),
@@ -522,6 +541,11 @@ impl Colors {
             scrollbar_slider: color("scrollbarSlider.background"),
             scrollbar_slider_hover: color("scrollbarSlider.hoverBackground"),
             scrollbar_slider_active: color("scrollbarSlider.activeBackground"),
+            indent_guide: color("editorIndentGuide.background1"),
+            indent_guide_active: color("editorIndentGuide.activeBackground1"),
+            fold_background: color("editor.foldBackground"),
+            fold_placeholder: color("editor.foldPlaceholderForeground"),
+            folding_control: color("editorGutter.foldingControlForeground"),
             widget_bg: color("editorWidget.background"),
             widget_fg: color("editorWidget.foreground"),
             widget_border: color("editorWidget.border"),

@@ -380,6 +380,50 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         [Unset, Unset, Ref("contrastBorder"), Ref("contrastBorder")],
     ),
     ("statusBar.noFolderBorder", [Ref("statusBar.border"); 4]),
+    // Indent guides, through the ids that are now deprecated.
+    (
+        "editorWhitespace.foreground",
+        [
+            Hex(0xe3e4e229),
+            Hex(0x33333333),
+            Hex(0xe3e4e229),
+            Hex(0xccccccff),
+        ],
+    ),
+    (
+        "editorIndentGuide.background",
+        [Ref("editorWhitespace.foreground"); 4],
+    ),
+    (
+        "editorIndentGuide.activeBackground",
+        [Ref("editorWhitespace.foreground"); 4],
+    ),
+    (
+        "editorIndentGuide.background1",
+        [Ref("editorIndentGuide.background"); 4],
+    ),
+    (
+        "editorIndentGuide.activeBackground1",
+        [Ref("editorIndentGuide.activeBackground"); 4],
+    ),
+    // Folding: `foldingDecorations.ts` and `editorColorRegistry.ts`.
+    (
+        "editor.foldBackground",
+        [
+            Transparent("editor.selectionBackground", 0.3),
+            Transparent("editor.selectionBackground", 0.3),
+            Unset,
+            Unset,
+        ],
+    ),
+    (
+        "editor.foldPlaceholderForeground",
+        [Hex(0x808080ff), Hex(0x808080ff), Unset, Unset],
+    ),
+    (
+        "editorGutter.foldingControlForeground",
+        [Ref("icon.foreground"); 4],
+    ),
 ];
 
 /// The default of a color, `None` when it has none or is not known.

@@ -25,11 +25,19 @@ pub struct EditorLayout {
 }
 
 impl EditorLayout {
-    /// `lineDecorationsWidth` (10) and the folding controls (16).
+    /// `lineDecorationsWidth` (10) and the folding controls (16), as by default.
     pub const DECORATIONS_WIDTH: f32 = 26.0;
+    /// The width of the folding controls, at the right of the decorations.
+    pub const FOLDING_WIDTH: f32 = 16.0;
     /// `lineNumbersMinChars`. 5 by default, but the workbench sets 3 for files
     /// (`src/vs/workbench/browser/parts/editor/textEditor.ts`).
     pub const MIN_DIGITS: usize = 3;
+
+    /// `lineDecorationsWidth`, and 16 more for the folding controls when folding is on and
+    /// `editor.showFoldingControls` is not `never`.
+    pub fn decorations_width(folding_controls: bool) -> f32 {
+        if folding_controls { 26.0 } else { 10.0 }
+    }
 
     pub fn compute(input: LayoutInput) -> Self {
         let line_numbers_width = if input.line_numbers {

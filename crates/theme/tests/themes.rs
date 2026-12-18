@@ -75,6 +75,56 @@ fn colors_a_theme_does_not_set_have_vs_codes_defaults() {
 }
 
 #[test]
+fn guides_and_folding_have_vs_codes_defaults() {
+    // Each id falls back on the one it replaced, and that on the color of whitespace.
+    let chain = [
+        "editorIndentGuide.background1",
+        "editorIndentGuide.background",
+        "editorWhitespace.foreground",
+    ];
+    let active_chain = [
+        "editorIndentGuide.activeBackground1",
+        "editorIndentGuide.activeBackground",
+        "editorWhitespace.foreground",
+    ];
+    for entry in &built_in_themes() {
+        let theme = entry.load().unwrap();
+        for chain in [chain, active_chain] {
+            for pair in chain.windows(2) {
+                if !theme.defines(pair[0]) {
+                    assert_eq!(
+                        theme.color(pair[0]),
+                        theme.color(pair[1]),
+                        "{}",
+                        entry.label
+                    );
+                }
+            }
+        }
+        if !theme.defines("editorWhitespace.foreground") && theme.kind == ThemeKind::Dark {
+            let whitespace = theme.color("editorWhitespace.foreground");
+            assert_eq!(whitespace, Color::parse("#e3e4e229"), "{}", entry.label);
+        }
+    }
+    let theme = built_in("Visual Studio Dark");
+    let selection = theme.color("editor.selectionBackground").unwrap();
+    assert_eq!(
+        theme.color("editor.foldBackground"),
+        Some(selection.transparent(0.3))
+    );
+    assert_eq!(
+        theme.color("editor.foldPlaceholderForeground"),
+        Color::parse("#808080")
+    );
+    assert_eq!(
+        theme.color("editorGutter.foldingControlForeground"),
+        theme.color("icon.foreground")
+    );
+    let high_contrast = built_in("Default High Contrast");
+    assert_eq!(high_contrast.color("editor.foldBackground"), None);
+}
+
+#[test]
 fn old_names_of_the_built_in_themes_still_work() {
     let themes = built_in_themes();
     assert_eq!(find(&themes, "Default Dark+").unwrap().label, "Dark+");

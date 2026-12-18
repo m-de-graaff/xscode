@@ -156,7 +156,7 @@ impl Editor {
     }
 
     /// The width of one step of indentation, at least 1.
-    pub(crate) fn indent_size(&self) -> usize {
+    pub fn indent_size(&self) -> usize {
         self.options.indent_size.unwrap_or(self.tab_size()).max(1)
     }
 

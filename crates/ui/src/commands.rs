@@ -152,6 +152,112 @@ const COMMANDS: &[(&str, Command)] = &[
         Edit(Editor::toggle_word_wrap, Reveal::Nothing),
     ),
     ("editor.action.changeAll", View(select_highlights)),
+    // Folding, as `folding.ts` registers it. VS Code scrolls the primary selection into the
+    // middle of the view after each, if it is outside.
+    ("editor.unfold", View(unfold)),
+    (
+        "editor.unfoldRecursively",
+        Edit(Editor::unfold_recursively, Reveal::LastInCenter),
+    ),
+    ("editor.fold", View(fold)),
+    (
+        "editor.foldRecursively",
+        Edit(Editor::fold_recursively, Reveal::LastInCenter),
+    ),
+    (
+        "editor.toggleFoldRecursively",
+        Edit(Editor::toggle_fold_recursively, Reveal::LastInCenter),
+    ),
+    (
+        "editor.foldAll",
+        Edit(Editor::fold_all, Reveal::LastInCenter),
+    ),
+    (
+        "editor.unfoldAll",
+        Edit(Editor::unfold_all, Reveal::LastInCenter),
+    ),
+    (
+        "editor.foldAllBlockComments",
+        Edit(Editor::fold_all_block_comments, Reveal::LastInCenter),
+    ),
+    (
+        "editor.foldAllMarkerRegions",
+        Edit(
+            |editor| editor.fold_all_marker_regions(true),
+            Reveal::LastInCenter,
+        ),
+    ),
+    (
+        "editor.unfoldAllMarkerRegions",
+        Edit(
+            |editor| editor.fold_all_marker_regions(false),
+            Reveal::LastInCenter,
+        ),
+    ),
+    (
+        "editor.foldAllExcept",
+        Edit(|editor| editor.fold_all_except(true), Reveal::LastInCenter),
+    ),
+    (
+        "editor.unfoldAllExcept",
+        Edit(|editor| editor.fold_all_except(false), Reveal::LastInCenter),
+    ),
+    (
+        "editor.toggleFold",
+        Edit(Editor::toggle_fold, Reveal::LastInCenter),
+    ),
+    (
+        "editor.gotoParentFold",
+        Edit(Editor::goto_parent_fold, Reveal::LastInCenter),
+    ),
+    (
+        "editor.gotoPreviousFold",
+        Edit(Editor::goto_previous_fold, Reveal::LastInCenter),
+    ),
+    (
+        "editor.gotoNextFold",
+        Edit(Editor::goto_next_fold, Reveal::LastInCenter),
+    ),
+    (
+        "editor.createFoldingRangeFromSelection",
+        Edit(Editor::create_fold_from_selection, Reveal::LastInCenter),
+    ),
+    (
+        "editor.removeManualFoldingRanges",
+        Edit(Editor::remove_manual_folds, Reveal::LastInCenter),
+    ),
+    (
+        "editor.toggleImportFold",
+        Edit(Editor::toggle_import_fold, Reveal::LastInCenter),
+    ),
+    (
+        "editor.foldLevel1",
+        Edit(|e| e.fold_level(1), Reveal::LastInCenter),
+    ),
+    (
+        "editor.foldLevel2",
+        Edit(|e| e.fold_level(2), Reveal::LastInCenter),
+    ),
+    (
+        "editor.foldLevel3",
+        Edit(|e| e.fold_level(3), Reveal::LastInCenter),
+    ),
+    (
+        "editor.foldLevel4",
+        Edit(|e| e.fold_level(4), Reveal::LastInCenter),
+    ),
+    (
+        "editor.foldLevel5",
+        Edit(|e| e.fold_level(5), Reveal::LastInCenter),
+    ),
+    (
+        "editor.foldLevel6",
+        Edit(|e| e.fold_level(6), Reveal::LastInCenter),
+    ),
+    (
+        "editor.foldLevel7",
+        Edit(|e| e.fold_level(7), Reveal::LastInCenter),
+    ),
     (
         "workbench.action.files.newUntitledFile",
         Command::Window(Shell::new_file),
@@ -260,6 +366,43 @@ fn select_highlights(view: &mut EditorView, _: &Value, cx: &mut Context<EditorVi
     let text_focused = view.focused();
     view.editor.select_highlights(text_focused);
     view.changed(Reveal::Nothing, cx);
+}
+
+/// The arguments of `editor.fold` and `editor.unfold`: how many `levels`, the `direction` `up` or
+/// `down`, and `selectionLines` from 0 in place of the cursors.
+fn fold_args(args: &Value) -> (Option<usize>, Option<bool>, Option<Vec<usize>>) {
+    let levels = args
+        .get("levels")
+        .and_then(Value::as_f64)
+        .map(|levels| levels.max(1.0) as usize);
+    let up = match args.get("direction").and_then(Value::as_str) {
+        Some("up") => Some(true),
+        Some("down") => Some(false),
+        _ => None,
+    };
+    let lines = args
+        .get("selectionLines")
+        .and_then(Value::as_array)
+        .map(|lines| {
+            lines
+                .iter()
+                .filter_map(Value::as_f64)
+                .map(|line| line.max(0.0) as usize + 1)
+                .collect()
+        });
+    (levels, up, lines)
+}
+
+fn fold(view: &mut EditorView, args: &Value, cx: &mut Context<EditorView>) {
+    let (levels, up, lines) = fold_args(args);
+    view.editor.fold(levels, up, lines);
+    view.changed(Reveal::LastInCenter, cx);
+}
+
+fn unfold(view: &mut EditorView, args: &Value, cx: &mut Context<EditorView>) {
+    let (levels, up, lines) = fold_args(args);
+    view.editor.unfold(levels, up == Some(true), lines);
+    view.changed(Reveal::LastInCenter, cx);
 }
 
 fn copy(view: &mut EditorView, _: &Value, cx: &mut Context<EditorView>) {

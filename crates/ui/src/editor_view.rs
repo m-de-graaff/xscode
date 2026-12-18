@@ -8,8 +8,8 @@ use std::time::Duration;
 use buffer::{Position, Range, Selection, TextBuffer};
 use editor::{
     Affinity, Editor, EditorLayout, EditorOptions, LayoutInput, LineNumbers, MAX_LINE_CHARS,
-    Scroll, ScrollSize, Scrollbar, ViewPosition, ViewRow, display_offset_from, display_text_from,
-    visible_lines, wheel_pixels, wheel_scroll,
+    Scroll, ScrollSize, Scrollbar, ShowFoldingControls, ViewPosition, ViewRow, display_offset_from,
+    display_text_from, visible_lines, wheel_pixels, wheel_scroll,
 };
 use gpui::{
     App, Axis, BorderStyle, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase,
@@ -21,6 +21,7 @@ use gpui::{
 use syntax::{Scope, Span};
 
 use crate::active_theme::{self, Theme, TokenStyle};
+use crate::editor_folding::{Chevron, FoldTarget, paint_chevron, shows_expanded};
 use crate::editor_font::EditorFont;
 use crate::editor_input::Composing;
 use crate::editor_mouse::Selecting;
@@ -120,6 +121,10 @@ pub struct EditorView {
     pub find_selections: Option<Vec<Selection>>,
     /// The parse of the text that runs in the background.
     pub(crate) parsing: Option<Task<()>>,
+    /// Finding the foldable ranges again, after a moment, in the background.
+    pub(crate) folding: Option<Task<()>>,
+    /// The folding control or "⋯" the mouse went down on.
+    pub(crate) fold_press: Option<FoldTarget>,
 }
 
 /// Everything one frame paints.
@@ -138,7 +143,20 @@ struct Frame {
     find_matches: Vec<(Bounds<Pixels>, u32, u32)>,
     /// The line under text that an input method is composing.
     composing: Option<Bounds<Pixels>>,
+    /// Indent guides, and whether each is the active one.
+    guides: Vec<(Bounds<Pixels>, bool)>,
+    /// Behind the first line of each folded range.
+    fold_backgrounds: Vec<Bounds<Pixels>>,
+    /// The "⋯" after it.
+    fold_placeholders: Vec<(Point<Pixels>, ShapedLine)>,
+    /// The chevrons in the gutter, and when those of unfolded ranges show.
+    chevrons: Vec<Chevron>,
+    controls: ShowFoldingControls,
+    /// What clicks fold or unfold.
+    fold_targets: Vec<FoldTarget>,
     editor: Hitbox,
+    /// Line numbers and decorations: the chevrons show while the mouse is over them.
+    margin: Hitbox,
     numbers_area: Hitbox,
     text: Hitbox,
     bars: Vec<Bar>,
@@ -165,6 +183,8 @@ impl EditorView {
             find_fields: FindFields::new(cx),
             find_selections: None,
             parsing: None,
+            folding: None,
+            fold_press: None,
         }
     }
 
@@ -189,6 +209,9 @@ impl EditorView {
             .font
             .get_or_insert_with(|| EditorFont::resolve(&options.font, window))
             .clone();
+        let decorations_width = EditorLayout::decorations_width(
+            options.folding && options.show_folding_controls != ShowFoldingControls::Never,
+        );
         let layout = EditorLayout::compute(LayoutInput {
             width: bounds.size.width.as_f32(),
             glyph_margin_width: font.line_height,
@@ -196,9 +219,15 @@ impl EditorView {
             line_count: self.editor.buffer().line_count(),
             min_digits: EditorLayout::MIN_DIGITS,
             digit_width: font.digit_width,
-            decorations_width: EditorLayout::DECORATIONS_WIDTH,
+            decorations_width,
         });
         let (line_numbers, tab_size) = (options.line_numbers, options.tab_size);
+        let folding_highlight = options.folding_highlight;
+        let controls = if options.folding {
+            options.show_folding_controls
+        } else {
+            ShowFoldingControls::Never
+        };
         let content = Bounds::new(
             point(bounds.left() + px(layout.content_left), bounds.top()),
             size(px(layout.content_width), bounds.size.height),
@@ -243,8 +272,21 @@ impl EditorView {
             find_lines: Vec::new(),
             find_matches: Vec::new(),
             composing: None,
+            guides: Vec::new(),
+            fold_backgrounds: Vec::new(),
+            fold_placeholders: Vec::new(),
+            chevrons: Vec::new(),
+            controls,
+            fold_targets: Vec::new(),
             // Order matters: later hitboxes lie on top.
             editor: window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            margin: window.insert_hitbox(
+                Bounds::new(
+                    bounds.origin,
+                    size(px(layout.content_left), bounds.size.height),
+                ),
+                HitboxBehavior::Normal,
+            ),
             numbers_area: window.insert_hitbox(
                 Bounds::new(
                     point(numbers_left, bounds.top()),
@@ -301,8 +343,14 @@ impl EditorView {
                 .range_highlight
                 .map(|range| (range, colors.range_highlight)),
         );
+        let guides = self.editor.row_indent_guides(visible.clone());
+        let active_guide = self.editor.active_indent_guide(lines_in_view.clone());
+        let guide_width = px(font.char_width * self.editor.indent_size() as f32);
+        // The chevrons, centered in the decorations, 2 px to the right as in `folding.css`.
+        let chevron_size = font.size * 1.4;
+        let chevron_x = content.left() - px(decorations_width) / 2.0 + px(1.0);
         let mut width = 0.0_f64;
-        for row in visible.clone() {
+        for (guides, row) in guides.into_iter().zip(visible.clone()) {
             let view_row = self.editor.view_row(row);
             let line = view_row.line;
             // Subtract as f64: both numbers can be too large for f32, the result is not.
@@ -409,6 +457,68 @@ impl EditorView {
                 let top = origin.y + frame.line_height - px(1.0);
                 let underline = Bounds::new(point(left, top), size(right - left, px(1.0)));
                 frame.composing = Some(underline);
+            }
+            for level in 1..=guides {
+                let left = origin.x + guide_width * (level - 1) as f32;
+                let guide = Bounds::new(point(left, origin.y), size(px(1.0), frame.line_height));
+                let active = active_guide.is_some_and(|active| {
+                    active.indent == level && (active.start..=active.end).contains(&line)
+                });
+                frame.guides.push((guide, active));
+            }
+            // Without folding there are no ranges.
+            let fold = self.editor.fold_range_at(line);
+            if let Some(fold) = fold.filter(|_| view_row.index == 0) {
+                let center = point(chevron_x, origin.y + frame.line_height / 2.0);
+                if controls != ShowFoldingControls::Never {
+                    frame.chevrons.push(Chevron {
+                        center,
+                        size: chevron_size,
+                        collapsed: fold.collapsed,
+                    });
+                    // Only the chevron takes clicks, 10/16 of the icon wide.
+                    let hit_width = chevron_size * 0.625;
+                    frame.fold_targets.push(FoldTarget {
+                        bounds: Bounds::new(
+                            point(center.x - hit_width / 2.0, origin.y),
+                            size(hit_width, frame.line_height),
+                        ),
+                        line,
+                        icon: true,
+                    });
+                }
+            }
+            if fold.is_some_and(|fold| fold.collapsed) {
+                if folding_highlight {
+                    frame.fold_backgrounds.push(current_row());
+                }
+                if view_row.end_column == buffer.line_max_column(line) {
+                    // `.inline-folded:after`: 0.2 em on either side.
+                    let gap = font.size * 0.2;
+                    let dots = shape("⋯".into(), &font, colors.fold_placeholder, window);
+                    let left = origin.x + shaped.width() + gap;
+                    let target = Bounds::new(
+                        point(left - gap, origin.y),
+                        size(dots.width() + gap * 2.0, frame.line_height),
+                    );
+                    frame.fold_targets.push(FoldTarget {
+                        bounds: target,
+                        line,
+                        icon: false,
+                    });
+                    frame.fold_placeholders.push((point(left, origin.y), dots));
+                    if self.editor.options().unfold_on_click_after_end_of_line {
+                        let right = content.right().max(target.right());
+                        frame.fold_targets.push(FoldTarget {
+                            bounds: Bounds::new(
+                                point(target.right(), origin.y),
+                                size(right - target.right(), frame.line_height),
+                            ),
+                            line,
+                            icon: false,
+                        });
+                    }
+                }
             }
             if !shaped.text.is_empty() {
                 frame.lines.push((origin, shaped));
@@ -543,6 +653,9 @@ impl EditorView {
         }
         if self.editor.find_state().is_revealed {
             context.add("findWidgetVisible");
+        }
+        if self.editor.options().folding {
+            context.add("foldingEnabled");
         }
         let selections = self.editor.selections();
         if selections.len() > 1 {
@@ -840,6 +953,15 @@ fn paint(
     let colors = active_theme::colors(cx);
     // Painting a line only fails when a glyph cannot be drawn; the rest is still worth showing.
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        let expanded = shows_expanded(
+            frame.controls,
+            window.is_window_hovered() && frame.margin.is_hovered(window),
+        );
+        for chevron in &frame.chevrons {
+            if chevron.collapsed || expanded {
+                paint_chevron(chevron, colors.folding_control, window);
+            }
+        }
         for (origin, number) in &frame.numbers {
             let width = Some(frame.numbers_width);
             let _ = number.paint(
@@ -865,6 +987,9 @@ fn paint(
                     2.0,
                 ));
             }
+            for bounds in &frame.fold_backgrounds {
+                window.paint_quad(fill(*bounds, rgba(colors.fold_background)));
+            }
             for (bounds, color) in &frame.find_lines {
                 window.paint_quad(fill(*bounds, rgba(*color)));
             }
@@ -879,8 +1004,26 @@ fn paint(
             for (bounds, corners) in &frame.selections {
                 window.paint_quad(fill(*bounds, rgba(color)).corner_radii(*corners));
             }
+            for (bounds, active) in &frame.guides {
+                let color = if *active {
+                    colors.indent_guide_active
+                } else {
+                    colors.indent_guide
+                };
+                window.paint_quad(fill(window.pixel_snap_bounds(*bounds), rgba(color)));
+            }
             for (origin, line) in &frame.lines {
                 let _ = line.paint(
+                    *origin,
+                    frame.line_height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            }
+            for (origin, dots) in &frame.fold_placeholders {
+                let _ = dots.paint(
                     *origin,
                     frame.line_height,
                     TextAlign::Left,
@@ -943,8 +1086,11 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
         bars,
         text,
         numbers_area,
+        margin,
+        fold_targets,
         ..
     } = frame;
+    let fold_targets = Rc::new(fold_targets);
 
     let (target, area) = (view.clone(), editor.clone());
     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
@@ -969,6 +1115,7 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
     });
 
     let (target, pressable) = (view.clone(), bars.clone());
+    let down_targets = fold_targets.clone();
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         let left = event.button == MouseButton::Left;
         if phase != DispatchPhase::Bubble || !(left || event.button == MouseButton::Middle) {
@@ -976,9 +1123,12 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
         }
         let bar = pressable.iter().find(|bar| bar.track.is_hovered(window));
         let on_numbers = numbers_area.is_hovered(window);
+        let targets = down_targets.clone();
         target.update(cx, |view, cx| match bar {
             Some(bar) if left => view.start_drag(bar, event.position, cx),
             Some(_) => {}
+            // A chevron takes the click; the "⋯" is text too.
+            None if view.press_fold(&targets, event.position) => {}
             None if on_numbers || text.is_hovered(window) => {
                 view.press(event, on_numbers, window, cx);
             }
@@ -988,7 +1138,8 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
 
     let target = view.clone();
     // Redraw only when the mouse enters or leaves something that looks different for it.
-    let watched: Vec<Hitbox> = std::iter::once(editor)
+    let watched: Vec<Hitbox> = [editor, margin]
+        .into_iter()
         .chain(bars.into_iter().map(|bar| bar.slider))
         .collect();
     let before: Vec<bool> = watched
@@ -1016,6 +1167,13 @@ fn handle_mouse(view: &Entity<EditorView>, frame: Frame, window: &mut Window) {
     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
         if phase == DispatchPhase::Bubble {
             target.update(cx, |view, cx| {
+                view.release_fold(
+                    &fold_targets,
+                    event.position,
+                    event.button,
+                    event.modifiers,
+                    cx,
+                );
                 view.release(event.button);
                 if event.button == MouseButton::Left {
                     view.end_drag(cx);
@@ -1042,6 +1200,7 @@ impl Render for EditorView {
             self.restart_blink(cx);
         }
         self.parse(cx);
+        self.find_folds(cx);
         let (view, painted): (Entity<Self>, Entity<Self>) = (cx.entity(), cx.entity());
         div()
             .debug_selector(|| "editor".into())
