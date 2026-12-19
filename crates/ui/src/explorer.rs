@@ -23,6 +23,7 @@
 mod dnd;
 mod edit;
 mod exclude;
+mod find;
 mod menu;
 mod names;
 mod nesting;
@@ -52,6 +53,7 @@ use crate::active_theme;
 use crate::file_icons::{self, ICON_SIZE};
 use crate::icons;
 use crate::keymap::RunCommand;
+use crate::text_field;
 use exclude::Excludes;
 pub use menu::path_label;
 use nesting::Nester;
@@ -133,6 +135,8 @@ pub const EXPLORER_COMMANDS: &[&str] = &[
     "copyRelativeFilePath",
     "undo",
     "redo",
+    "list.find",
+    "list.closeFind",
 ];
 
 /// The name of the row a new file or folder is named in.
@@ -259,6 +263,12 @@ pub struct Explorer {
     auto_expand: Option<Task<()>>,
     /// What Ctrl+Z and Ctrl+Y take back and do again.
     undo_stack: undo::UndoStack,
+    /// The find box, and what is typed in it.
+    find: Option<find::FindBox>,
+    find_pattern: String,
+    /// The keys typed in the rows for type navigation, and the wait before they are forgotten.
+    typed: String,
+    typed_clear: Option<Task<()>>,
     focus: FocusHandle,
 }
 
@@ -294,6 +304,10 @@ impl Explorer {
             drop_target: None,
             auto_expand: None,
             undo_stack: undo::UndoStack::default(),
+            find: None,
+            find_pattern: String::new(),
+            typed: String::new(),
+            typed_clear: None,
             focus: cx.focus_handle(),
         }
     }
@@ -504,6 +518,9 @@ impl Explorer {
             return Vec::new();
         };
         let mut rows = tree.rows(&self.view()).rows;
+        if let Some(pattern) = self.filter_pattern() {
+            rows = find::filtered(rows, pattern);
+        }
         if let Some(edit) = &self.edit
             && matches!(
                 edit.kind,
@@ -764,6 +781,14 @@ impl Explorer {
                 return true;
             }
             "undo" | "redo" => return self.undo_redo(id == "redo", window, cx),
+            "list.find" => {
+                self.open_find(window, cx);
+                return true;
+            }
+            "list.closeFind" => {
+                self.close_find(window, cx);
+                return true;
+            }
             "copyFilePath" | "copyRelativeFilePath" => {
                 self.copy_paths(id == "copyRelativeFilePath", cx);
                 return true;
@@ -893,6 +918,10 @@ impl Explorer {
         context.add("explorerViewletFocus");
         context.add("foldersViewVisible");
         context.add("listSupportsMultiselect");
+        context.add("listSupportsFind");
+        if self.find.is_some() {
+            context.add("treeFindOpen");
+        }
         let rows = self.rows();
         let focused = self
             .selection
@@ -1119,6 +1148,7 @@ impl Render for Explorer {
         let first = (top / ROW_HEIGHT).floor() as usize;
         let last = (((top + shown) / ROW_HEIGHT).ceil() as usize).min(count);
         let focused_path = self.selection.focused().map(Path::to_owned);
+        let find_box = self.render_find(cx);
         let selection_drag = self
             .options
             .drag_and_drop
@@ -1240,19 +1270,36 @@ impl Render for Explorer {
                 .children(icon.map(|icon| div().flex_none().mr(px(ICON_GAP)).child(icon)))
                 .map(|line| match editing {
                     Some(edit) => line.child(name_box(edit, &colors)),
-                    None => line.child(div().whitespace_nowrap().child(name)),
+                    None => {
+                        let highlight = self.highlight(&name).map(|range| {
+                            let style = gpui::HighlightStyle {
+                                color: Some(rgba(colors.list_highlight_fg).into()),
+                                ..Default::default()
+                            };
+                            (range, style)
+                        });
+                        let text = gpui::StyledText::new(name).with_highlights(highlight);
+                        line.child(div().whitespace_nowrap().child(text))
+                    }
                 })
                 .children(outline)
                 .when(editing.is_some(), |line| {
-                    // Enter and Escape are the box's, as VS Code's `InputBox` key handlers.
-                    line.capture_key_down(cx.listener(
-                        |explorer, event: &gpui::KeyDownEvent, window, cx| {
-                            match event.keystroke.key.as_str() {
-                                "enter" => explorer.accept_edit(window, cx),
-                                "escape" => explorer.cancel_edit(window, cx),
-                                _ => return,
+                    // Enter and Escape are the box's, as VS Code's `InputBox` key handlers. Enter
+                    // comes as the command that types a line break.
+                    line.capture_action(cx.listener(
+                        |explorer, command: &RunCommand, window, cx| {
+                            if text_field::is_line_break(command) {
+                                explorer.accept_edit(window, cx);
+                                cx.stop_propagation();
                             }
-                            cx.stop_propagation();
+                        },
+                    ))
+                    .capture_key_down(cx.listener(
+                        |explorer, event: &gpui::KeyDownEvent, window, cx| {
+                            if event.keystroke.key == "escape" {
+                                explorer.cancel_edit(window, cx);
+                                cx.stop_propagation();
+                            }
                         },
                     ))
                 })
@@ -1353,6 +1400,7 @@ impl Render for Explorer {
                         .children(rows),
                 )
                 .children(slider)
+                .children(find_box)
                 .when(root_is_drop_target, |list| {
                     list.bg(rgba(colors.list_drop_bg))
                 })
@@ -1387,6 +1435,13 @@ impl Render for Explorer {
                 }
             }))
             .track_focus(&self.focus)
+            .on_key_down(
+                cx.listener(|explorer, event: &gpui::KeyDownEvent, window, cx| {
+                    if explorer.focus.is_focused(window) && explorer.type_navigate(event, cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
             .group(EXPLORER_GROUP)
             .size_full()
             .flex()

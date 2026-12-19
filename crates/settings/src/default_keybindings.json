@@ -182,5 +182,8 @@
     { "key": "ctrl+k ctrl+shift+c", "command": "copyRelativeFilePath", "when": "!editorFocus" },
     { "key": "ctrl+k ctrl+shift+c", "command": "copyRelativeFilePath", "when": "editorFocus" },
     { "key": "ctrl+k r", "command": "workbench.action.files.revealActiveFileInWindows" },
-    { "key": "ctrl+k p", "command": "workbench.action.files.copyPathOfActiveFile" }
+    { "key": "ctrl+k p", "command": "workbench.action.files.copyPathOfActiveFile" },
+    { "key": "ctrl+alt+f", "command": "list.find", "when": "listFocus && listSupportsFind" },
+    { "key": "f3", "command": "list.find", "when": "listFocus && listSupportsFind" },
+    { "key": "escape", "command": "list.closeFind", "when": "listFocus && treeFindOpen" }
 ]

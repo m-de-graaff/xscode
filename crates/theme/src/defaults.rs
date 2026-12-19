@@ -646,6 +646,15 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         ],
     ),
     (
+        "listFilterWidget.noMatchesOutline",
+        [
+            Hex(0xbe1100ff),
+            Hex(0xbe1100ff),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
         "list.dropBackground",
         [Hex(0x062f4aff), Hex(0xd6ebffff), Unset, Unset],
     ),

@@ -413,6 +413,8 @@ pub struct Colors {
     /// Items with errors, such as the tab of a file another program deleted. 0 keeps the item's
     /// own color.
     pub list_error_fg: u32,
+    /// The find box of a list when nothing is found.
+    pub list_filter_no_match: u32,
     /// The folder dragged rows would go into, and what is shown in it.
     pub list_drop_bg: u32,
     /// The outline of the row with the keyboard, while the list has it.
@@ -569,6 +571,7 @@ impl Colors {
             list_error_fg: opaque(ERROR),
             list_focus_outline: opaque(INPUT_FOCUS_BORDER),
             list_drop_bg: opaque(SURFACE_SELECTED),
+            list_filter_no_match: opaque(ERROR),
             menu_bg: opaque(POPOVER_BG),
             menu_fg: opaque(TEXT_PRIMARY),
             menu_selection_bg: opaque(SURFACE_SELECTED),
@@ -725,6 +728,7 @@ impl Colors {
             side_bar_section_border: color("sideBarSectionHeader.border"),
             list_error_fg: color("list.errorForeground"),
             list_drop_bg: color("list.dropBackground"),
+            list_filter_no_match: color("listFilterWidget.noMatchesOutline"),
             menu_bg: color("menu.background"),
             menu_fg: color("menu.foreground"),
             menu_selection_bg: color("menu.selectionBackground"),
