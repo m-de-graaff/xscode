@@ -6,7 +6,11 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::{Backend, DirEntry, Expected, FileContent, FileError, FileStat, Reply, WriteOptions};
+use crate::watch::Watch;
+use crate::{
+    Backend, DirEntry, Expected, FileContent, FileError, FileStat, Reply, Stat, WriteOptions,
+    relative,
+};
 
 /// Does the work on the thread that polls the [`Reply`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -26,6 +30,48 @@ impl Backend for LocalBackend {
     fn list(&self, path: &Path) -> Reply<Vec<DirEntry>> {
         let path = path.to_owned();
         Box::pin(async move { list(&path) })
+    }
+
+    fn stat(&self, path: &Path) -> Reply<Stat> {
+        let path = path.to_owned();
+        Box::pin(async move {
+            let metadata = fs::metadata(&path)?;
+            Ok(Stat {
+                is_folder: metadata.is_dir(),
+                modified: metadata.modified()?,
+                size: metadata.len(),
+            })
+        })
+    }
+
+    fn create_folder(&self, path: &Path) -> Reply<()> {
+        let path = path.to_owned();
+        Box::pin(async move {
+            if fs::symlink_metadata(&path).is_ok() {
+                return Err(FileError::Exists);
+            }
+            fs::create_dir_all(&path)?;
+            Ok(())
+        })
+    }
+
+    fn rename(&self, from: &Path, to: &Path, overwrite: bool) -> Reply<()> {
+        let (from, to) = (from.to_owned(), to.to_owned());
+        Box::pin(async move { rename(&from, &to, overwrite) })
+    }
+
+    fn copy(&self, from: &Path, to: &Path, overwrite: bool) -> Reply<()> {
+        let (from, to) = (from.to_owned(), to.to_owned());
+        Box::pin(async move { copy(&from, &to, overwrite) })
+    }
+
+    fn delete(&self, path: &Path, to_trash: bool) -> Reply<()> {
+        let path = path.to_owned();
+        Box::pin(async move { delete(&path, to_trash) })
+    }
+
+    fn watch(&self, root: &Path, excludes: &[String]) -> Result<Watch, FileError> {
+        Watch::local(root, excludes)
     }
 }
 
@@ -75,12 +121,96 @@ fn list(path: &Path) -> Result<Vec<DirEntry>, FileError> {
             kind if kind.is_symlink() => fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()),
             kind => kind.is_dir(),
         };
+        // On Windows the time comes with the listing, at no cost.
+        let modified = entry.metadata().and_then(|m| m.modified()).ok();
         entries.push(DirEntry {
             name: entry.file_name().to_string_lossy().into_owned(),
             is_folder,
+            modified,
         });
     }
     Ok(entries)
+}
+
+/// As `diskFileSystemProvider.ts`'s `rename` with the checks of `fileService.ts`'s
+/// `doValidateMoveCopy`: a folder does not go into itself, and a change of case is not a replace.
+fn rename(from: &Path, to: &Path, overwrite: bool) -> Result<(), FileError> {
+    fs::symlink_metadata(from)?;
+    if same_path(from, to) {
+        // Only the case changes, or nothing.
+        fs::rename(from, to)?;
+        return Ok(());
+    }
+    check_target(from, to, overwrite)?;
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    fs::rename(from, to)?;
+    Ok(())
+}
+
+fn copy(from: &Path, to: &Path, overwrite: bool) -> Result<(), FileError> {
+    let metadata = fs::metadata(from)?;
+    if same_path(from, to) {
+        return Err(FileError::Exists);
+    }
+    check_target(from, to, overwrite)?;
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    if metadata.is_dir() {
+        copy_folder(from, to)?;
+    } else {
+        fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if fs::metadata(entry.path())?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Fails when `to` is inside `from`, or is taken and may not be replaced. Deletes what is there
+/// when it may.
+fn check_target(from: &Path, to: &Path, overwrite: bool) -> Result<(), FileError> {
+    if relative(from, to).is_some() {
+        return Err(FileError::IntoItself);
+    }
+    if fs::symlink_metadata(to).is_ok() {
+        if !overwrite {
+            return Err(FileError::Exists);
+        }
+        delete(to, false)?;
+    }
+    Ok(())
+}
+
+/// The same file or folder, maybe in another case.
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || (cfg!(windows) && relative(a, b).is_some_and(|rest| rest.as_os_str().is_empty()))
+}
+
+fn delete(path: &Path, to_trash: bool) -> Result<(), FileError> {
+    let metadata = fs::symlink_metadata(path)?;
+    if to_trash {
+        return trash::delete(path).map_err(|err| FileError::NoTrash(err.to_string()));
+    }
+    if metadata.is_dir() {
+        fs::remove_dir_all(path)?;
+    } else {
+        fs::remove_file(path)?;
+    }
+    Ok(())
 }
 
 fn write(path: &Path, bytes: &[u8], options: WriteOptions) -> Result<FileStat, FileError> {

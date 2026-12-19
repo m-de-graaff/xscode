@@ -11,11 +11,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
+use crate::workspace::WorkspaceId;
+
 /// The backups folder's name in the user data folder.
 pub const BACKUPS_DIR: &str = "Backups";
 
-/// The folder of the main window's backups, in [`BACKUPS_DIR`]. VS Code names an empty window's
-/// folder after the time it opened; this app has one window.
+/// The folder of the backups of the main window without a folder, in [`BACKUPS_DIR`]. VS Code
+/// names an empty window's folder after the time it opened; this app has one window.
 const MAIN_WINDOW: &str = "main";
 
 /// `PREAMBLE_MAX_LENGTH`: a first line this long or longer goes without its meta.
@@ -196,10 +198,18 @@ struct Order {
 }
 
 impl Backups {
-    /// The backups in a user data folder. Nothing is created until a backup is written.
+    /// The backups of the window without a folder in a user data folder. Nothing is created
+    /// until a backup is written.
     pub fn new(user_data_dir: &Path) -> Self {
+        Self::for_workspace(user_data_dir, None)
+    }
+
+    /// The backups of a workspace, in a folder named by its id as in VS Code; without one, the
+    /// window's.
+    pub fn for_workspace(user_data_dir: &Path, workspace: Option<&WorkspaceId>) -> Self {
+        let name = workspace.map_or(MAIN_WINDOW, WorkspaceId::as_str);
         Self {
-            folder: user_data_dir.join(BACKUPS_DIR).join(MAIN_WINDOW),
+            folder: user_data_dir.join(BACKUPS_DIR).join(name),
             order: Arc::default(),
         }
     }

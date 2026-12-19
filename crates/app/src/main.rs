@@ -13,9 +13,16 @@ struct Args {
 
 fn main() {
     let args = parse_args(std::env::args_os().skip(1));
+    // A folder on the command line opens as the workspace, as `code <folder>` does.
+    let path = args.file.and_then(absolute);
+    let (folder, file) = match path {
+        Some(path) if path.is_dir() => (Some(path), None),
+        path => (None, path),
+    };
     let options = ui::RunOptions {
         user_data_dir: args.user_data_dir.and_then(absolute),
-        file: args.file.and_then(absolute),
+        file,
+        folder,
         ..Default::default()
     };
     ui::run(Arc::new(backend::LocalBackend), options);
@@ -28,7 +35,7 @@ fn absolute(path: PathBuf) -> Option<PathBuf> {
 }
 
 /// `--user-data-dir <dir>` keeps state in `<dir>` instead of `%LOCALAPPDATA%\xscode`, as in
-/// VS Code. The first argument that is not a flag is the file to show.
+/// VS Code. The first argument that is not a flag is the file or folder to show.
 fn parse_args(args: impl IntoIterator<Item = OsString>) -> Args {
     let mut parsed = Args::default();
     let mut args = args.into_iter();

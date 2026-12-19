@@ -18,11 +18,13 @@ pub(crate) enum Fallback {
     Over(&'static str, f32, &'static str),
     /// Another color, darker: VS Code's `darken`.
     Darken(&'static str, f64),
+    /// Another color, lighter: VS Code's `lighten`.
+    Lighten(&'static str, f64),
     /// The first color, or the second when the first has none.
     First(&'static str, &'static str),
 }
 
-use Fallback::{Darken, First, Hex, Over, Ref, Transparent, Unset};
+use Fallback::{Darken, First, Hex, Lighten, Over, Ref, Transparent, Unset};
 
 /// VS Code's `WORKBENCH_BACKGROUND`, which no theme sets: Modern UI makes its shell opaque over it.
 pub const WORKBENCH_BACKGROUND: &str = "_workbench.background";
@@ -138,6 +140,33 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
     (
         "inputOption.hoverBackground",
         [Hex(0x5a5d5e80), Hex(0xb8b8b850), Unset, Unset],
+    ),
+    (
+        "inputValidation.errorBackground",
+        [
+            Hex(0x5a1d1dff),
+            Hex(0xf2dedeff),
+            Hex(0x000000ff),
+            Hex(0xffffffff),
+        ],
+    ),
+    (
+        "inputValidation.warningBackground",
+        [
+            Hex(0x352a05ff),
+            Hex(0xf6f5d2ff),
+            Hex(0x000000ff),
+            Hex(0xffffffff),
+        ],
+    ),
+    (
+        "inputValidation.warningBorder",
+        [
+            Hex(0xb89500ff),
+            Hex(0xb89500ff),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
     ),
     (
         "inputValidation.errorBorder",
@@ -589,6 +618,51 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
     ),
     ("sideBarSectionHeader.border", [Ref("contrastBorder"); 4]),
     (
+        "list.focusOutline",
+        [
+            Ref("focusBorder"),
+            Ref("focusBorder"),
+            Ref("contrastActiveBorder"),
+            Ref("contrastActiveBorder"),
+        ],
+    ),
+    ("button.foreground", [Hex(0xffffffff); 4]),
+    (
+        "button.background",
+        [
+            Hex(0x0e639cff),
+            Hex(0x007accff),
+            Hex(0x000000ff),
+            Hex(0x0f4a85ff),
+        ],
+    ),
+    (
+        "button.hoverBackground",
+        [
+            Lighten("button.background", 0.2),
+            Darken("button.background", 0.2),
+            Ref("button.background"),
+            Ref("button.background"),
+        ],
+    ),
+    (
+        "listFilterWidget.noMatchesOutline",
+        [
+            Hex(0xbe1100ff),
+            Hex(0xbe1100ff),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
+        "list.dropBackground",
+        [Hex(0x062f4aff), Hex(0xd6ebffff), Unset, Unset],
+    ),
+    (
+        "list.errorForeground",
+        [Hex(0xf88070ff), Hex(0xb01011ff), Unset, Unset],
+    ),
+    (
         "list.hoverBackground",
         [
             Hex(0x2a2d2eff),
@@ -847,6 +921,57 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         "widget.border",
         [Unset, Unset, Ref("contrastBorder"), Ref("contrastBorder")],
     ),
+    // Menus, as the explorer's context menu (`menuColors.ts`, `inputColors.ts`).
+    (
+        "dropdown.background",
+        [
+            Hex(0x3c3c3cff),
+            Hex(0xffffffff),
+            Hex(0x000000ff),
+            Hex(0xffffffff),
+        ],
+    ),
+    (
+        "dropdown.foreground",
+        [
+            Hex(0xf0f0f0ff),
+            Ref("foreground"),
+            Hex(0xffffffff),
+            Ref("foreground"),
+        ],
+    ),
+    ("menu.background", [Ref("dropdown.background"); 4]),
+    ("menu.foreground", [Ref("dropdown.foreground"); 4]),
+    (
+        "menu.selectionBackground",
+        [Ref("list.activeSelectionBackground"); 4],
+    ),
+    (
+        "menu.selectionForeground",
+        [Ref("list.activeSelectionForeground"); 4],
+    ),
+    (
+        "menu.selectionBorder",
+        [
+            Unset,
+            Unset,
+            Ref("contrastActiveBorder"),
+            Ref("contrastActiveBorder"),
+        ],
+    ),
+    (
+        "menu.separatorBackground",
+        [
+            Transparent("foreground", 0.2),
+            Transparent("foreground", 0.2),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
+        "menu.border",
+        [Unset, Unset, Ref("contrastBorder"), Ref("contrastBorder")],
+    ),
 ];
 
 /// The default of a color, `None` when it has none or is not known.
@@ -880,6 +1005,7 @@ impl Fallback {
                 Some(color(background).map_or(over, |background| over.make_opaque(background)))
             }
             Darken(id, factor) => color(id).map(|color| color.darken(factor)),
+            Lighten(id, factor) => color(id).map(|color| color.lighten(factor)),
             First(id, other) => color(id).or_else(|| color(other)),
         }
     }

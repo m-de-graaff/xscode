@@ -72,6 +72,17 @@ impl Color {
     }
 }
 
+impl Color {
+    /// VS Code's `Color.lighten`: the lightness made `factor` times greater.
+    pub fn lighten(self, factor: f64) -> Color {
+        let [r, g, b, _] = self.channels();
+        let (h, s, l) = to_hsl(r / 255.0, g / 255.0, b / 255.0);
+        let l = round3((l + l * factor).clamp(0.0, 1.0));
+        let [r, g, b] = from_hsl(h, s, l);
+        Color(r << 24 | g << 16 | b << 8 | self.0 & 0xff)
+    }
+}
+
 fn round3(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
 }
@@ -174,6 +185,12 @@ mod tests {
             Color(0x11223380).make_opaque(Color(0xffffff80)),
             Color(0x11223380)
         );
+    }
+
+    #[test]
+    fn lighten_raises_the_lightness() {
+        // The dark `button.hoverBackground`: `button.background` lightened by 20 %.
+        assert_eq!(Color(0x0e639cff).lighten(0.2), Color(0x1177bbff));
     }
 
     #[test]

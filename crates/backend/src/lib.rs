@@ -1,14 +1,17 @@
 //! Everything that touches the workspace goes through the [`Backend`] trait, so the app works the
-//! same for local and remote folders. So far it reads and writes files and lists folders, on this
-//! machine. Each later phase adds its own calls.
+//! same for local and remote folders. So far it reads, writes, makes, moves, copies and deletes
+//! files and folders, lists folders and watches them, on this machine. Each later phase adds its
+//! own calls.
 
 mod local;
+mod watch;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::SystemTime;
 
 pub use local::LocalBackend;
+pub use watch::{ChangeKind, FileChange, Watch, coalesce};
 
 /// The answer to a call. Dropping it before it is polled cancels the call.
 pub type Reply<T> = Pin<Box<dyn Future<Output = Result<T, FileError>> + Send>>;
@@ -22,6 +25,63 @@ pub trait Backend: Send + Sync {
 
     /// What is in a folder, in no order.
     fn list(&self, path: &Path) -> Reply<Vec<DirEntry>>;
+
+    /// What is at a path.
+    fn stat(&self, path: &Path) -> Reply<Stat>;
+
+    /// Makes a folder, with the folders it is in. Fails with [`FileError::Exists`] when there is
+    /// a file or folder at `path`.
+    fn create_folder(&self, path: &Path) -> Reply<()>;
+
+    /// Moves or renames a file or folder. What is at `to` is replaced only with `overwrite`;
+    /// otherwise the move fails with [`FileError::Exists`]. A change of case only is a rename.
+    fn rename(&self, from: &Path, to: &Path, overwrite: bool) -> Reply<()>;
+
+    /// Copies a file, or a folder with what is in it. What is at `to` is replaced only with
+    /// `overwrite`, and a folder is replaced whole.
+    fn copy(&self, from: &Path, to: &Path, overwrite: bool) -> Reply<()>;
+
+    /// Deletes a file, or a folder with what is in it: to the recycle bin with `to_trash`, for good
+    /// otherwise. A recycle bin that fails gives [`FileError::NoTrash`].
+    fn delete(&self, path: &Path, to_trash: bool) -> Reply<()>;
+
+    /// Starts watching a folder and everything in it. The changes come in batches, at most
+    /// [`watch::BATCH_DELAY`] after the first change of each. Paths that match one of `excludes`,
+    /// VS Code's `files.watcherExclude` glob patterns relative to `root`, are left out. Dropping the
+    /// [`Watch`] stops it.
+    fn watch(&self, root: &Path, excludes: &[String]) -> Result<Watch, FileError>;
+}
+
+/// What is at a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stat {
+    /// A folder, or a link to one.
+    pub is_folder: bool,
+    pub modified: SystemTime,
+    pub size: u64,
+}
+
+/// The path of `child` below `parent`, or `None` when it is not below it. Case is ignored on
+/// Windows, as its file systems do.
+pub fn relative(parent: &Path, child: &Path) -> Option<PathBuf> {
+    if let Ok(rest) = child.strip_prefix(parent) {
+        return Some(rest.to_owned());
+    }
+    if !cfg!(windows) {
+        return None;
+    }
+    let (mut parents, mut children) = (parent.components(), child.components());
+    for part in parents.by_ref() {
+        let other = children.next()?;
+        let same = part
+            .as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&other.as_os_str().to_string_lossy());
+        if !same {
+            return None;
+        }
+    }
+    Some(children.as_path().to_owned())
 }
 
 /// A file or folder in a folder.
@@ -30,6 +90,8 @@ pub struct DirEntry {
     pub name: String,
     /// A folder, or a link to one.
     pub is_folder: bool,
+    /// When it last changed, for `explorer.sortOrder` `modified`. `None` when that is not known.
+    pub modified: Option<SystemTime>,
 }
 
 /// Tells two versions of a file apart.
@@ -79,6 +141,12 @@ pub enum FileError {
     Changed,
     #[error("Another program has created the file.")]
     Exists,
+    /// A folder was to be moved or copied into itself.
+    #[error("A folder cannot be moved or copied into itself.")]
+    IntoItself,
+    /// The recycle bin could not take it, in the words of the system.
+    #[error("{0}")]
+    NoTrash(String),
     /// The write failed after it had started.
     #[error("The file may now be incomplete. {0}")]
     Incomplete(String),

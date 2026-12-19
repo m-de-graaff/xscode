@@ -3,9 +3,10 @@
 //! `src/vs/workbench/contrib/files/browser/editors/textFileSaveErrorHandler.ts` and
 //! `src/vs/workbench/services/dialogs/browser/abstractFileDialogService.ts`.
 
-mod auto_save;
+pub(crate) mod auto_save;
 mod encoding_picker;
 mod language_picker;
+mod outside;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +46,8 @@ pub struct Document {
     /// The file as last read or written. `Anything` after a write that failed halfway: the file can
     /// then have any content, so the text has to be saved again.
     on_disk: Expected,
+    /// Another program deleted the file: its tab is struck through until it is saved again.
+    pub deleted: bool,
     /// `Editor::alternative_version` when the text was the same as the file.
     saved_version: u64,
     /// Why the last save without asking failed: no more of them until a save the user asked for
@@ -189,13 +192,87 @@ impl Shell {
         }
     }
 
-    /// Shows a file that was picked, such as in the explorer.
-    pub fn open_existing(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.document.as_ref().and_then(|doc| doc.path.as_ref()) == Some(&path) {
+    /// The explorer moved or renamed the open file, or a folder it is in: the editor follows it,
+    /// with the language of its new name, and its unsaved text is backed up under that name.
+    /// The explorer deleted files: the open file, if one of them, is closed with its unsaved
+    /// text, as VS Code always does for a delete made in the application.
+    pub fn files_deleted(
+        &mut self,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.document.as_ref().and_then(|doc| doc.path.clone());
+        let Some(open) = open else { return };
+        if !paths
+            .iter()
+            .any(|path| backend::relative(path, &open).is_some())
+        {
             return;
         }
+        self.throw_away_backup(cx);
+        self.document = None;
+        self.update_title(window, cx);
+        self.explorer
+            .update(cx, |explorer, cx| explorer.show_file(None, cx));
+        cx.notify();
+    }
+
+    pub fn file_moved(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = &mut self.document else {
+            return;
+        };
+        let Some(rest) = doc
+            .path
+            .as_deref()
+            .and_then(|path| backend::relative(from, path))
+        else {
+            return;
+        };
+        let path = if rest.as_os_str().is_empty() {
+            to.to_owned()
+        } else {
+            to.join(rest)
+        };
+        let language = Language::for_path(&path);
+        doc.language_id = language_id(Some(&path), doc.view.read(cx).editor.buffer());
+        doc.path = Some(path.clone());
+        doc.view
+            .update(cx, |view, cx| view.set_language(language, cx));
+        self.update_title(window, cx);
+        self.explorer
+            .update(cx, |explorer, cx| explorer.show_file(Some(&path), cx));
+        self.back_up_moved(window, cx);
+    }
+
+    /// Opens a file chosen in the explorer. A click leaves the keyboard in the explorer, as VS
+    /// Code's preview does; Enter gives it to the editor.
+    pub fn open_from_explorer(
+        &mut self,
+        path: PathBuf,
+        focus_editor: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(doc) = &self.document
+            && doc.path.as_ref() == Some(&path)
+        {
+            if focus_editor {
+                let focus = doc.view.focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+            return;
+        }
+        self.editor_takes_focus = focus_editor;
         self.start(window, cx, async |shell, cx| {
             open(&shell, path, false, cx).await;
+            let _ = shell.update(cx, |shell, _| shell.editor_takes_focus = true);
         });
     }
 
@@ -275,6 +352,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<EditorView> {
+        // The options of the editor that goes stay with the folder.
+        self.keep_find_options(cx);
         let options = self.settings.editor.clone();
         let language = path.as_deref().and_then(Language::for_path);
         let language_id = language_id(path.as_deref(), &loaded.buffer);
@@ -283,8 +362,11 @@ impl Shell {
             view.set_language(language, cx);
             view
         });
+        self.apply_find_options(&view, cx);
         let focus = view.focus_handle(cx);
-        window.focus(&focus, cx);
+        if std::mem::replace(&mut self.editor_takes_focus, true) {
+            window.focus(&focus, cx);
+        }
         let version = view.read(cx).editor.alternative_version();
         // The backup of the text that was shown before stays, as VS Code keeps the backups of
         // editors it did not restore.
@@ -294,6 +376,7 @@ impl Shell {
             encoding: loaded.encoding,
             exact: loaded.exact,
             on_disk: loaded.on_disk,
+            deleted: false,
             saved_version: version,
             save_failed: None,
             backed_up: None,
@@ -317,15 +400,26 @@ impl Shell {
         view
     }
 
-    /// The editor calls this for every change, and for every blink of the cursor.
-    fn update_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let title = match &self.document {
-            Some(doc) => {
-                let dirty = if doc.is_dirty(cx) { "\u{25cf} " } else { "" };
-                format!("{dirty}{} - {WINDOW_TITLE}", doc.name())
-            }
-            None => WINDOW_TITLE.into(),
-        };
+    /// The editor calls this for every change, and for every blink of the cursor. VS Code's
+    /// `window.title`: `${dirty}${activeEditorShort}${separator}${rootName}${separator}${appName}`.
+    pub(crate) fn update_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut parts = Vec::new();
+        if let Some(doc) = &self.document {
+            let dirty = if doc.is_dirty(cx) { "\u{25cf} " } else { "" };
+            parts.push(format!("{dirty}{}", doc.name()));
+        }
+        if let Some(workspace) = &self.workspace {
+            parts.push(workspace.name());
+        }
+        parts.push(WINDOW_TITLE.into());
+        let title = parts.join(" - ");
+        let unsaved = self
+            .document
+            .as_ref()
+            .filter(|doc| doc.is_dirty(cx))
+            .and_then(|doc| doc.path.clone());
+        self.explorer
+            .update(cx, |explorer, _| explorer.set_unsaved(unsaved.as_deref()));
         if self.title != title {
             window.set_window_title(&title);
             self.title = title.into();
@@ -403,7 +497,7 @@ async fn load(
 }
 
 /// Asks what to do with unsaved changes. False when they have to stay.
-async fn may_discard(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> bool {
+pub(crate) async fn may_discard(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> bool {
     let dirty = shell.read_with(cx, |shell, cx| {
         let doc = shell.document.as_ref()?;
         doc.is_dirty(cx).then(|| doc.name())
@@ -625,6 +719,7 @@ async fn write(
         doc.path = Some(path.to_owned());
         doc.encoding = encoding;
         doc.on_disk = Expected::Same(stat);
+        doc.deleted = false;
         doc.exact = true;
         doc.saved_version = version;
         doc.save_failed = None;

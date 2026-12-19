@@ -10,8 +10,12 @@ use editor::{
 };
 use serde_json::{Map, Value};
 
+use crate::explorer::{self, ExplorerOptions, GlobMap};
 use crate::json;
 use crate::workbench::WorkbenchOptions;
+
+/// Settings that only the user's file sets: VS Code's `ConfigurationScope.APPLICATION`.
+const APPLICATION_SETTINGS: &[&str] = &["files.hotExit"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -27,6 +31,12 @@ pub struct Settings {
     /// `workbench.sideBar.location`, `workbench.panel.*`, `workbench.activityBar.location` and
     /// `workbench.statusBar.visible`.
     pub workbench: WorkbenchOptions,
+    /// `explorer.*`.
+    pub explorer: ExplorerOptions,
+    /// `files.exclude`: what the explorer hides.
+    pub files_exclude: GlobMap,
+    /// `files.watcherExclude`: what is not watched, relative to the folder.
+    pub watcher_exclude: GlobMap,
 }
 
 impl Default for Settings {
@@ -38,6 +48,9 @@ impl Default for Settings {
             color_theme: "XSCode".to_owned(),
             icon_theme: Some("xscode-lucide".to_owned()),
             workbench: WorkbenchOptions::default(),
+            explorer: ExplorerOptions::default(),
+            files_exclude: explorer::default_files_exclude(),
+            watcher_exclude: explorer::default_watcher_exclude(),
         }
     }
 }
@@ -52,6 +65,9 @@ pub struct FileOptions {
     pub auto_save_delay: u64,
     /// `files.hotExit`
     pub hot_exit: HotExit,
+    /// `files.autoSaveWorkspaceFilesOnly`: files outside the open folder are not saved without
+    /// being asked.
+    pub auto_save_workspace_files_only: bool,
 }
 
 impl Default for FileOptions {
@@ -60,6 +76,7 @@ impl Default for FileOptions {
             auto_save: AutoSave::Off,
             auto_save_delay: 1000,
             hot_exit: HotExit::OnExit,
+            auto_save_workspace_files_only: false,
         }
     }
 }
@@ -98,14 +115,23 @@ impl Settings {
     /// Reads the text of `settings.json`. What is not in it, not known or not valid has its
     /// default. The error is for the user.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let object = match json::parse(text)? {
-            Some(Value::Object(object)) => object,
-            Some(_) => return Err("Expected an object: { ... }".into()),
-            None => Map::new(),
-        };
         let mut settings = Self::default();
-        for (name, value) in &object {
+        for (name, value) in &object(text)? {
             settings.set(name, value);
+        }
+        Ok(settings)
+    }
+
+    /// Reads the user's `settings.json` and then a folder's `.vscode/settings.json` over it, as
+    /// VS Code's workspace settings, without the settings only the user's file may set. The error
+    /// is for the user, and says which file.
+    pub fn parse_layers(user: &str, folder: &str) -> Result<Self, String> {
+        let mut settings = Self::parse(user)?;
+        let folder = object(folder).map_err(|error| format!("The folder's settings: {error}"))?;
+        for (name, value) in &folder {
+            if !APPLICATION_SETTINGS.contains(&name.as_str()) {
+                settings.set(name, value);
+            }
         }
         Ok(settings)
     }
@@ -117,7 +143,7 @@ impl Settings {
             }
             return;
         }
-        if self.workbench.set(name, value) {
+        if self.workbench.set(name, value) || self.explorer.set(name, value) {
             return;
         }
         let editor = &mut self.editor;
@@ -158,6 +184,11 @@ impl Settings {
                     }
                 }),
             ),
+            "files.exclude" => self.files_exclude.merge(value),
+            "files.watcherExclude" => self.watcher_exclude.merge(value),
+            "files.autoSaveWorkspaceFilesOnly" => {
+                set(&mut self.files.auto_save_workspace_files_only, flag(value))
+            }
             "files.hotExit" => {
                 let hot_exit = match value.as_str() {
                     Some("off") => Some(HotExit::Off),
@@ -388,6 +419,15 @@ fn set<T>(setting: &mut T, value: Option<T>) {
     }
 }
 
+/// The object of a settings file; an empty file is an empty object.
+fn object(text: &str) -> Result<Map<String, Value>, String> {
+    match json::parse(text)? {
+        Some(Value::Object(object)) => Ok(object),
+        Some(_) => Err("Expected an object: { ... }".into()),
+        None => Ok(Map::new()),
+    }
+}
+
 fn text(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
 }
@@ -565,6 +605,7 @@ mod tests {
                 auto_save: AutoSave::AfterDelay,
                 auto_save_delay: 500,
                 hot_exit: HotExit::Off,
+                auto_save_workspace_files_only: false,
             },
             color_theme: "Light+".into(),
             icon_theme: Some("vscode-icons".into()),
@@ -575,6 +616,7 @@ mod tests {
                 activity_bar_location: ActivityBarLocation::Top,
                 status_bar_visible: false,
             },
+            ..Settings::default()
         };
         assert_eq!(Settings::parse(text), Ok(expected));
     }

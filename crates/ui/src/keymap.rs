@@ -79,6 +79,13 @@ pub fn status_message(cx: &App) -> Option<&str> {
         .map(|(text, _)| text.as_str())
 }
 
+/// The keys shown for a command in a menu, where the focus has `context`: `Ctrl+K Ctrl+O`.
+pub fn label_for(command: &str, context: &[KeyContext], cx: &App) -> Option<String> {
+    let keymap = cx.try_global::<Keymap>()?;
+    let keys = keymap.resolver.primary(command, &self::context(context))?;
+    Some(keys.iter().map(Chord::label).collect::<Vec<_>>().join(" "))
+}
+
 fn labels(keys: &[Chord]) -> String {
     keys.iter().map(Chord::label).collect::<Vec<_>>().join(", ")
 }

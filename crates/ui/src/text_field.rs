@@ -39,6 +39,11 @@ const EDITS: [&str; 11] = [
     "editor.action.clipboardPasteAction",
 ];
 
+/// The command Enter runs in a text box: typing a line break, which a box does not take.
+pub fn is_line_break(command: &crate::keymap::RunCommand) -> bool {
+    command.id == "type" && command.args.get("text").and_then(Value::as_str) == Some("\n")
+}
+
 pub enum FieldEvent {
     /// The keyboard, the mouse or an input method changed the text.
     Changed,
@@ -130,6 +135,12 @@ impl TextField {
     pub fn focus_and_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.select_all();
         window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Selects these characters, as a rename selects a name without its extension.
+    pub fn select_chars(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        self.select(range.start, range.end);
         cx.notify();
     }
 

@@ -142,13 +142,18 @@ fn a_folder_lists_its_files_and_folders() {
     fs::create_dir(dir.path().join("a")).unwrap();
     let mut entries = now(LocalBackend.list(dir.path())).unwrap();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
+    for entry in &mut entries {
+        entry.modified = None;
+    }
     let folder = |name: &str| DirEntry {
         name: name.into(),
         is_folder: true,
+        modified: None,
     };
     let file = DirEntry {
         name: "b.txt".into(),
         is_folder: false,
+        modified: None,
     };
     assert_eq!(entries, [folder("a"), file]);
 }

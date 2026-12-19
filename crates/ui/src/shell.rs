@@ -6,15 +6,16 @@ use std::sync::Arc;
 
 use backend::Backend;
 use gpui::{
-    App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Task, Window, div,
-    prelude::*, px, rgba,
+    Context, Entity, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*,
+    px, rgba,
 };
 use settings::{ActivityBarLocation, PanelLocation, Settings, SideBarLocation};
 use state::{Backups, LayoutState, PanelPosition, StateStore};
 
 use crate::active_theme;
 use crate::activity_bar::{self, ActivityItem};
-use crate::explorer::{Explorer, OpenFile};
+use crate::context_menu::ContextMenu;
+use crate::explorer::{Explorer, ExplorerEvent};
 use crate::files::Document;
 use crate::icons;
 use crate::keymap::{self, RunCommand};
@@ -28,6 +29,7 @@ use crate::sashes::SashDrag;
 use crate::tab_bar::{self, TabInfo};
 use crate::title_bar;
 use crate::user_files::UserFiles;
+use crate::workspace::Workspace;
 use crate::{WINDOW_TITLE, window_state};
 
 /// The commands that work in the open editor with the keyboard anywhere in the window: the ones
@@ -58,9 +60,15 @@ pub struct Shell {
     pub closed: bool,
     /// Where unsaved text is backed up. `None` without a user data folder of this app's own.
     pub backups: Option<Backups>,
+    /// The user data folder, when backups are kept in it.
+    pub user_data_dir: Option<std::path::PathBuf>,
+    /// The folder open in the window.
+    pub workspace: Option<Workspace>,
+    /// Whether the next file shown takes the keyboard: not when it was clicked in the explorer.
+    pub editor_takes_focus: bool,
     /// Has the focus when no editor is open, so that keys work.
     pub focus: FocusHandle,
-    /// The folder of the open file, in the side bar.
+    /// The workspace folder, in the side bar.
     pub explorer: Entity<Explorer>,
     /// What is shown, where and how big.
     pub layout: LayoutState,
@@ -71,6 +79,8 @@ pub struct Shell {
     /// The sash the mouse has stayed on, and the wait before it shows.
     pub sash_hover: Option<SashTarget>,
     pub sash_hover_task: Option<Task<()>>,
+    /// The explorer's context menu, while it is open.
+    pub context_menu: Option<(Entity<ContextMenu>, gpui::Subscription)>,
     /// The quick pick that is open, and the one that fades out.
     pub quick_input: Option<QuickInput>,
     pub quick_closing: Option<Closing>,
@@ -114,6 +124,7 @@ impl Shell {
         // Windows ends the session with the window open.
         cx.on_app_quit(|shell, cx| {
             shell.save_layout();
+            shell.save_workspace_state(cx);
             shell.back_up_now(cx);
             async {}
         })
@@ -121,9 +132,22 @@ impl Shell {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let explorer = cx.new(|cx| Explorer::new(backend.clone(), cx));
-        cx.subscribe_in(&explorer, window, |shell, _, OpenFile(path), window, cx| {
-            shell.open_existing(path.clone(), window, cx);
-        })
+        cx.subscribe_in(
+            &explorer,
+            window,
+            |shell, _, event, window, cx| match event {
+                ExplorerEvent::OpenFile { path, focus_editor } => {
+                    shell.open_from_explorer(path.clone(), *focus_editor, window, cx)
+                }
+                ExplorerEvent::OpenFolder => shell.choose_folder(window, cx),
+                ExplorerEvent::Changed(changes) => shell.files_changed(changes, window, cx),
+                ExplorerEvent::Moved { from, to } => shell.file_moved(from, to, window, cx),
+                ExplorerEvent::Deleted(paths) => shell.files_deleted(paths, window, cx),
+                ExplorerEvent::ContextMenu { position, entries } => {
+                    shell.show_context_menu(entries.clone(), *position, window, cx)
+                }
+            },
+        )
         .detach();
         let layout = store
             .as_ref()
@@ -142,6 +166,7 @@ impl Shell {
             sash_drag: None,
             sash_hover: None,
             sash_hover_task: None,
+            context_menu: None,
             quick_input: None,
             quick_closing: None,
             quick_opened: 0,
@@ -156,15 +181,19 @@ impl Shell {
             closing: false,
             closed: false,
             backups: None,
+            user_data_dir: None,
+            workspace: None,
+            editor_takes_focus: true,
             focus,
         }
     }
 
-    pub fn save_placement(&self, window: &Window, cx: &App) {
+    pub fn save_placement(&mut self, window: &Window, cx: &mut Context<Self>) {
         if let Some(store) = &self.store {
             window_state::save(window, cx, store);
         }
         self.save_layout();
+        self.save_workspace_state(cx);
     }
 }
 
@@ -280,6 +309,7 @@ impl Render for Shell {
                     path: &path,
                     dirty: doc.is_dirty(cx),
                     language_id: doc.language_id,
+                    deleted: doc.deleted,
                 };
                 tab_bar::tab_bar(tab, &colors, window, cx)
             });
@@ -360,6 +390,7 @@ impl Render for Shell {
             .children(status_bar)
             .children(sashes)
             .children(quick_pick)
+            .children(self.context_menu.as_ref().map(|(menu, _)| menu.clone()))
     }
 }
 
