@@ -321,7 +321,7 @@ impl Shell {
 
 /// The one edit that makes `old`, the text of `buffer`, into `new`: what is between their common
 /// start and their common end, never between a CR and its LF.
-fn edit_between(buffer: &TextBuffer, old: &str, new: &str) -> Edit {
+pub(crate) fn edit_between(buffer: &TextBuffer, old: &str, new: &str) -> Edit {
     let old: Vec<char> = old.chars().collect();
     let new: Vec<char> = new.chars().collect();
     let mut start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();

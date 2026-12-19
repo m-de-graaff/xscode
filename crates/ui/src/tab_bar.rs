@@ -29,6 +29,9 @@ pub struct TabInfo<'a> {
     pub dirty: bool,
     /// VS Code's language id of the file.
     pub language_id: &'a str,
+    /// Another program deleted the file: the name is struck through in `list.errorForeground`,
+    /// VS Code's decoration of an orphaned file (`textFileService.ts`).
+    pub deleted: bool,
 }
 
 pub fn tab_bar(
@@ -82,7 +85,19 @@ pub fn tab_bar(
         .border_r_1()
         .border_color(rgba(colors.tab_border))
         .children(icon)
-        .child(div().flex_1().whitespace_nowrap().child(name))
+        .child(
+            div()
+                .debug_selector(|| "tab-name".into())
+                .flex_1()
+                .whitespace_nowrap()
+                .when(tab.deleted, |name| {
+                    name.line_through()
+                        .when(colors.list_error_fg & 0xff != 0, |name| {
+                            name.text_color(rgba(colors.list_error_fg))
+                        })
+                })
+                .child(name),
+        )
         .child(actions)
         // Over the tab, as VS Code draws them: a line at the top and at the bottom.
         .child(line(colors.tab_active_border_top).top_0())

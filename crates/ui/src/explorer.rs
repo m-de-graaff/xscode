@@ -1656,7 +1656,10 @@ pub(crate) mod tests {
                 start.elapsed() < std::time::Duration::from_secs(5),
                 "timed out"
             );
+            // Timers run on the test clock: it goes as fast as the real one here.
             std::thread::sleep(std::time::Duration::from_millis(10));
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(10));
         }
     }
 

@@ -301,6 +301,7 @@ impl Render for Shell {
                     path: &path,
                     dirty: doc.is_dirty(cx),
                     language_id: doc.language_id,
+                    deleted: doc.deleted,
                 };
                 tab_bar::tab_bar(tab, &colors, window, cx)
             });

@@ -193,9 +193,15 @@ impl Shell {
         });
     }
 
-    /// Other programs changed files in the folder: its settings are read again when they
-    /// changed.
-    pub fn files_changed(&mut self, changes: &[FileChange], window: &Window, cx: &Context<Self>) {
+    /// Other programs changed files in the folder: the open file is read again, and the
+    /// folder's settings when they changed.
+    pub fn files_changed(
+        &mut self,
+        changes: &[FileChange],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_file_changed(changes, window, cx);
         let Some(workspace) = &self.workspace else {
             return;
         };
@@ -488,6 +494,84 @@ mod tests {
             fs::read_to_string(folder.join("notes.txt")).unwrap(),
             "xreadme"
         );
+    }
+
+    /// The folder open, README.md in the editor, and the folder watched.
+    fn watching<'a>(
+        cx: &'a mut TestAppContext,
+        setup: &Setup,
+    ) -> (Entity<Shell>, PathBuf, &'a mut VisualTestContext) {
+        let folder = setup.project.path().to_owned();
+        let readme = folder.join("README.md");
+        let (shell, cx) = start(cx, setup, Some(folder), Some(readme.clone()));
+        let explorer = shell.read_with(cx, |shell, _| shell.explorer.clone());
+        crate::explorer::tests::watch(&explorer, cx);
+        (shell, readme, cx)
+    }
+
+    fn text(shell: &Entity<Shell>, cx: &VisualTestContext) -> String {
+        shell.read_with(cx, |shell, cx| {
+            let doc = shell.document.as_ref().unwrap();
+            doc.view.read(cx).editor.buffer().text()
+        })
+    }
+
+    #[gpui::test]
+    fn an_open_file_changed_by_another_program_is_read_again(cx: &mut TestAppContext) {
+        let setup = setup();
+        let (shell, readme, cx) = watching(cx, &setup);
+        fs::write(&readme, "theirs").unwrap();
+        let took = crate::explorer::tests::until(cx, |cx| text(&shell, cx) == "theirs");
+        assert!(took < std::time::Duration::from_secs(1), "took {took:?}");
+        assert!(!title(&shell, cx).starts_with('\u{25cf}'));
+        // As an edit: undo goes back to what was read before, unsaved.
+        cx.simulate_keystrokes("ctrl-z");
+        cx.run_until_parked();
+        assert_eq!(text(&shell, cx), "readme");
+        assert!(title(&shell, cx).starts_with('\u{25cf}'));
+    }
+
+    #[gpui::test]
+    fn unsaved_changes_stay_when_another_program_changes_the_file(cx: &mut TestAppContext) {
+        let setup = setup();
+        let (shell, readme, cx) = watching(cx, &setup);
+        cx.simulate_input("x");
+        fs::write(&readme, "theirs").unwrap();
+        // The explorer sees the change; the editor keeps its text.
+        fs::write(setup.project.path().join("probe.txt"), "").unwrap();
+        crate::explorer::tests::until(cx, |cx| cx.debug_bounds("explorer-row-probe.txt").is_some());
+        assert_eq!(text(&shell, cx), "xreadme");
+    }
+
+    #[gpui::test]
+    fn a_deleted_open_file_is_struck_through_and_saving_makes_it_again(cx: &mut TestAppContext) {
+        let setup = setup();
+        let (shell, readme, cx) = watching(cx, &setup);
+        fs::remove_file(&readme).unwrap();
+        crate::explorer::tests::until(cx, |cx| {
+            shell.read_with(cx, |shell, _| shell.document.as_ref().unwrap().deleted)
+        });
+        assert_eq!(text(&shell, cx), "readme");
+        assert!(cx.debug_bounds("tab-name").is_some());
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.save_file(window, cx)));
+        cx.run_until_parked();
+        assert_eq!(fs::read_to_string(&readme).unwrap(), "readme");
+        shell.read_with(cx, |shell, _| {
+            assert!(!shell.document.as_ref().unwrap().deleted)
+        });
+    }
+
+    #[gpui::test]
+    fn a_file_deleted_and_made_again_at_once_is_not_taken_for_deleted(cx: &mut TestAppContext) {
+        let setup = setup();
+        let (shell, readme, cx) = watching(cx, &setup);
+        // As editors save: delete, then write.
+        fs::remove_file(&readme).unwrap();
+        fs::write(&readme, "saved").unwrap();
+        crate::explorer::tests::until(cx, |cx| text(&shell, cx) == "saved");
+        shell.read_with(cx, |shell, _| {
+            assert!(!shell.document.as_ref().unwrap().deleted)
+        });
     }
 
     #[gpui::test]

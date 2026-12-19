@@ -646,6 +646,10 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         ],
     ),
     (
+        "list.errorForeground",
+        [Hex(0xf88070ff), Hex(0xb01011ff), Unset, Unset],
+    ),
+    (
         "list.hoverBackground",
         [
             Hex(0x2a2d2eff),

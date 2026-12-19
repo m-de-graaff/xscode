@@ -6,6 +6,7 @@
 pub(crate) mod auto_save;
 mod encoding_picker;
 mod language_picker;
+mod outside;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +46,8 @@ pub struct Document {
     /// The file as last read or written. `Anything` after a write that failed halfway: the file can
     /// then have any content, so the text has to be saved again.
     on_disk: Expected,
+    /// Another program deleted the file: its tab is struck through until it is saved again.
+    pub deleted: bool,
     /// `Editor::alternative_version` when the text was the same as the file.
     saved_version: u64,
     /// Why the last save without asking failed: no more of them until a save the user asked for
@@ -349,6 +352,7 @@ impl Shell {
             encoding: loaded.encoding,
             exact: loaded.exact,
             on_disk: loaded.on_disk,
+            deleted: false,
             saved_version: version,
             save_failed: None,
             backed_up: None,
@@ -684,6 +688,7 @@ async fn write(
         doc.path = Some(path.to_owned());
         doc.encoding = encoding;
         doc.on_disk = Expected::Same(stat);
+        doc.deleted = false;
         doc.exact = true;
         doc.saved_version = version;
         doc.save_failed = None;
