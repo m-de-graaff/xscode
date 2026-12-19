@@ -142,7 +142,6 @@ impl Tree {
         }
     }
 
-    #[cfg(test)]
     pub fn is_expanded(&self, folder: &Path) -> bool {
         self.expanded.contains(folder)
     }

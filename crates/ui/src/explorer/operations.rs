@@ -53,7 +53,7 @@ pub fn distinct_parents(items: Vec<Item>) -> Vec<Item> {
 }
 
 /// `getFileNamesMessage`
-fn file_names(items: &[Item]) -> String {
+pub(super) fn file_names(items: &[Item]) -> String {
     let mut lines: Vec<String> = items
         .iter()
         .take(MAX_CONFIRM_FILES)
@@ -238,9 +238,35 @@ impl Explorer {
         pasted: &[(PathBuf, PathBuf)],
         cx: &mut Context<Self>,
     ) {
+        self.transferred(clipboard.cut, pasted, cx);
+        if let Some((_, first)) = pasted.first() {
+            if let Some(tree) = &mut self.tree {
+                tree.reveal(first);
+            }
+            self.list_wanted(cx);
+            self.selection.set(first);
+            self.pending_reveal = Some(first.clone());
+            if pasted.len() == 1 && !first.is_dir() {
+                cx.emit(ExplorerEvent::OpenFile {
+                    path: first.clone(),
+                    focus_editor: false,
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// Items were moved (`moved`) or copied: the tree shows them where they are now, and the
+    /// window learns where moved ones went.
+    pub(super) fn transferred(
+        &mut self,
+        moved: bool,
+        pairs: &[(PathBuf, PathBuf)],
+        cx: &mut Context<Self>,
+    ) {
         let mut changes = Vec::new();
-        for (source, target) in pasted {
-            if clipboard.cut {
+        for (source, target) in pairs {
+            if moved {
                 if let Some(tree) = &mut self.tree {
                     tree.moved(source, target);
                 }
@@ -259,20 +285,6 @@ impl Explorer {
             });
         }
         self.list_changed(&changes, cx);
-        if let Some((_, first)) = pasted.first() {
-            if let Some(tree) = &mut self.tree {
-                tree.reveal(first);
-            }
-            self.list_wanted(cx);
-            self.selection.set(first);
-            self.pending_reveal = Some(first.clone());
-            if pasted.len() == 1 && !first.is_dir() {
-                cx.emit(ExplorerEvent::OpenFile {
-                    path: first.clone(),
-                    focus_editor: false,
-                });
-            }
-        }
         cx.notify();
     }
 
@@ -397,7 +409,7 @@ async fn delete_items(
 
 /// `pasteFileHandler` for files the explorer holds: each goes into the folder, under a free name
 /// for a copy. Returns where each went.
-async fn paste_items(
+pub(super) async fn paste_items(
     backend: &std::sync::Arc<dyn backend::Backend>,
     element: &Item,
     clipboard: &Clipboard,

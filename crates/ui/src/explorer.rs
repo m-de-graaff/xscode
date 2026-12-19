@@ -20,6 +20,7 @@
 //! over the explorer or it has the keyboard: 16 px icons with 2 px around them, 4 px apart, 8 px
 //! from the right (`paneview.css`).
 
+mod dnd;
 mod edit;
 mod exclude;
 mod menu;
@@ -175,6 +176,9 @@ struct Options {
     /// `explorer.copyPathSeparator` and `explorer.copyRelativePathSeparator`
     copy_path_separator: settings::PathSeparator,
     copy_relative_path_separator: settings::PathSeparator,
+    /// `explorer.enableDragAndDrop` and `explorer.confirmDragAndDrop`
+    drag_and_drop: bool,
+    confirm_drag_and_drop: bool,
 }
 
 impl Options {
@@ -201,6 +205,8 @@ impl Options {
             incremental_naming: explorer.incremental_naming,
             copy_path_separator: explorer.copy_path_separator,
             copy_relative_path_separator: explorer.copy_relative_path_separator,
+            drag_and_drop: explorer.enable_drag_and_drop,
+            confirm_drag_and_drop: explorer.confirm_drag_and_drop,
         }
     }
 }
@@ -240,6 +246,9 @@ pub struct Explorer {
     unsaved: Option<PathBuf>,
     /// What the open context menu's commands work on.
     menu_target: Option<Vec<PathBuf>>,
+    /// The folder dragged rows would go into, and the wait before it opens.
+    drop_target: Option<PathBuf>,
+    auto_expand: Option<Task<()>>,
     focus: FocusHandle,
 }
 
@@ -272,6 +281,8 @@ impl Explorer {
             clipboard: None,
             unsaved: None,
             menu_target: None,
+            drop_target: None,
+            auto_expand: None,
             focus: cx.focus_handle(),
         }
     }
@@ -913,6 +924,14 @@ impl Explorer {
         context
     }
 
+    /// Opens a folder, as one held over while rows are dragged.
+    fn open_folder(&mut self, folder: &Path, cx: &mut Context<Self>) {
+        let Some(tree) = &mut self.tree else { return };
+        tree.set_expanded(&[folder.to_owned()], true);
+        self.list_wanted(cx);
+        cx.notify();
+    }
+
     /// Opens or closes a folder, the folders that share its row with it, or the files nested
     /// under a file.
     fn toggle(&mut self, row: &Row, cx: &mut Context<Self>) {
@@ -1088,6 +1107,14 @@ impl Render for Explorer {
         let first = (top / ROW_HEIGHT).floor() as usize;
         let last = (((top + shown) / ROW_HEIGHT).ceil() as usize).min(count);
         let focused_path = self.selection.focused().map(Path::to_owned);
+        let selection_drag = self
+            .options
+            .drag_and_drop
+            .then(|| self.dragged_selection(&all));
+        let root_is_drop_target = self
+            .tree
+            .as_ref()
+            .is_some_and(|tree| self.in_drop_target(tree.root(), cx));
         let rows = all.into_iter().take(last).skip(first).map(|row| {
             let editing = self.edit.as_ref().filter(|_| self.editing(&row));
             let selected = self.selection.is_selected(&row.path) && editing.is_none();
@@ -1149,6 +1176,20 @@ impl Render for Explorer {
             // `.explorer-item.cut`
             let cut = self.is_cut(&row.path);
             let menu_path = row.path.clone();
+            let drop_target = self.in_drop_target(&row.path, cx);
+            let drag = selection_drag
+                .as_ref()
+                .filter(|_| editing.is_none())
+                .map(|selection| {
+                    if self.selection.is_selected(&row.path) {
+                        selection.clone()
+                    } else {
+                        dnd::DraggedItems::new(vec![operations::Item {
+                            path: row.path.clone(),
+                            is_folder: row.is_folder,
+                        }])
+                    }
+                });
             // `list.focusOutline` is drawn inside the row, as VS Code's `outline-offset: -1px`.
             let outline = has_focus_outline.then(|| {
                 div()
@@ -1177,6 +1218,11 @@ impl Render for Explorer {
                 })
                 .when(!selected, |row| {
                     row.hover(move |style| style.bg(rgba(colors.list_hover_bg)))
+                })
+                // `.monaco-list-row.drop-target`, over the selection.
+                .when(drop_target, |row| row.bg(rgba(colors.list_drop_bg)))
+                .when_some(drag, |row, drag| {
+                    row.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                 })
                 .children(twistie)
                 .children(icon.map(|icon| div().flex_none().mr(px(ICON_GAP)).child(icon)))
@@ -1295,6 +1341,20 @@ impl Render for Explorer {
                         .children(rows),
                 )
                 .children(slider)
+                .when(root_is_drop_target, |list| {
+                    list.bg(rgba(colors.list_drop_bg))
+                })
+                .on_drag_move(cx.listener(
+                    |explorer, event: &gpui::DragMoveEvent<dnd::DraggedItems>, window, cx| {
+                        explorer.drag_moved(event, window, cx);
+                    },
+                ))
+                .on_drop(
+                    cx.listener(|explorer, dragged: &dnd::DraggedItems, window, cx| {
+                        let y = window.mouse_position().y.as_f32();
+                        explorer.dropped(dragged, y, window, cx);
+                    }),
+                )
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(|explorer, event: &gpui::MouseDownEvent, window, cx| {
