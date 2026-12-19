@@ -13,7 +13,7 @@ use gpui::{AppContext, AsyncWindowContext, Context, WeakEntity, Window};
 use settings::IncrementalNaming;
 
 use super::names::increment_name;
-use super::{Explorer, ExplorerEvent};
+use super::{Explorer, ExplorerEvent, undo};
 use crate::files::ask;
 
 /// `MAX_CONFIRM_FILES`: more names than this are counted, not listed.
@@ -225,6 +225,9 @@ impl Explorer {
                 if clipboard.cut {
                     explorer.clipboard = None;
                 }
+                let targets: Vec<PathBuf> = pasted.iter().map(|(_, to)| to.clone()).collect();
+                let label = undo::label(if clipboard.cut { "Move" } else { "Paste" }, &targets);
+                explorer.record_transfer(label, clipboard.cut, &pasted);
                 explorer.pasted(&clipboard, &pasted, cx);
             });
         })
@@ -369,6 +372,12 @@ async fn delete_items(
     let Ok(backend) = explorer.read_with(cx, |explorer, _| explorer.backend.clone()) else {
         return;
     };
+    // What brings them back: the contents of files, and empty folders.
+    let pairs: Vec<(PathBuf, bool)> = items
+        .iter()
+        .map(|item| (item.path.clone(), item.is_folder))
+        .collect();
+    let restore = undo::before_delete(&backend, &pairs, cx).await;
     loop {
         let mut done = Vec::new();
         let mut failed = None;
@@ -384,7 +393,20 @@ async fn delete_items(
                 }
             }
         }
-        let _ = explorer.update(cx, |explorer, cx| explorer.deleted(&done, cx));
+        let _ = explorer.update(cx, |explorer, cx| {
+            let paths: Vec<PathBuf> = done.iter().map(|item| item.path.clone()).collect();
+            let ops = restore
+                .iter()
+                .filter(
+                    |op| matches!(op, undo::FileOp::Create { path, .. } if paths.contains(path)),
+                )
+                .cloned()
+                .collect();
+            if !paths.is_empty() {
+                explorer.record(undo::label("Delete", &paths), undo::Kind::Delete, ops);
+            }
+            explorer.deleted(&done, cx);
+        });
         let Some(err) = failed else { return };
         let (message, detail, button) = if to_trash {
             let message = if cfg!(windows) {
@@ -474,7 +496,7 @@ pub(super) async fn paste_items(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::RefCell;
     use std::fs;
     use std::rc::Rc;
@@ -488,7 +510,7 @@ mod tests {
     use crate::explorer::tests::{bounds, click_on, explorer, focus, keys, selected};
 
     /// The local file system, with a Recycle Bin that always fails, so no test fills the real one.
-    struct NoBin;
+    pub(crate) struct NoBin;
 
     impl Backend for NoBin {
         fn read(&self, path: &Path) -> Reply<FileContent> {

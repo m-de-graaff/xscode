@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use super::names::{self, Message, Severity};
-use super::{Explorer, ExplorerEvent, IGNORE_CASE};
+use super::{Explorer, ExplorerEvent, IGNORE_CASE, undo};
 use crate::colors::Colors;
 use crate::text_field::{FieldEvent, TextField};
 
@@ -233,11 +233,39 @@ impl Explorer {
         cx.spawn_in(window, async move |explorer, cx| {
             let done = work.await;
             let _ = explorer.update_in(cx, |explorer, window, cx| match done {
-                Ok(()) => explorer.edit_done(&kind, &made, &target, cx),
+                Ok(()) => {
+                    explorer.record_edit(&kind, &name, &target);
+                    explorer.edit_done(&kind, &made, &target, cx);
+                }
                 Err(err) => explorer.edit_failed(&kind, &target, &err, window, cx),
             });
         })
         .detach();
+    }
+
+    /// What takes the edit back: `createBulkEdit` and `renameBulkEdit`.
+    fn record_edit(&mut self, kind: &EditKind, name: &str, target: &Path) {
+        match kind {
+            EditKind::NewFile | EditKind::NewFolder => self.record(
+                format!("Create {name}"),
+                undo::Kind::Create,
+                vec![undo::FileOp::Remove {
+                    path: target.to_owned(),
+                    folder: *kind == EditKind::NewFolder,
+                }],
+            ),
+            EditKind::Rename(from) => {
+                let old = from.file_name().unwrap_or_default().to_string_lossy();
+                self.record(
+                    format!("Rename {old} to {name}"),
+                    undo::Kind::Move,
+                    vec![undo::FileOp::Move {
+                        from: target.to_owned(),
+                        to: from.clone(),
+                    }],
+                );
+            }
+        }
     }
 
     /// The item was made or renamed: it shows, selected, and a new file opens.

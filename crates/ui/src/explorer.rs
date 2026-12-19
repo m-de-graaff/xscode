@@ -30,6 +30,7 @@ mod operations;
 mod selection;
 mod sort;
 mod tree;
+mod undo;
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -130,6 +131,8 @@ pub const EXPLORER_COMMANDS: &[&str] = &[
     "revealFileInOS",
     "copyFilePath",
     "copyRelativeFilePath",
+    "undo",
+    "redo",
 ];
 
 /// The name of the row a new file or folder is named in.
@@ -179,6 +182,9 @@ struct Options {
     /// `explorer.enableDragAndDrop` and `explorer.confirmDragAndDrop`
     drag_and_drop: bool,
     confirm_drag_and_drop: bool,
+    /// `explorer.enableUndo` and `explorer.confirmUndo`
+    enable_undo: bool,
+    confirm_undo: settings::UndoConfirm,
 }
 
 impl Options {
@@ -207,6 +213,8 @@ impl Options {
             copy_relative_path_separator: explorer.copy_relative_path_separator,
             drag_and_drop: explorer.enable_drag_and_drop,
             confirm_drag_and_drop: explorer.confirm_drag_and_drop,
+            enable_undo: explorer.enable_undo,
+            confirm_undo: explorer.confirm_undo,
         }
     }
 }
@@ -249,6 +257,8 @@ pub struct Explorer {
     /// The folder dragged rows would go into, and the wait before it opens.
     drop_target: Option<PathBuf>,
     auto_expand: Option<Task<()>>,
+    /// What Ctrl+Z and Ctrl+Y take back and do again.
+    undo_stack: undo::UndoStack,
     focus: FocusHandle,
 }
 
@@ -283,6 +293,7 @@ impl Explorer {
             menu_target: None,
             drop_target: None,
             auto_expand: None,
+            undo_stack: undo::UndoStack::default(),
             focus: cx.focus_handle(),
         }
     }
@@ -752,6 +763,7 @@ impl Explorer {
                 self.reveal_in_os(cx);
                 return true;
             }
+            "undo" | "redo" => return self.undo_redo(id == "redo", window, cx),
             "copyFilePath" | "copyRelativeFilePath" => {
                 self.copy_paths(id == "copyRelativeFilePath", cx);
                 return true;

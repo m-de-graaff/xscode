@@ -18,7 +18,7 @@ use gpui::{
 
 use super::operations::{Clipboard, Item, distinct_parents, file_names, paste_items};
 use super::tree::Row;
-use super::{Explorer, ExplorerEvent, ROW_HEIGHT};
+use super::{Explorer, ExplorerEvent, ROW_HEIGHT, undo};
 use crate::active_theme;
 use crate::files::ask;
 
@@ -258,7 +258,15 @@ impl Explorer {
                     cut: false,
                 };
                 let copied = paste_items(&backend, &element, &clipboard, naming, cx).await;
-                let _ = explorer.update(cx, |explorer, cx| explorer.copied(&copied, cx));
+                let _ = explorer.update(cx, |explorer, cx| {
+                    let items: Vec<(PathBuf, bool)> = copied
+                        .iter()
+                        .map(|(_, to)| (to.clone(), to.is_dir()))
+                        .collect();
+                    let label = format!("Copy {}", undo::suffix(&items));
+                    explorer.record_transfer(label, false, &copied);
+                    explorer.copied(&copied, cx);
+                });
             } else {
                 move_items(&explorer, sources, target, confirm, cx).await;
             }
@@ -296,6 +304,10 @@ async fn move_items(
     let Ok(backend) = explorer.read_with(cx, |explorer, _| explorer.backend.clone()) else {
         return;
     };
+    let labelled: Vec<(PathBuf, bool)> = sources
+        .iter()
+        .map(|source| (source.path.clone(), source.is_folder))
+        .collect();
     let moves: Vec<(Item, PathBuf)> = sources
         .into_iter()
         .map(|source| {
@@ -331,7 +343,11 @@ async fn move_items(
             }
         }
     }
-    let _ = explorer.update(cx, |explorer, cx| explorer.transferred(true, &moved, cx));
+    let _ = explorer.update(cx, |explorer, cx| {
+        let label = format!("Move {}", undo::suffix(&labelled));
+        explorer.record_transfer(label, true, &moved);
+        explorer.transferred(true, &moved, cx);
+    });
     if let Some(err) = failed {
         ask(cx, &err.to_string(), None, &["OK"]).await;
     }
