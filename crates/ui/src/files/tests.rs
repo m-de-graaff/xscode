@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
-use backend::{Backend, DirEntry, FileContent, FileStat, LocalBackend, Reply};
+use backend::{Backend, DirEntry, FileContent, FileStat, LocalBackend, Reply, Stat, Watch};
 use gpui::{EntityInputHandler, TestAppContext, VisualTestContext};
 use tempfile::{TempDir, tempdir};
 
@@ -330,6 +330,30 @@ impl Backend for FullDisk {
 
     fn list(&self, path: &Path) -> Reply<Vec<DirEntry>> {
         LocalBackend.list(path)
+    }
+
+    fn stat(&self, path: &Path) -> Reply<Stat> {
+        LocalBackend.stat(path)
+    }
+
+    fn create_folder(&self, path: &Path) -> Reply<()> {
+        LocalBackend.create_folder(path)
+    }
+
+    fn rename(&self, from: &Path, to: &Path, overwrite: bool) -> Reply<()> {
+        LocalBackend.rename(from, to, overwrite)
+    }
+
+    fn copy(&self, from: &Path, to: &Path, overwrite: bool) -> Reply<()> {
+        LocalBackend.copy(from, to, overwrite)
+    }
+
+    fn delete(&self, path: &Path, to_trash: bool) -> Reply<()> {
+        LocalBackend.delete(path, to_trash)
+    }
+
+    fn watch(&self, root: &Path, excludes: &[String]) -> Result<Watch, FileError> {
+        LocalBackend.watch(root, excludes)
     }
 }
 

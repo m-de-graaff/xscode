@@ -377,6 +377,7 @@ mod tests {
         DirEntry {
             name: name.into(),
             is_folder,
+            modified: None,
         }
     }
 
