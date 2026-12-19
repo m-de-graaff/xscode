@@ -7,6 +7,7 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableErro
 
 use crate::layout::LayoutState;
 use crate::window::WindowState;
+use crate::workspace::{WorkspaceId, WorkspaceState};
 
 /// The state file's name in the user data folder.
 pub const STATE_FILE: &str = "state.redb";
@@ -18,6 +19,8 @@ const APP_DIR: &str = "xscode";
 const UI_STATE: TableDefinition<&str, &[u8]> = TableDefinition::new("ui_state");
 const MAIN_WINDOW: &str = "window.main";
 const LAYOUT: &str = "workbench.layout";
+/// The folder that was open when the app last closed.
+const LAST_FOLDER: &str = "workspace.last";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
@@ -75,6 +78,38 @@ impl StateStore {
         self.put(LAYOUT, &bytes).map_err(StateError::from)
     }
 
+    /// What was kept for a workspace, or nothing kept when nothing was saved or it no longer
+    /// parses.
+    pub fn load_workspace(&self, id: &WorkspaceId) -> Result<WorkspaceState, StateError> {
+        Ok(self
+            .get(&workspace_key(id))?
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn save_workspace(
+        &self,
+        id: &WorkspaceId,
+        state: &WorkspaceState,
+    ) -> Result<(), StateError> {
+        let bytes = serde_json::to_vec(state)?;
+        self.put(&workspace_key(id), &bytes)
+            .map_err(StateError::from)
+    }
+
+    /// The folder that was open when the app last closed, to open again.
+    pub fn load_last_folder(&self) -> Result<Option<PathBuf>, StateError> {
+        Ok(self
+            .get(LAST_FOLDER)?
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .flatten())
+    }
+
+    pub fn save_last_folder(&self, folder: Option<&Path>) -> Result<(), StateError> {
+        let bytes = serde_json::to_vec(&folder)?;
+        self.put(LAST_FOLDER, &bytes).map_err(StateError::from)
+    }
+
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, redb::Error> {
         let txn = self.db.begin_read()?;
         let table = match txn.open_table(UI_STATE) {
@@ -95,6 +130,10 @@ impl StateStore {
         txn.commit()?;
         Ok(())
     }
+}
+
+fn workspace_key(id: &WorkspaceId) -> String {
+    format!("workspace.{}", id.as_str())
 }
 
 /// Where state is kept unless `--user-data-dir` says otherwise: `%LOCALAPPDATA%\xscode` on

@@ -1,11 +1,12 @@
-//! App state kept between runs: the main window's placement, its layout and the backups of unsaved
-//! text now; recent projects and the local history index later. UI-free, so it builds and is
+//! App state kept between runs: the main window's placement, its layout, the backups of unsaved
+//! text, the last folder and what is kept per folder now; recent projects and the local history index later. UI-free, so it builds and is
 //! tested on Linux.
 
 pub mod backup;
 pub mod layout;
 pub mod store;
 pub mod window;
+pub mod workspace;
 
 pub use backup::{BACKUPS_DIR, Backup, Backups, Meta, Resource};
 pub use layout::{LayoutState, PanelPosition};
@@ -14,3 +15,4 @@ pub use window::{
     DEFAULT_SIZE, Display, MINIMUM_SIZE, Rect, WindowMode, WindowState, default_state, restore,
     validate,
 };
+pub use workspace::{FindState, WorkspaceId, WorkspaceState, md5_hex};
