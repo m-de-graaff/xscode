@@ -2,6 +2,7 @@
 //! Reads text, not files: the caller finds and reads those.
 
 mod chord;
+mod explorer;
 mod json;
 mod keybindings;
 mod resolver;
@@ -10,6 +11,10 @@ mod when;
 mod workbench;
 
 pub use chord::{Chord, parse_chords};
+pub use explorer::{
+    AutoReveal, ExcludeRule, ExplorerOptions, FileNesting, GlobMap, IncrementalNaming,
+    Lexicographic, PathSeparator, SortOrder, UndoConfirm,
+};
 pub use json::set_setting;
 pub use keybindings::{Rule, default_rules, user_rules};
 pub use resolver::{Resolution, Resolver};
