@@ -37,6 +37,7 @@ mod user_files;
 mod window_icon;
 mod window_state;
 mod workbench_layout;
+mod workspace;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -62,6 +63,9 @@ pub struct RunOptions {
     /// The file to show. `None` leaves the editor area empty. Needs an absolute path: a file dialog
     /// can change the current folder.
     pub file: Option<PathBuf>,
+    /// The folder to open as the workspace. `None` opens the one that was open last, unless there
+    /// is a file. Needs an absolute path, as `file`.
+    pub folder: Option<PathBuf>,
     /// Scroll this text for a while, print how even the frames were, and quit.
     pub scroll_test: Option<(String, Duration)>,
 }
@@ -72,6 +76,7 @@ pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
     let RunOptions {
         user_data_dir,
         file,
+        folder,
         scroll_test,
     } = options;
     let user_data_dir = user_data_dir.or_else(state::default_user_data_dir);
@@ -114,7 +119,7 @@ pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
                         let view = shell.show_text(&text, window, cx);
                         scroll_test::start(view, duration, window);
                     } else {
-                        shell.open_or_restore(file, window, cx);
+                        shell.start_up(folder, file, window, cx);
                     }
                     shell
                 })

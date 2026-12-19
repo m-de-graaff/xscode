@@ -281,6 +281,14 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::choose_file),
     ),
     (
+        "workbench.action.files.openFolder",
+        Command::Window(Shell::choose_folder),
+    ),
+    (
+        "workbench.action.closeFolder",
+        Command::Window(Shell::close_folder),
+    ),
+    (
         "workbench.action.files.save",
         Command::Window(Shell::save_file),
     ),

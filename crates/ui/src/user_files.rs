@@ -1,5 +1,7 @@
 //! The user's `settings.json` and `keybindings.json`: reads them, applies them, and opens them in
-//! the editor. They are on this machine, whatever backend the other files come from.
+//! the editor. They are on this machine, whatever backend the other files come from. The open
+//! folder's `.vscode/settings.json` goes over the user's settings, as VS Code's workspace
+//! settings.
 
 #[cfg(test)]
 mod tests;
@@ -19,6 +21,8 @@ use crate::keymap;
 use crate::shell::Shell;
 
 const SETTINGS: &str = "settings.json";
+/// The folder's settings, in the workspace folder.
+const FOLDER_SETTINGS: &str = ".vscode/settings.json";
 const KEYBINDINGS: &str = "keybindings.json";
 
 /// What VS Code puts in a new file.
@@ -37,18 +41,23 @@ pub struct UserFiles {
 struct Texts {
     settings: Result<String, String>,
     keybindings: Result<String, String>,
+    /// The folder's settings; empty without a folder.
+    folder_settings: Result<String, String>,
 }
 
 impl Texts {
-    fn read(folder: &Path) -> Self {
-        let read = |name| match fs::read(folder.join(name)) {
+    fn read(folder: &Path, workspace: Option<&Path>) -> Self {
+        let read = |path: PathBuf| match fs::read(path) {
             Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(String::new()),
             Err(err) => Err(err.to_string()),
         };
         Self {
-            settings: read(SETTINGS),
-            keybindings: read(KEYBINDINGS),
+            settings: read(folder.join(SETTINGS)),
+            keybindings: read(folder.join(KEYBINDINGS)),
+            folder_settings: workspace.map_or(Ok(String::new()), |workspace| {
+                read(workspace.join(FOLDER_SETTINGS))
+            }),
         }
     }
 }
@@ -63,15 +72,27 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let folder = user_data_dir.join("User");
-        let texts = Texts::read(&folder);
-        // As if both files were empty until now.
+        let workspace = self.workspace.as_ref().map(|w| w.folder.clone());
+        let texts = Texts::read(&folder, workspace.as_deref());
+        // As if the files were empty until now.
         self.user_files = Some(UserFiles {
             folder,
             texts: Texts {
                 settings: Ok(String::new()),
                 keybindings: Ok(String::new()),
+                folder_settings: Ok(String::new()),
             },
         });
+        self.apply(texts, window, cx);
+    }
+
+    /// Reads the files again now, as when the folder changed.
+    pub fn read_folder_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(files) = &self.user_files else {
+            return;
+        };
+        let workspace = self.workspace.as_ref().map(|w| w.folder.clone());
+        let texts = Texts::read(&files.folder, workspace.as_deref());
         self.apply(texts, window, cx);
     }
 
@@ -81,8 +102,10 @@ impl Shell {
             return;
         };
         let folder = files.folder.clone();
+        let workspace = self.workspace.as_ref().map(|w| w.folder.clone());
         self.start(window, cx, async move |shell, cx| {
-            let read = cx.background_spawn(async move { Texts::read(&folder) });
+            let read =
+                cx.background_spawn(async move { Texts::read(&folder, workspace.as_deref()) });
             let texts = read.await;
             // Fails only when the window is gone.
             let _ = shell.update_in(cx, |shell, window, cx| shell.apply(texts, window, cx));
@@ -92,7 +115,11 @@ impl Shell {
     /// Reads the files again if this is one of them.
     pub fn saved(&mut self, path: &Path, window: &Window, cx: &Context<Self>) {
         let files = self.user_files.as_ref();
-        if files.is_some_and(|files| path.parent() == Some(&files.folder)) {
+        let folder_settings = self
+            .workspace
+            .as_ref()
+            .is_some_and(|w| path == w.folder.join(FOLDER_SETTINGS));
+        if folder_settings || files.is_some_and(|files| path.parent() == Some(&files.folder)) {
             self.reload_user_files(window, cx);
         }
     }
@@ -104,10 +131,27 @@ impl Shell {
         };
         let before = std::mem::replace(&mut files.texts, texts.clone());
         let mut problems = Vec::new();
-        if texts.settings != before.settings {
-            match texts.settings.and_then(|text| Settings::parse(&text)) {
-                Ok(settings) => self.set_settings(settings, window, cx),
+        if texts.settings != before.settings || texts.folder_settings != before.folder_settings {
+            let user = texts
+                .settings
+                .and_then(|text| Settings::parse(&text).map(|_| text));
+            match user {
                 Err(error) => problems.push((SETTINGS, error)),
+                Ok(user) => {
+                    // A folder file that cannot be used leaves the user's settings alone.
+                    let folder = texts.folder_settings.and_then(|folder| {
+                        Settings::parse(&folder)?;
+                        Ok(folder)
+                    });
+                    let folder = folder.unwrap_or_else(|error| {
+                        problems.push((FOLDER_SETTINGS, error));
+                        String::new()
+                    });
+                    match Settings::parse_layers(&user, &folder) {
+                        Ok(settings) => self.set_settings(settings, window, cx),
+                        Err(error) => problems.push((SETTINGS, error)),
+                    }
+                }
             }
         }
         if texts.keybindings != before.keybindings {

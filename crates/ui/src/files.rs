@@ -3,7 +3,7 @@
 //! `src/vs/workbench/contrib/files/browser/editors/textFileSaveErrorHandler.ts` and
 //! `src/vs/workbench/services/dialogs/browser/abstractFileDialogService.ts`.
 
-mod auto_save;
+pub(crate) mod auto_save;
 mod encoding_picker;
 mod language_picker;
 #[cfg(test)]
@@ -275,6 +275,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<EditorView> {
+        // The options of the editor that goes stay with the folder.
+        self.keep_find_options(cx);
         let options = self.settings.editor.clone();
         let language = path.as_deref().and_then(Language::for_path);
         let language_id = language_id(path.as_deref(), &loaded.buffer);
@@ -283,6 +285,7 @@ impl Shell {
             view.set_language(language, cx);
             view
         });
+        self.apply_find_options(&view, cx);
         let focus = view.focus_handle(cx);
         window.focus(&focus, cx);
         let version = view.read(cx).editor.alternative_version();
@@ -317,15 +320,19 @@ impl Shell {
         view
     }
 
-    /// The editor calls this for every change, and for every blink of the cursor.
-    fn update_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let title = match &self.document {
-            Some(doc) => {
-                let dirty = if doc.is_dirty(cx) { "\u{25cf} " } else { "" };
-                format!("{dirty}{} - {WINDOW_TITLE}", doc.name())
-            }
-            None => WINDOW_TITLE.into(),
-        };
+    /// The editor calls this for every change, and for every blink of the cursor. VS Code's
+    /// `window.title`: `${dirty}${activeEditorShort}${separator}${rootName}${separator}${appName}`.
+    pub(crate) fn update_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut parts = Vec::new();
+        if let Some(doc) = &self.document {
+            let dirty = if doc.is_dirty(cx) { "\u{25cf} " } else { "" };
+            parts.push(format!("{dirty}{}", doc.name()));
+        }
+        if let Some(workspace) = &self.workspace {
+            parts.push(workspace.name());
+        }
+        parts.push(WINDOW_TITLE.into());
+        let title = parts.join(" - ");
         if self.title != title {
             window.set_window_title(&title);
             self.title = title.into();
@@ -403,7 +410,7 @@ async fn load(
 }
 
 /// Asks what to do with unsaved changes. False when they have to stay.
-async fn may_discard(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> bool {
+pub(crate) async fn may_discard(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> bool {
     let dirty = shell.read_with(cx, |shell, cx| {
         let doc = shell.document.as_ref()?;
         doc.is_dirty(cx).then(|| doc.name())

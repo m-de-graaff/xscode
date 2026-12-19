@@ -18,11 +18,13 @@ pub(crate) enum Fallback {
     Over(&'static str, f32, &'static str),
     /// Another color, darker: VS Code's `darken`.
     Darken(&'static str, f64),
+    /// Another color, lighter: VS Code's `lighten`.
+    Lighten(&'static str, f64),
     /// The first color, or the second when the first has none.
     First(&'static str, &'static str),
 }
 
-use Fallback::{Darken, First, Hex, Over, Ref, Transparent, Unset};
+use Fallback::{Darken, First, Hex, Lighten, Over, Ref, Transparent, Unset};
 
 /// VS Code's `WORKBENCH_BACKGROUND`, which no theme sets: Modern UI makes its shell opaque over it.
 pub const WORKBENCH_BACKGROUND: &str = "_workbench.background";
@@ -588,6 +590,25 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         [Ref("sideBar.foreground"); 4],
     ),
     ("sideBarSectionHeader.border", [Ref("contrastBorder"); 4]),
+    ("button.foreground", [Hex(0xffffffff); 4]),
+    (
+        "button.background",
+        [
+            Hex(0x0e639cff),
+            Hex(0x007accff),
+            Hex(0x000000ff),
+            Hex(0x0f4a85ff),
+        ],
+    ),
+    (
+        "button.hoverBackground",
+        [
+            Lighten("button.background", 0.2),
+            Darken("button.background", 0.2),
+            Ref("button.background"),
+            Ref("button.background"),
+        ],
+    ),
     (
         "list.hoverBackground",
         [
@@ -880,6 +901,7 @@ impl Fallback {
                 Some(color(background).map_or(over, |background| over.make_opaque(background)))
             }
             Darken(id, factor) => color(id).map(|color| color.darken(factor)),
+            Lighten(id, factor) => color(id).map(|color| color.lighten(factor)),
             First(id, other) => color(id).or_else(|| color(other)),
         }
     }

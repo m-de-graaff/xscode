@@ -410,6 +410,10 @@ pub struct Colors {
     pub side_bar_section_bg: u32,
     pub side_bar_section_fg: u32,
     pub side_bar_section_border: u32,
+    /// A button, such as the explorer's Open Folder.
+    pub button_bg: u32,
+    pub button_fg: u32,
+    pub button_hover_bg: u32,
     /// The rows of lists and trees: under the mouse, selected while the list has the keyboard,
     /// and selected while it has not. A foreground of 0 keeps the list's own.
     pub list_hover_bg: u32,
@@ -543,6 +547,9 @@ impl Colors {
             side_bar_section_bg: 0,
             side_bar_section_fg: opaque(TEXT_SECONDARY),
             side_bar_section_border: 0,
+            button_bg: opaque(BUTTON_PRIMARY_BG),
+            button_fg: opaque(BUTTON_PRIMARY_FG),
+            button_hover_bg: opaque(BUTTON_PRIMARY_HOVER),
             list_hover_bg: opaque(SURFACE_HOVER),
             list_active_selection_bg: opaque(SURFACE_SELECTED),
             list_active_selection_fg: opaque(TEXT_PRIMARY),
@@ -684,6 +691,9 @@ impl Colors {
                 .or_else(|| theme.color("foreground"))
                 .map_or(0, |color| color.0),
             side_bar_section_border: color("sideBarSectionHeader.border"),
+            button_bg: color("button.background"),
+            button_fg: color("button.foreground"),
+            button_hover_bg: color("button.hoverBackground"),
             list_hover_bg: color("list.hoverBackground"),
             list_active_selection_bg: color("list.activeSelectionBackground"),
             list_active_selection_fg: color("list.activeSelectionForeground"),

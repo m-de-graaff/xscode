@@ -55,9 +55,15 @@ impl Document {
     }
 
     /// Untitled text, files whose bytes were not all valid text, and files whose last
-    /// auto-save failed are not saved without being asked.
-    fn can_auto_save(&self) -> bool {
-        self.path.is_some() && self.exact && self.save_failed.is_none()
+    /// auto-save failed are not saved without being asked; nor, with
+    /// `files.autoSaveWorkspaceFilesOnly`, files outside the folder.
+    fn can_auto_save(&self, shell: &Shell) -> bool {
+        self.exact
+            && self.save_failed.is_none()
+            && self
+                .path
+                .as_deref()
+                .is_some_and(|path| shell.may_auto_save_at(path))
     }
 }
 
@@ -65,7 +71,9 @@ impl Shell {
     /// Keeps backups in the user data folder. Only the app that has the folder's state file open
     /// does: two apps on one folder would overwrite each other's.
     pub fn keep_backups_in(&mut self, user_data_dir: &std::path::Path) {
-        self.backups = Some(Backups::new(user_data_dir));
+        let workspace = self.workspace.as_ref().map(|workspace| &workspace.id);
+        self.backups = Some(Backups::for_workspace(user_data_dir, workspace));
+        self.user_data_dir = Some(user_data_dir.to_owned());
     }
 
     /// Whether unsaved text is kept when the window closes, without asking.
@@ -73,16 +81,22 @@ impl Shell {
         self.settings.files.hot_exit != HotExit::Off && self.backups.is_some()
     }
 
-    /// Shows the newest backup, or the one of `file`. Without one, opens `file`.
+    /// Shows the newest backup, or the one of `file`. Without one, opens `file`, or else
+    /// `reopen`, the file that was open in the folder, if it is still there.
     pub fn open_or_restore(
         &mut self,
         file: Option<PathBuf>,
+        reopen: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(backups) = self.backups.clone() else {
             if let Some(file) = file {
                 self.open(file, window, cx);
+            } else if let Some(file) = reopen {
+                self.start(window, cx, async move |shell, cx| {
+                    reopen_if_there(&shell, file, cx).await;
+                });
             }
             return;
         };
@@ -106,6 +120,8 @@ impl Shell {
                 None => {
                     if let Some(file) = file {
                         open(&shell, file, true, cx).await;
+                    } else if let Some(file) = reopen {
+                        reopen_if_there(&shell, file, cx).await;
                     }
                 }
             }
@@ -161,6 +177,10 @@ impl Shell {
     pub(super) fn text_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
         let files = self.settings.files;
         let can_back_up = self.backups.is_some();
+        let can_auto_save = self
+            .document
+            .as_ref()
+            .is_some_and(|doc| doc.can_auto_save(self));
         let Some(doc) = &mut self.document else {
             return;
         };
@@ -175,7 +195,7 @@ impl Shell {
             return;
         }
         doc.seen_version = version;
-        if files.auto_save == AutoSave::AfterDelay && doc.can_auto_save() {
+        if files.auto_save == AutoSave::AfterDelay && can_auto_save {
             let delay = Duration::from_millis(files.auto_save_delay);
             doc.auto_save = Some(cx.spawn_in(window, async move |shell, cx| {
                 cx.background_executor().timer(delay).await;
@@ -234,7 +254,7 @@ impl Shell {
         let wanted = self
             .document
             .as_ref()
-            .is_some_and(|doc| doc.can_auto_save() && doc.is_dirty(cx));
+            .is_some_and(|doc| doc.can_auto_save(self) && doc.is_dirty(cx));
         if wanted {
             self.start(window, cx, async |shell, cx| save_quietly(&shell, cx).await);
         }
@@ -338,7 +358,7 @@ async fn back_up(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> std:
 async fn save_quietly(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) {
     let start = shell.read_with(cx, |shell, cx| {
         let doc = shell.document.as_ref()?;
-        if !doc.can_auto_save() || !doc.is_dirty(cx) {
+        if !doc.can_auto_save(shell) || !doc.is_dirty(cx) {
             return None;
         }
         Some((doc.path.clone()?, doc.on_disk, doc.encoding))
@@ -361,9 +381,23 @@ async fn save_quietly(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) {
     }
 }
 
+/// Opens the file that was open in the folder, unless it is gone.
+async fn reopen_if_there(shell: &WeakEntity<Shell>, file: PathBuf, cx: &mut AsyncWindowContext) {
+    let Ok(stat) = shell.read_with(cx, |shell, _| shell.backend.stat(&file)) else {
+        return;
+    };
+    if cx
+        .background_spawn(stat)
+        .await
+        .is_ok_and(|stat| !stat.is_folder)
+    {
+        open(shell, file, false, cx).await;
+    }
+}
+
 /// Before the window closes with unsaved text: saves what may be saved without asking, then
 /// backs up the rest. Returns whether the window may close.
-pub(super) async fn back_up_for_exit(
+pub(crate) async fn back_up_for_exit(
     shell: &WeakEntity<Shell>,
     cx: &mut AsyncWindowContext,
 ) -> bool {

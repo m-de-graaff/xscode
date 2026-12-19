@@ -138,6 +138,26 @@ impl Tree {
         }
     }
 
+    /// The open folders below the root, relative to it with `/` between the parts, to keep.
+    pub fn expanded_relative(&self) -> Vec<String> {
+        let mut folders: Vec<String> = self
+            .expanded
+            .iter()
+            .filter_map(|folder| relative(&self.root, folder))
+            .filter(|rest| !rest.as_os_str().is_empty())
+            .map(|rest| rest.to_string_lossy().replace('\\', "/"))
+            .collect();
+        folders.sort();
+        folders
+    }
+
+    /// Opens the folders kept by [`Tree::expanded_relative`].
+    pub fn restore_expanded(&mut self, folders: &[String]) {
+        for folder in folders {
+            self.expanded.insert(self.root.join(folder));
+        }
+    }
+
     /// The rows in view, and the folders that have to be listed: open folders not listed yet,
     /// and a folder's only child folder.
     pub fn rows(&self, view: &View) -> Rows {
@@ -499,5 +519,16 @@ mod tests {
             ..view(&options)
         };
         assert_eq!(labels(&tree.rows(&ignoring)), ["src", "a.ts", "README.md"]);
+    }
+
+    #[test]
+    fn expanded_folders_are_kept_relative_to_the_root() {
+        let r = root();
+        let mut tree = tree();
+        tree.reveal(&r.join("src/ui/views/a.rs"));
+        assert_eq!(tree.expanded_relative(), ["src", "src/ui", "src/ui/views"]);
+        let mut again = Tree::new(r.clone());
+        again.restore_expanded(&tree.expanded_relative());
+        assert_eq!(again.expanded_relative(), tree.expanded_relative());
     }
 }

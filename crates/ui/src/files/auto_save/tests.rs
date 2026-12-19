@@ -27,7 +27,7 @@ fn window<'a>(
         let mut shell = Shell::new(Arc::new(LocalBackend), None, window, cx);
         shell.settings.files = files;
         shell.keep_backups_in(&user);
-        shell.open_or_restore(file, window, cx);
+        shell.open_or_restore(file, None, window, cx);
         shell
     });
     cx.run_until_parked();

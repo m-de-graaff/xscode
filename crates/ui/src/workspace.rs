@@ -1,0 +1,491 @@
+//! The folder opened as the workspace: File > Open Folder, Close Folder, the folder from the command
+//! line or the one that was open last, and what is kept for it. Follows VS Code 1.150.0's
+//! `workbench.action.files.openFolder` and `workbench.action.closeFolder`; a folder opens in this
+//! window, as a window load (`ShutdownReason.LOAD`) does: unsaved text is backed up with
+//! `files.hotExit` `onExitAndWindowClose` and a folder open, and asked about otherwise
+//! (`workingCopyBackupTracker.ts`).
+
+use std::path::{Path, PathBuf};
+
+use backend::relative;
+use gpui::{AsyncWindowContext, Context, PathPromptOptions, WeakEntity, Window};
+use settings::HotExit;
+use state::{Backups, FindState, WorkspaceId, WorkspaceState};
+
+use crate::editor_view::EditorView;
+use crate::files::{auto_save, may_discard};
+use crate::shell::Shell;
+
+/// The folder open in the window.
+pub struct Workspace {
+    pub folder: PathBuf,
+    pub id: WorkspaceId,
+    /// Find's options, kept for the folder.
+    pub find: FindState,
+}
+
+impl Workspace {
+    /// Whether a file is in the folder.
+    pub fn contains(&self, path: &Path) -> bool {
+        relative(&self.folder, path).is_some()
+    }
+
+    /// The folder's name, as the explorer and the title show it.
+    pub fn name(&self) -> String {
+        self.folder.file_name().map_or_else(
+            || self.folder.to_string_lossy().into_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+    }
+}
+
+impl Shell {
+    /// `workbench.action.files.openFolder`
+    pub fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        self.start(window, cx, async |shell, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(folder) = paths.into_iter().next()
+            {
+                open_folder(&shell, Some(folder), cx).await;
+            }
+        });
+    }
+
+    /// `workbench.action.closeFolder`
+    pub fn close_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.is_some() {
+            self.start(window, cx, async |shell, cx| {
+                open_folder(&shell, None, cx).await;
+            });
+        }
+    }
+
+    /// At the start: the folder from the command line, or else, without a file either, the folder
+    /// that was open last. Then the file, the newest backup of the folder, or the file that was
+    /// open in it.
+    pub fn start_up(
+        &mut self,
+        folder: Option<PathBuf>,
+        file: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let last = || {
+            let store = self.store.as_ref()?;
+            let folder = store.load_last_folder().ok().flatten()?;
+            folder.is_dir().then_some(folder)
+        };
+        let folder = folder.or_else(|| if file.is_none() { last() } else { None });
+        let reopen = match folder {
+            Some(folder) => self.use_folder(Some(folder), window, cx),
+            None => None,
+        };
+        self.open_or_restore(file, reopen, window, cx);
+    }
+
+    /// Makes `folder` the workspace, or none, now: what was kept of the folder before is saved,
+    /// the editor is closed, and the folder's settings, backups, explorer and find options take
+    /// over. Returns the file that was open in the new folder.
+    pub fn use_folder(
+        &mut self,
+        folder: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PathBuf> {
+        self.save_workspace_state(cx);
+        self.document = None;
+        self.workspace = folder.and_then(|folder| {
+            let id = WorkspaceId::for_folder(&folder)?;
+            Some(Workspace {
+                folder,
+                id,
+                find: FindState::default(),
+            })
+        });
+        let kept = match (&self.workspace, &self.store) {
+            (Some(workspace), Some(store)) => {
+                store.load_workspace(&workspace.id).unwrap_or_else(|err| {
+                    eprintln!("could not read what was kept of the folder: {err}");
+                    WorkspaceState::default()
+                })
+            }
+            _ => WorkspaceState::default(),
+        };
+        if let Some(workspace) = &mut self.workspace {
+            workspace.find = kept.find;
+        }
+        if let Some(dir) = &self.user_data_dir
+            && self.backups.is_some()
+        {
+            let id = self.workspace.as_ref().map(|workspace| &workspace.id);
+            self.backups = Some(Backups::for_workspace(dir, id));
+        }
+        if let Some(store) = &self.store {
+            let folder = self.workspace.as_ref().map(|w| w.folder.as_path());
+            if let Err(err) = store.save_last_folder(folder) {
+                eprintln!("could not keep the folder: {err}");
+            }
+        }
+        let root = self.workspace.as_ref().map(|w| w.folder.clone());
+        self.explorer.update(cx, |explorer, cx| {
+            explorer.set_root(root, &kept.expanded, cx)
+        });
+        self.read_folder_settings(window, cx);
+        self.update_title(window, cx);
+        window.focus(&self.focus, cx);
+        cx.notify();
+        kept.open_file
+    }
+
+    /// Keeps what is kept of the workspace: the explorer's open folders, the open file and find's
+    /// options. Done when the folder changes, the window closes and the app quits.
+    pub fn save_workspace_state(&mut self, cx: &mut Context<Self>) {
+        self.keep_find_options(cx);
+        let (Some(workspace), Some(store)) = (&self.workspace, &self.store) else {
+            return;
+        };
+        let state = WorkspaceState {
+            expanded: self.explorer.read(cx).expanded_relative(),
+            scroll_top: 0.0,
+            open_file: self.document.as_ref().and_then(|doc| doc.path.clone()),
+            find: workspace.find,
+        };
+        if let Err(err) = store.save_workspace(&workspace.id, &state) {
+            eprintln!("could not keep what is open in the folder: {err}");
+        }
+    }
+
+    /// Takes find's options from the editor, to keep them for the folder.
+    pub fn keep_find_options(&mut self, cx: &Context<Self>) {
+        let (Some(workspace), Some(doc)) = (&mut self.workspace, &self.document) else {
+            return;
+        };
+        let find = doc.view.read(cx).editor.find_state();
+        workspace.find = FindState {
+            match_case: find.match_case,
+            whole_word: find.whole_word,
+            regex: find.is_regex,
+            preserve_case: find.preserve_case,
+        };
+    }
+
+    /// Gives a new editor the folder's find options.
+    pub fn apply_find_options(&self, view: &gpui::Entity<EditorView>, cx: &mut Context<Self>) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let find = workspace.find;
+        view.update(cx, |view, _| {
+            let change = editor::FindChange {
+                is_regex: Some(find.regex),
+                whole_word: Some(find.whole_word),
+                match_case: Some(find.match_case),
+                preserve_case: Some(find.preserve_case),
+                ..editor::FindChange::default()
+            };
+            view.editor.change_find(change, false);
+        });
+    }
+
+    /// `files.autoSaveWorkspaceFilesOnly`: whether a file may save itself where it is.
+    pub fn may_auto_save_at(&self, path: &Path) -> bool {
+        !self.settings.files.auto_save_workspace_files_only
+            || self.workspace.as_ref().is_some_and(|w| w.contains(path))
+    }
+}
+
+/// Opens a folder in the window, or closes the one that is open, once the unsaved text is backed
+/// up or asked about.
+pub async fn open_folder(
+    shell: &WeakEntity<Shell>,
+    folder: Option<PathBuf>,
+    cx: &mut AsyncWindowContext,
+) {
+    let back_up = shell.read_with(cx, |shell, _| {
+        shell.workspace.is_some()
+            && shell.backups.is_some()
+            && shell.settings.files.hot_exit == HotExit::OnExitAndWindowClose
+    });
+    let Ok(back_up) = back_up else { return };
+    let go_on = if back_up {
+        auto_save::back_up_for_exit(shell, cx).await
+    } else {
+        may_discard(shell, cx).await
+    };
+    if !go_on {
+        return;
+    }
+    let _ = shell.update_in(cx, |shell, window, cx| {
+        let reopen = shell.use_folder(folder, window, cx);
+        shell.open_or_restore(None, reopen, window, cx);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use state::StateStore;
+    use tempfile::{TempDir, tempdir};
+
+    use super::*;
+
+    struct Setup {
+        user: TempDir,
+        project: TempDir,
+    }
+
+    /// A user data folder and a project with a file in it.
+    fn setup() -> Setup {
+        let project = tempdir().unwrap();
+        fs::create_dir(project.path().join("src")).unwrap();
+        fs::write(project.path().join("src/lib.rs"), "fn main() {}").unwrap();
+        fs::write(project.path().join("README.md"), "readme").unwrap();
+        Setup {
+            user: tempdir().unwrap(),
+            project,
+        }
+    }
+
+    fn start<'a>(
+        cx: &'a mut TestAppContext,
+        setup: &Setup,
+        folder: Option<PathBuf>,
+        file: Option<PathBuf>,
+    ) -> (Entity<Shell>, &'a mut VisualTestContext) {
+        cx.update(crate::keymap::install);
+        let user = setup.user.path().to_owned();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let store = Rc::new(StateStore::open(&user).unwrap());
+            let mut shell = Shell::new(Arc::new(backend::LocalBackend), Some(store), window, cx);
+            shell.use_files_in(&user, window, cx);
+            shell.keep_backups_in(&user);
+            shell.start_up(folder, file, window, cx);
+            shell
+        });
+        cx.run_until_parked();
+        (shell, cx)
+    }
+
+    fn title(shell: &Entity<Shell>, cx: &VisualTestContext) -> String {
+        shell.read_with(cx, |shell, _| shell.title.to_string())
+    }
+
+    #[gpui::test]
+    fn a_folder_from_the_command_line_is_the_workspace(cx: &mut TestAppContext) {
+        let setup = setup();
+        let folder = setup.project.path().to_owned();
+        let (shell, cx) = start(cx, &setup, Some(folder.clone()), None);
+        let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(title(&shell, cx), format!("{name} - xscode"));
+        assert!(cx.debug_bounds("explorer-row-src").is_some());
+        assert!(cx.debug_bounds("explorer-row-README.md").is_some());
+        shell.read_with(cx, |shell, _| {
+            assert_eq!(shell.workspace.as_ref().unwrap().folder, folder);
+        });
+    }
+
+    #[gpui::test]
+    fn without_a_folder_the_explorer_offers_to_open_one(cx: &mut TestAppContext) {
+        let setup = setup();
+        let (shell, cx) = start(cx, &setup, None, None);
+        assert_eq!(title(&shell, cx), "xscode");
+        assert!(cx.debug_bounds("explorer-open-folder").is_some());
+    }
+
+    #[gpui::test]
+    fn the_last_folder_and_its_file_open_again(cx: &mut TestAppContext) {
+        let setup = setup();
+        let folder = setup.project.path().to_owned();
+        let readme = folder.join("README.md");
+        {
+            let (shell, cx) = start(cx, &setup, Some(folder.clone()), Some(readme.clone()));
+            cx.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+            cx.run_until_parked();
+            let src = cx.debug_bounds("explorer-row-src").unwrap();
+            cx.simulate_click(src.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            shell.update(cx, |shell, cx| shell.save_workspace_state(cx));
+            // The state file is open while the window is.
+            cx.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+            drop(shell);
+        }
+        cx.run_until_parked();
+        let (shell, cx) = start(cx, &setup, None, None);
+        shell.read_with(cx, |shell, _| {
+            assert_eq!(shell.workspace.as_ref().unwrap().folder, folder);
+            assert_eq!(shell.document.as_ref().unwrap().path, Some(readme.clone()));
+        });
+        // The folders that were open, open again.
+        assert!(cx.debug_bounds("explorer-row-lib.rs").is_some());
+    }
+
+    #[gpui::test]
+    fn close_folder_closes_the_editor_and_forgets_the_folder(cx: &mut TestAppContext) {
+        let setup = setup();
+        let folder = setup.project.path().to_owned();
+        let readme = folder.join("README.md");
+        let (shell, cx) = start(cx, &setup, Some(folder), Some(readme));
+        cx.simulate_keystrokes("ctrl-k f");
+        cx.run_until_parked();
+        shell.read_with(cx, |shell, _| {
+            assert!(shell.workspace.is_none());
+            assert!(shell.document.is_none());
+            let store = shell.store.as_ref().unwrap();
+            assert_eq!(store.load_last_folder().unwrap(), None);
+        });
+    }
+
+    #[gpui::test]
+    fn unsaved_text_is_asked_about_before_the_folder_changes(cx: &mut TestAppContext) {
+        let setup = setup();
+        let folder = setup.project.path().to_owned();
+        let readme = folder.join("README.md");
+        let (shell, cx) = start(cx, &setup, Some(folder), Some(readme.clone()));
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("ctrl-k f");
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        shell.read_with(cx, |shell, _| assert!(shell.workspace.is_some()));
+        cx.simulate_keystrokes("ctrl-k f");
+        cx.run_until_parked();
+        cx.simulate_prompt_answer("Save");
+        cx.run_until_parked();
+        assert_eq!(fs::read_to_string(&readme).unwrap(), "xreadme");
+        shell.read_with(cx, |shell, _| assert!(shell.workspace.is_none()));
+    }
+
+    #[gpui::test]
+    fn backups_are_kept_per_folder(cx: &mut TestAppContext) {
+        let setup = setup();
+        fs::create_dir_all(setup.user.path().join("User")).unwrap();
+        fs::write(
+            setup.user.path().join("User/settings.json"),
+            r#"{ "files.hotExit": "onExitAndWindowClose" }"#,
+        )
+        .unwrap();
+        let folder = setup.project.path().to_owned();
+        let readme = folder.join("README.md");
+        let (shell, cx) = start(cx, &setup, Some(folder.clone()), Some(readme.clone()));
+        cx.simulate_input("x");
+        // With a folder open and `onExitAndWindowClose`, the text is backed up, not asked about.
+        cx.simulate_keystrokes("ctrl-k f");
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        let id = WorkspaceId::for_folder(&folder).unwrap();
+        let backups = Backups::for_workspace(setup.user.path(), Some(&id));
+        assert_eq!(backups.list().len(), 1);
+        assert!(Backups::new(setup.user.path()).list().is_empty());
+        // Back in the folder, the unsaved text is there again.
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                let reopen = shell.use_folder(Some(folder.clone()), window, cx);
+                shell.open_or_restore(None, reopen, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        shell.read_with(cx, |shell, cx| {
+            let doc = shell.document.as_ref().unwrap();
+            assert_eq!(doc.view.read(cx).editor.buffer().text(), "xreadme");
+        });
+    }
+
+    #[gpui::test]
+    fn folder_settings_go_over_the_users(cx: &mut TestAppContext) {
+        let setup = setup();
+        let folder = setup.project.path().to_owned();
+        fs::create_dir(folder.join(".vscode")).unwrap();
+        fs::write(
+            folder.join(".vscode/settings.json"),
+            r#"{ "editor.tabSize": 7, "files.exclude": { "README.md": true } }"#,
+        )
+        .unwrap();
+        let (shell, cx) = start(cx, &setup, Some(folder), None);
+        shell.read_with(cx, |shell, _| assert_eq!(shell.settings.editor.tab_size, 7));
+        assert!(cx.debug_bounds("explorer-row-README.md").is_none());
+        cx.simulate_keystrokes("ctrl-k f");
+        cx.run_until_parked();
+        shell.read_with(cx, |shell, _| assert_eq!(shell.settings.editor.tab_size, 4));
+    }
+
+    #[gpui::test]
+    fn find_options_are_kept_per_folder(cx: &mut TestAppContext) {
+        let setup = setup();
+        let folder = setup.project.path().to_owned();
+        let readme = folder.join("README.md");
+        let (shell, cx) = start(cx, &setup, Some(folder.clone()), Some(readme.clone()));
+        cx.simulate_keystrokes("alt-c");
+        cx.run_until_parked();
+        shell.update(cx, |shell, cx| shell.save_workspace_state(cx));
+        let id = WorkspaceId::for_folder(&folder).unwrap();
+        let kept = shell.read_with(cx, |shell, _| {
+            shell.store.as_ref().unwrap().load_workspace(&id).unwrap()
+        });
+        assert!(kept.find.match_case);
+        // Back in the folder, a file opened has them too.
+        cx.simulate_keystrokes("ctrl-k f");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.use_folder(Some(folder.clone()), window, cx);
+                shell.open_existing(folder.join("src").join("lib.rs"), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        shell.read_with(cx, |shell, cx| {
+            let doc = shell.document.as_ref().unwrap();
+            assert!(doc.view.read(cx).editor.find_state().match_case);
+        });
+    }
+
+    #[gpui::test]
+    fn files_outside_the_folder_do_not_save_themselves_with_workspace_files_only(
+        cx: &mut TestAppContext,
+    ) {
+        let setup = setup();
+        fs::create_dir_all(setup.user.path().join("User")).unwrap();
+        fs::write(
+            setup.user.path().join("User/settings.json"),
+            r#"{ "files.autoSave": "afterDelay", "files.autoSaveWorkspaceFilesOnly": true }"#,
+        )
+        .unwrap();
+        let outside = tempdir().unwrap();
+        let file = outside.path().join("notes.txt");
+        fs::write(&file, "notes").unwrap();
+        let folder = setup.project.path().to_owned();
+        let (shell, cx) = start(cx, &setup, Some(folder.clone()), Some(file.clone()));
+        cx.simulate_input("x");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "notes");
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.open_existing(folder.join("README.md"), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.simulate_prompt_answer("Don't Save");
+        cx.run_until_parked();
+        cx.simulate_input("y");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        assert_eq!(
+            fs::read_to_string(folder.join("README.md")).unwrap(),
+            "yreadme"
+        );
+    }
+}

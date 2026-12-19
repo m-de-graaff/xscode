@@ -1,15 +1,17 @@
-//! A first explorer in the side bar, until the real one comes in P21: the folder of the file that
-//! was opened, as a tree with the icons of the icon theme. A click on a folder opens or closes it,
-//! a click on a file opens it in the editor. Nothing is watched, renamed or moved yet. The tree is
-//! VS Code's: its order (`sort.rs`), what it hides (`exclude.rs`), nested files (`nesting.rs`) and
-//! compact folders (`tree.rs`).
+//! The explorer in the side bar: the workspace folder as a tree with the icons of the icon theme,
+//! or, without a folder, VS Code's "You have not yet opened a folder." with an Open Folder button
+//! (`explorerViewlet.ts`, `emptyView.ts`). A click on a folder opens or closes it, a click on a
+//! file opens it in the editor. The tree is VS Code's: its order (`sort.rs`), what it hides
+//! (`exclude.rs`), nested files (`nesting.rs`) and compact folders (`tree.rs`).
 //!
 //! Sizes from VS Code 1.150.0: the view's title 35 px high, 20 px in, in 11 px capitals
 //! (`paneviewlet.css`, `compositepart.css`); the folder's header 22 px (`paneview.css`); rows of
 //! 22 px (`explorerView.ts` `ITEM_HEIGHT`), indented 8 px and 8 more per level
 //! (`abstractTree.ts`, `workbench.tree.indent`), with a 16 px twistie that has 6 px after it and
 //! is drawn 3 px to the right (`tree.css`), then the 16 px icon with 6 px after it
-//! (`iconlabel.css`).
+//! (`iconlabel.css`). The empty view's content is 20 px in, each part 13 px (1em) below the last
+//! (`views.css`); its button at most 300 px wide, 4 px padding around 18 px of text, rounded 4 px
+//! (`button.css`).
 
 mod exclude;
 mod nesting;
@@ -55,8 +57,19 @@ const IGNORE_CASE: bool = cfg!(windows);
 const CHEVRON_RIGHT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"##;
 const CHEVRON_DOWN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"##;
 
-/// A file was clicked.
-pub struct OpenFile(pub PathBuf);
+const WELCOME_PADDING: f32 = 20.0;
+const WELCOME_GAP: f32 = 13.0;
+const BUTTON_MAX_WIDTH: f32 = 300.0;
+const BUTTON_HEIGHT: f32 = 26.0;
+const BUTTON_RADIUS: f32 = 4.0;
+
+/// What the explorer asks of the window.
+pub enum ExplorerEvent {
+    /// A file was clicked.
+    OpenFile(PathBuf),
+    /// The Open Folder button was clicked.
+    OpenFolder,
+}
 
 /// The settings the rows follow.
 struct Options {
@@ -94,7 +107,7 @@ impl Options {
 
 pub struct Explorer {
     backend: Arc<dyn Backend>,
-    /// The folder shown; `None` until a file is open.
+    /// The workspace folder; `None` without one.
     tree: Option<Tree>,
     options: Options,
     /// Folders being listed.
@@ -104,7 +117,7 @@ pub struct Explorer {
     focus: FocusHandle,
 }
 
-impl EventEmitter<OpenFile> for Explorer {}
+impl EventEmitter<ExplorerEvent> for Explorer {}
 
 impl Focusable for Explorer {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -162,16 +175,32 @@ impl Explorer {
         folders
     }
 
-    /// The file in the editor is selected. A file outside the folder shown shows its own folder.
+    /// Shows a folder, with the folders below it that were open (`Tree::expanded_relative`), or
+    /// none.
+    pub fn set_root(&mut self, root: Option<PathBuf>, expanded: &[String], cx: &mut Context<Self>) {
+        self.tree = root.map(|root| {
+            let mut tree = Tree::new(root);
+            tree.restore_expanded(expanded);
+            tree
+        });
+        self.listing.clear();
+        self.selected = None;
+        self.list_wanted(cx);
+        cx.notify();
+    }
+
+    /// The open folders, to keep for the workspace.
+    pub fn expanded_relative(&self) -> Vec<String> {
+        self.tree
+            .as_ref()
+            .map(Tree::expanded_relative)
+            .unwrap_or_default()
+    }
+
+    /// The file in the editor is selected, and with `explorer.autoReveal` shown.
     pub fn show_file(&mut self, path: Option<&Path>, cx: &mut Context<Self>) {
         self.selected = path.map(Path::to_owned);
-        let outside = |tree: &Tree| path.is_some_and(|path| !path.starts_with(tree.root()));
-        if let Some(folder) = path.and_then(Path::parent)
-            && self.tree.as_ref().is_none_or(outside)
-        {
-            self.tree = Some(Tree::new(folder.to_owned()));
-            self.listing.clear();
-        } else if let Some(path) = path
+        if let Some(path) = path
             && let Some(tree) = &self.tree
             && tree.is_listed(path.parent().unwrap_or(path))
             && tree.entry(path).is_none()
@@ -182,6 +211,7 @@ impl Explorer {
         }
         if self.options.auto_reveal
             && let (Some(tree), Some(path)) = (&mut self.tree, path)
+            && relative_to(tree.root(), path).is_some()
         {
             tree.reveal(path);
         }
@@ -270,7 +300,7 @@ impl Explorer {
     fn click(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         if !row.is_folder {
-            cx.emit(OpenFile(row.path.clone()));
+            cx.emit(ExplorerEvent::OpenFile(row.path.clone()));
         } else {
             self.toggle(row, cx);
         }
@@ -325,28 +355,69 @@ impl Render for Explorer {
             .text_size(px(SMALL_FONT))
             .text_color(rgba(colors.side_bar_title_fg))
             .child("EXPLORER");
-        let header = self.tree.as_ref().map(|tree| {
-            let root = tree.root();
-            let name = root
-                .file_name()
-                .map_or_else(|| root.to_string_lossy(), |name| name.to_string_lossy());
-            div()
-                .debug_selector(|| "explorer-header".into())
-                .flex_none()
-                .h(px(HEADER_HEIGHT))
-                .pl(px(TWISTIE_WIDTH + 4.0))
+        let name = match &self.tree {
+            Some(tree) => {
+                let root = tree.root();
+                root.file_name()
+                    .map_or_else(|| root.to_string_lossy(), |name| name.to_string_lossy())
+                    .into_owned()
+            }
+            None => "No Folder Opened".to_owned(),
+        };
+        let header = div()
+            .debug_selector(|| "explorer-header".into())
+            .flex_none()
+            .h(px(HEADER_HEIGHT))
+            .pl(px(TWISTIE_WIDTH + 4.0))
+            .flex()
+            .items_center()
+            .bg(rgba(colors.side_bar_section_bg))
+            .when(colors.side_bar_section_border & 0xff != 0, |header| {
+                header
+                    .border_t_1()
+                    .border_color(rgba(colors.side_bar_section_border))
+            })
+            .text_size(px(SMALL_FONT))
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(rgba(colors.side_bar_section_fg))
+            .child(SharedString::from(name.to_uppercase()));
+        let welcome = self.tree.is_none().then(|| {
+            let button = div()
+                .id("explorer-open-folder")
+                .debug_selector(|| "explorer-open-folder".into())
+                .w_full()
+                .max_w(px(BUTTON_MAX_WIDTH))
+                .h(px(BUTTON_HEIGHT))
                 .flex()
                 .items_center()
-                .bg(rgba(colors.side_bar_section_bg))
-                .when(colors.side_bar_section_border & 0xff != 0, |header| {
-                    header
-                        .border_t_1()
-                        .border_color(rgba(colors.side_bar_section_border))
-                })
-                .text_size(px(SMALL_FONT))
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(rgba(colors.side_bar_section_fg))
-                .child(SharedString::from(name.to_uppercase()))
+                .justify_center()
+                .rounded(px(BUTTON_RADIUS))
+                .bg(rgba(colors.button_bg))
+                .text_color(rgba(colors.button_fg))
+                .hover(move |style| style.bg(rgba(colors.button_hover_bg)))
+                .cursor_pointer()
+                .child("Open Folder")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ExplorerEvent::OpenFolder)));
+            div()
+                .px(px(WELCOME_PADDING))
+                .flex()
+                .flex_col()
+                .items_center()
+                .text_size(px(FONT_SIZE))
+                .child(
+                    div()
+                        .w_full()
+                        .mt(px(WELCOME_GAP))
+                        .child("You have not yet opened a folder."),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .mt(px(WELCOME_GAP))
+                        .flex()
+                        .justify_center()
+                        .child(button),
+                )
         });
 
         let rows = self.rows().into_iter().map(|row| {
@@ -443,7 +514,8 @@ impl Render for Explorer {
             .overflow_hidden()
             .text_color(rgba(colors.side_bar_fg))
             .child(title)
-            .children(header)
+            .child(header)
+            .children(welcome)
             .children(rows)
     }
 }
@@ -456,7 +528,7 @@ mod tests {
 
     use super::*;
 
-    /// A folder with a file in it, a subfolder, and the explorer showing the file.
+    /// A folder with a file in it, a subfolder, and the explorer showing it with the file open.
     fn explorer(
         cx: &mut TestAppContext,
     ) -> (tempfile::TempDir, Entity<Explorer>, &mut VisualTestContext) {
@@ -465,8 +537,10 @@ mod tests {
         fs::write(dir.path().join("src").join("lib.rs"), "").unwrap();
         fs::write(dir.path().join("README.md"), "").unwrap();
         let file = dir.path().join("README.md");
+        let root = dir.path().to_owned();
         let (explorer, cx) = cx.add_window_view(|_, cx| {
             let mut explorer = Explorer::new(Arc::new(backend::LocalBackend), cx);
+            explorer.set_root(Some(root), &[], cx);
             explorer.show_file(Some(&file), cx);
             explorer
         });
@@ -480,7 +554,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_folder_of_the_open_file_is_shown(cx: &mut TestAppContext) {
+    fn the_folder_is_shown(cx: &mut TestAppContext) {
         let (_dir, _explorer, cx) = explorer(cx);
         let folder = bounds(cx, "explorer-row-src").unwrap();
         let file = bounds(cx, "explorer-row-README.md").unwrap();
@@ -539,8 +613,10 @@ mod tests {
         let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
         let seen = opened.clone();
         cx.update(|_, cx| {
-            cx.subscribe(&explorer, move |_, event: &OpenFile, _| {
-                *seen.borrow_mut() = Some(event.0.clone());
+            cx.subscribe(&explorer, move |_, event: &ExplorerEvent, _| {
+                if let ExplorerEvent::OpenFile(path) = event {
+                    *seen.borrow_mut() = Some(path.clone());
+                }
             })
             .detach();
         });
@@ -555,11 +631,11 @@ mod tests {
         fs::create_dir_all(dir.path().join("a/b/c")).unwrap();
         fs::write(dir.path().join("a/b/c/x.rs"), "").unwrap();
         fs::write(dir.path().join("Thumbs.db"), "").unwrap();
-        let file = dir.path().join("main.rs");
-        fs::write(&file, "").unwrap();
+        fs::write(dir.path().join("main.rs"), "").unwrap();
+        let root = dir.path().to_owned();
         let (explorer, cx) = cx.add_window_view(|_, cx| {
             let mut explorer = Explorer::new(Arc::new(backend::LocalBackend), cx);
-            explorer.show_file(Some(&file), cx);
+            explorer.set_root(Some(root), &[], cx);
             explorer
         });
         cx.simulate_resize(size(px(300.0), px(400.0)));

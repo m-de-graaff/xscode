@@ -126,6 +126,8 @@
     { "key": "alt+f4", "command": "workbench.action.closeWindow" },
     { "key": "ctrl+n", "command": "workbench.action.files.newUntitledFile" },
     { "key": "ctrl+o", "command": "workbench.action.files.openFile", "when": "true" },
+    { "key": "ctrl+k ctrl+o", "command": "workbench.action.files.openFolder" },
+    { "key": "ctrl+k f", "command": "workbench.action.closeFolder" },
     { "key": "ctrl+s", "command": "workbench.action.files.save" },
     { "key": "ctrl+shift+s", "command": "workbench.action.files.saveAs" },
     { "key": "ctrl+k ctrl+s", "command": "workbench.action.openGlobalKeybindings" },
