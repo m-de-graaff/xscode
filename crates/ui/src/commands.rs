@@ -288,6 +288,20 @@ const COMMANDS: &[(&str, Command)] = &[
         "workbench.action.closeFolder",
         Command::Window(Shell::close_folder),
     ),
+    ("revealFileInOS", Command::Window(Shell::reveal_open_file)),
+    (
+        "workbench.action.files.revealActiveFileInWindows",
+        Command::Window(Shell::reveal_open_file),
+    ),
+    ("copyFilePath", Command::Window(Shell::copy_open_file_path)),
+    (
+        "workbench.action.files.copyPathOfActiveFile",
+        Command::Window(Shell::copy_open_file_path),
+    ),
+    (
+        "copyRelativeFilePath",
+        Command::Window(Shell::copy_open_file_relative_path),
+    ),
     (
         "workbench.action.files.save",
         Command::Window(Shell::save_file),

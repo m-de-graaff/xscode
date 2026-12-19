@@ -35,6 +35,16 @@ impl Selection {
         self.anchor = Some(path.to_owned());
     }
 
+    /// A right-click on a selected row: it has the focus, and the selection stays.
+    pub fn focus_only(&mut self, path: &Path) {
+        self.focused = Some(path.to_owned());
+    }
+
+    /// A right-click below the rows: nothing has the focus, and the selection stays.
+    pub fn unfocus(&mut self) {
+        self.focused = None;
+    }
+
     /// Ctrl+click: adds the row, or takes it away. It has the focus and is the anchor.
     pub fn toggle(&mut self, path: &Path) {
         if self.is_selected(path) {

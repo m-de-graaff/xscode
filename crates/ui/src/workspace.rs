@@ -8,11 +8,16 @@
 use std::path::{Path, PathBuf};
 
 use backend::{FileChange, relative};
-use gpui::{AsyncWindowContext, Context, PathPromptOptions, WeakEntity, Window};
+use gpui::{
+    AppContext, AsyncWindowContext, ClipboardItem, Context, Focusable, PathPromptOptions, Pixels,
+    Point, WeakEntity, Window,
+};
 use settings::HotExit;
 use state::{Backups, FindState, WorkspaceId, WorkspaceState};
 
+use crate::context_menu::{ContextMenu, MenuEntry, MenuEvent};
 use crate::editor_view::EditorView;
+use crate::explorer::path_label;
 use crate::files::{auto_save, may_discard};
 use crate::shell::Shell;
 
@@ -246,6 +251,76 @@ pub async fn open_folder(
         let reopen = shell.use_folder(folder, window, cx);
         shell.open_or_restore(None, reopen, window, cx);
     });
+}
+
+impl Shell {
+    /// Opens a context menu; a picked item runs in the explorer, which has the keyboard again.
+    pub fn show_context_menu(
+        &mut self,
+        entries: Vec<MenuEntry>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let menu = cx.new(|cx| ContextMenu::new(entries, position, window, cx));
+        let subscription = cx.subscribe_in(&menu, window, |shell, _, event, window, cx| {
+            shell.context_menu = None;
+            let explorer = shell.explorer.clone();
+            match event {
+                MenuEvent::Picked(command) => {
+                    window.focus(&explorer.focus_handle(cx), cx);
+                    let ran = explorer.update(cx, |explorer, cx| explorer.run(command, window, cx));
+                    if !ran {
+                        shell.run(command, window, cx);
+                    }
+                }
+                MenuEvent::Dismissed { refocus } => {
+                    if *refocus {
+                        window.focus(&explorer.focus_handle(cx), cx);
+                    }
+                }
+            }
+            explorer.update(cx, |explorer, _| explorer.menu_closed());
+            cx.notify();
+        });
+        self.context_menu = Some((menu, subscription));
+        cx.notify();
+    }
+
+    /// `revealFileInOS` away from the explorer, and `revealActiveFileInWindows`: the open file.
+    pub fn reveal_open_file(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = self.document.as_ref().and_then(|doc| doc.path.clone()) {
+            cx.reveal_path(&path);
+        }
+    }
+
+    /// `copyFilePath` away from the explorer, and `copyPathOfActiveFile`.
+    pub fn copy_open_file_path(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy_open_path(false, cx);
+    }
+
+    /// `copyRelativeFilePath` away from the explorer.
+    pub fn copy_open_file_relative_path(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy_open_path(true, cx);
+    }
+
+    fn copy_open_path(&self, relative: bool, cx: &mut Context<Self>) {
+        let Some(path) = self.document.as_ref().and_then(|doc| doc.path.clone()) else {
+            return;
+        };
+        let explorer = &self.settings.explorer;
+        let separator = if relative {
+            explorer.copy_relative_path_separator
+        } else {
+            explorer.copy_path_separator
+        };
+        let root = self
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.folder.as_path());
+        let label = path_label(&path, root, relative, separator);
+        cx.write_to_clipboard(ClipboardItem::new_string(label));
+    }
 }
 
 #[cfg(test)]
@@ -596,6 +671,145 @@ mod tests {
         assert!(!readme.exists());
         shell.read_with(cx, |shell, _| assert!(shell.document.is_none()));
         assert!(!title(&shell, cx).contains("README"));
+    }
+
+    /// The folder open in a window large enough for the explorer, with nothing in the editor.
+    fn with_menu<'a>(
+        cx: &'a mut TestAppContext,
+        setup: &Setup,
+    ) -> (Entity<Shell>, &'a mut VisualTestContext) {
+        let folder = setup.project.path().to_owned();
+        let (shell, cx) = start(cx, setup, Some(folder), None);
+        cx.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+        cx.run_until_parked();
+        (shell, cx)
+    }
+
+    fn right_click(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+        let none = gpui::Modifiers::none();
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, none);
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, none);
+        cx.run_until_parked();
+    }
+
+    fn menu(shell: &Entity<Shell>, cx: &VisualTestContext) -> Option<Vec<String>> {
+        shell.read_with(cx, |shell, cx| {
+            let (menu, _) = shell.context_menu.as_ref()?;
+            Some(menu.read(cx).labels())
+        })
+    }
+
+    fn pick(cx: &mut VisualTestContext, command: &str) {
+        let name = format!("menu-item-{command}");
+        let at = cx.debug_bounds(Box::leak(name.into_boxed_str())).unwrap();
+        cx.simulate_click(at.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    fn clipboard(cx: &VisualTestContext) -> String {
+        let item = cx.read_from_clipboard().unwrap();
+        item.text().unwrap()
+    }
+
+    #[gpui::test]
+    fn right_click_on_a_file_shows_vscodes_items_with_their_keys(cx: &mut TestAppContext) {
+        let setup = setup();
+        let (shell, cx) = with_menu(cx, &setup);
+        let row = cx.debug_bounds("explorer-row-README.md").unwrap();
+        right_click(cx, row.center());
+        let reveal = if cfg!(windows) {
+            "Reveal in File Explorer"
+        } else {
+            "Reveal in Finder"
+        };
+        assert_eq!(
+            menu(&shell, cx).unwrap(),
+            [
+                format!("{reveal} (Shift+Alt+R)"),
+                "-".into(),
+                "Cut (Ctrl+X)".into(),
+                "Copy (Ctrl+C)".into(),
+                "-".into(),
+                "Copy Path (Shift+Alt+C)".into(),
+                "Copy Relative Path (Ctrl+K Ctrl+Shift+C)".into(),
+                "-".into(),
+                "Rename... (F2)".into(),
+                "Delete (Delete)".into(),
+            ]
+        );
+        // The row is selected, and the item runs on it.
+        pick(cx, "copyRelativeFilePath");
+        assert_eq!(clipboard(cx), "README.md");
+        assert!(menu(&shell, cx).is_none());
+        let explorer = shell.read_with(cx, |shell, _| shell.explorer.clone());
+        cx.update(|window, cx| {
+            assert!(explorer.read(cx).focus_handle(cx).is_focused(window));
+        });
+        // Delete, picked, asks as the key does.
+        right_click(cx, row.center());
+        pick(cx, "moveFileToTrash");
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Cancel");
+    }
+
+    #[gpui::test]
+    fn right_click_below_the_rows_works_on_the_folder(cx: &mut TestAppContext) {
+        let setup = setup();
+        let (shell, cx) = with_menu(cx, &setup);
+        let list = cx.debug_bounds("explorer-list").unwrap();
+        let below = gpui::point(list.center().x, list.bottom() - gpui::px(10.0));
+        right_click(cx, below);
+        let labels = menu(&shell, cx).unwrap();
+        assert_eq!(labels[..2], ["New File...", "New Folder..."]);
+        assert!(labels.contains(&"Paste (Ctrl+V) (disabled)".to_owned()));
+        assert!(!labels.iter().any(|label| label.starts_with("Rename")));
+        pick(cx, "copyFilePath");
+        let folder = setup.project.path().to_string_lossy().into_owned();
+        let copied = clipboard(cx);
+        assert!(copied.eq_ignore_ascii_case(&folder), "{copied} {folder}");
+        // New File names a file in the folder.
+        right_click(cx, below);
+        pick(cx, "explorer.newFile");
+        assert!(cx.debug_bounds("explorer-name-box").is_some());
+        cx.simulate_input("new.txt");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(setup.project.path().join("new.txt").is_file());
+    }
+
+    #[gpui::test]
+    fn escape_or_a_click_elsewhere_closes_the_menu(cx: &mut TestAppContext) {
+        let setup = setup();
+        let (shell, cx) = with_menu(cx, &setup);
+        let row = cx.debug_bounds("explorer-row-src").unwrap();
+        right_click(cx, row.center());
+        assert!(menu(&shell, cx).is_some());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(menu(&shell, cx).is_none());
+        right_click(cx, row.center());
+        let editor = cx.debug_bounds("editor-area").unwrap();
+        cx.simulate_click(editor.center(), gpui::Modifiers::none());
+        assert!(menu(&shell, cx).is_none());
+        // The folder was not opened or closed by the right-clicks.
+        let lib = cx.debug_bounds("explorer-row-lib.rs");
+        assert!(lib.is_none());
+    }
+
+    #[gpui::test]
+    fn copy_path_away_from_the_explorer_copies_the_open_files(cx: &mut TestAppContext) {
+        let setup = setup();
+        let folder = setup.project.path().to_owned();
+        let readme = folder.join("src").join("lib.rs");
+        let (_shell, cx) = start(cx, &setup, Some(folder), Some(readme));
+        cx.simulate_keystrokes("ctrl-k ctrl-shift-c");
+        cx.run_until_parked();
+        let expected = if cfg!(windows) {
+            r"src\lib.rs"
+        } else {
+            "src/lib.rs"
+        };
+        assert_eq!(clipboard(cx), expected);
     }
 
     #[gpui::test]

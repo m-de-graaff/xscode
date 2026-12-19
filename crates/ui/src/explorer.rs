@@ -22,6 +22,7 @@
 
 mod edit;
 mod exclude;
+mod menu;
 mod names;
 mod nesting;
 mod operations;
@@ -50,6 +51,7 @@ use crate::file_icons::{self, ICON_SIZE};
 use crate::icons;
 use crate::keymap::RunCommand;
 use exclude::Excludes;
+pub use menu::path_label;
 use nesting::Nester;
 use selection::{Selection, index_of};
 use sort::SortOptions;
@@ -124,6 +126,9 @@ pub const EXPLORER_COMMANDS: &[&str] = &[
     "filesExplorer.copy",
     "filesExplorer.paste",
     "filesExplorer.cancelCut",
+    "revealFileInOS",
+    "copyFilePath",
+    "copyRelativeFilePath",
 ];
 
 /// The name of the row a new file or folder is named in.
@@ -142,6 +147,11 @@ pub enum ExplorerEvent {
     Moved { from: PathBuf, to: PathBuf },
     /// The explorer deleted these files and folders.
     Deleted(Vec<PathBuf>),
+    /// A right-click asks for this menu where the mouse is.
+    ContextMenu {
+        position: gpui::Point<gpui::Pixels>,
+        entries: Vec<crate::context_menu::MenuEntry>,
+    },
 }
 
 /// The settings the rows follow.
@@ -162,6 +172,9 @@ struct Options {
     confirm_delete: bool,
     /// `explorer.incrementalNaming`
     incremental_naming: settings::IncrementalNaming,
+    /// `explorer.copyPathSeparator` and `explorer.copyRelativePathSeparator`
+    copy_path_separator: settings::PathSeparator,
+    copy_relative_path_separator: settings::PathSeparator,
 }
 
 impl Options {
@@ -186,6 +199,8 @@ impl Options {
             watcher_exclude: settings.watcher_exclude.patterns(),
             confirm_delete: explorer.confirm_delete,
             incremental_naming: explorer.incremental_naming,
+            copy_path_separator: explorer.copy_path_separator,
+            copy_relative_path_separator: explorer.copy_relative_path_separator,
         }
     }
 }
@@ -223,6 +238,8 @@ pub struct Explorer {
     clipboard: Option<operations::Clipboard>,
     /// The open file, when it has unsaved changes.
     unsaved: Option<PathBuf>,
+    /// What the open context menu's commands work on.
+    menu_target: Option<Vec<PathBuf>>,
     focus: FocusHandle,
 }
 
@@ -254,6 +271,7 @@ impl Explorer {
             edit: None,
             clipboard: None,
             unsaved: None,
+            menu_target: None,
             focus: cx.focus_handle(),
         }
     }
@@ -719,6 +737,14 @@ impl Explorer {
                 self.cancel_cut(cx);
                 return true;
             }
+            "revealFileInOS" => {
+                self.reveal_in_os(cx);
+                return true;
+            }
+            "copyFilePath" | "copyRelativeFilePath" => {
+                self.copy_paths(id == "copyRelativeFilePath", cx);
+                return true;
+            }
             _ => {}
         }
         let rows = self.rows();
@@ -1122,6 +1148,7 @@ impl Render for Explorer {
             let debug_name: SharedString = format!("explorer-row-{name}").into();
             // `.explorer-item.cut`
             let cut = self.is_cut(&row.path);
+            let menu_path = row.path.clone();
             // `list.focusOutline` is drawn inside the row, as VS Code's `outline-offset: -1px`.
             let outline = has_focus_outline.then(|| {
                 div()
@@ -1171,6 +1198,13 @@ impl Render for Explorer {
                         },
                     ))
                 })
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |explorer, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        explorer.open_menu(Some(menu_path.clone()), event.position, window, cx);
+                    }),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |explorer, event: &gpui::MouseDownEvent, window, cx| {
@@ -1261,6 +1295,12 @@ impl Render for Explorer {
                         .children(rows),
                 )
                 .children(slider)
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|explorer, event: &gpui::MouseDownEvent, window, cx| {
+                        explorer.open_menu(None, event.position, window, cx);
+                    }),
+                )
                 .on_scroll(cx.listener(|explorer, event, _, cx| {
                     explorer.scroll_wheel(event, cx);
                 }))

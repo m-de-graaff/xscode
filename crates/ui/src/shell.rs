@@ -14,6 +14,7 @@ use state::{Backups, LayoutState, PanelPosition, StateStore};
 
 use crate::active_theme;
 use crate::activity_bar::{self, ActivityItem};
+use crate::context_menu::ContextMenu;
 use crate::explorer::{Explorer, ExplorerEvent};
 use crate::files::Document;
 use crate::icons;
@@ -78,6 +79,8 @@ pub struct Shell {
     /// The sash the mouse has stayed on, and the wait before it shows.
     pub sash_hover: Option<SashTarget>,
     pub sash_hover_task: Option<Task<()>>,
+    /// The explorer's context menu, while it is open.
+    pub context_menu: Option<(Entity<ContextMenu>, gpui::Subscription)>,
     /// The quick pick that is open, and the one that fades out.
     pub quick_input: Option<QuickInput>,
     pub quick_closing: Option<Closing>,
@@ -140,6 +143,9 @@ impl Shell {
                 ExplorerEvent::Changed(changes) => shell.files_changed(changes, window, cx),
                 ExplorerEvent::Moved { from, to } => shell.file_moved(from, to, window, cx),
                 ExplorerEvent::Deleted(paths) => shell.files_deleted(paths, window, cx),
+                ExplorerEvent::ContextMenu { position, entries } => {
+                    shell.show_context_menu(entries.clone(), *position, window, cx)
+                }
             },
         )
         .detach();
@@ -160,6 +166,7 @@ impl Shell {
             sash_drag: None,
             sash_hover: None,
             sash_hover_task: None,
+            context_menu: None,
             quick_input: None,
             quick_closing: None,
             quick_opened: 0,
@@ -383,6 +390,7 @@ impl Render for Shell {
             .children(status_bar)
             .children(sashes)
             .children(quick_pick)
+            .children(self.context_menu.as_ref().map(|(menu, _)| menu.clone()))
     }
 }
 

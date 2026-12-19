@@ -908,6 +908,57 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         "widget.border",
         [Unset, Unset, Ref("contrastBorder"), Ref("contrastBorder")],
     ),
+    // Menus, as the explorer's context menu (`menuColors.ts`, `inputColors.ts`).
+    (
+        "dropdown.background",
+        [
+            Hex(0x3c3c3cff),
+            Hex(0xffffffff),
+            Hex(0x000000ff),
+            Hex(0xffffffff),
+        ],
+    ),
+    (
+        "dropdown.foreground",
+        [
+            Hex(0xf0f0f0ff),
+            Ref("foreground"),
+            Hex(0xffffffff),
+            Ref("foreground"),
+        ],
+    ),
+    ("menu.background", [Ref("dropdown.background"); 4]),
+    ("menu.foreground", [Ref("dropdown.foreground"); 4]),
+    (
+        "menu.selectionBackground",
+        [Ref("list.activeSelectionBackground"); 4],
+    ),
+    (
+        "menu.selectionForeground",
+        [Ref("list.activeSelectionForeground"); 4],
+    ),
+    (
+        "menu.selectionBorder",
+        [
+            Unset,
+            Unset,
+            Ref("contrastActiveBorder"),
+            Ref("contrastActiveBorder"),
+        ],
+    ),
+    (
+        "menu.separatorBackground",
+        [
+            Transparent("foreground", 0.2),
+            Transparent("foreground", 0.2),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
+        "menu.border",
+        [Unset, Unset, Ref("contrastBorder"), Ref("contrastBorder")],
+    ),
 ];
 
 /// The default of a color, `None` when it has none or is not known.

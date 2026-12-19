@@ -34,6 +34,26 @@ impl Resolver {
         Self(defaults.into_iter().filter(stays).chain(user).collect())
     }
 
+    /// The keys shown for a command, as in a menu: `lookupPrimaryKeybinding`. The last of its
+    /// bindings whose when-clause holds, or else its last one.
+    pub fn primary(&self, command: &str, context: &Context) -> Option<&[Chord]> {
+        let mut rules = self
+            .0
+            .iter()
+            .filter(|rule| rule.command == command && !rule.keys.is_empty());
+        let all: Vec<&Rule> = rules.by_ref().collect();
+        let found = match all.as_slice() {
+            [] => return None,
+            [only] => only,
+            _ => all
+                .iter()
+                .rev()
+                .find(|rule| rule.when.matches(context))
+                .unwrap_or(&all[all.len() - 1]),
+        };
+        Some(&found.keys)
+    }
+
     /// Finds what `key` does after the keys in `before`, which wait for the rest of a binding.
     pub fn resolve(&self, context: &Context, before: &[Chord], key: &Chord) -> Resolution<'_> {
         let found = self.0.iter().rev().find(|rule| {
@@ -69,6 +89,38 @@ mod tests {
             when: When::parse(when).unwrap_or_default(),
         };
         parts.iter().map(rule).collect()
+    }
+
+    #[test]
+    fn the_keys_shown_for_a_command_are_its_last_that_apply() {
+        let resolver = Resolver::new(
+            rules(&[
+                ("delete", "moveFileToTrash", "canTrash"),
+                ("shift+delete", "deleteFile", ""),
+                ("delete", "deleteFile", "!canTrash"),
+                ("ctrl+c", "copy", ""),
+            ]),
+            Vec::new(),
+        );
+        let keys = |command: &str, flag: Option<&str>| {
+            let mut context = Context::default();
+            if let Some(flag) = flag {
+                context.set_flag(flag);
+            }
+            let found = resolver
+                .primary(command, &context)
+                .map(|keys| keys.to_vec());
+            found.map(|keys| keys.iter().map(Chord::label).collect::<Vec<_>>().join(" "))
+        };
+        assert_eq!(keys("copy", None).as_deref(), Some("Ctrl+C"));
+        assert_eq!(
+            keys("deleteFile", Some("canTrash")).as_deref(),
+            Some("Shift+Delete")
+        );
+        assert_eq!(keys("deleteFile", None).as_deref(), Some("Delete"));
+        // Only one binding: shown whatever the context.
+        assert_eq!(keys("moveFileToTrash", None).as_deref(), Some("Delete"));
+        assert_eq!(keys("paste", None), None);
     }
 
     #[track_caller]

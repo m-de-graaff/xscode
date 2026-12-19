@@ -175,5 +175,12 @@
     { "key": "ctrl+x", "command": "filesExplorer.cut", "when": "filesExplorerFocus && foldersViewVisible && !explorerResourceIsRoot && !explorerResourceReadonly && !inputFocus" },
     { "key": "ctrl+c", "command": "filesExplorer.copy", "when": "filesExplorerFocus && foldersViewVisible && !explorerResourceIsRoot && !inputFocus" },
     { "key": "ctrl+v", "command": "filesExplorer.paste", "when": "filesExplorerFocus && foldersViewVisible && !explorerResourceReadonly && !inputFocus" },
-    { "key": "escape", "command": "filesExplorer.cancelCut", "when": "filesExplorerFocus && foldersViewVisible && explorerResourceCut && !inputFocus" }
+    { "key": "escape", "command": "filesExplorer.cancelCut", "when": "filesExplorerFocus && foldersViewVisible && explorerResourceCut && !inputFocus" },
+    { "key": "shift+alt+r", "command": "revealFileInOS", "when": "!editorFocus" },
+    { "key": "shift+alt+c", "command": "copyFilePath", "when": "!editorFocus" },
+    { "key": "shift+alt+c", "command": "copyFilePath", "when": "editorFocus" },
+    { "key": "ctrl+k ctrl+shift+c", "command": "copyRelativeFilePath", "when": "!editorFocus" },
+    { "key": "ctrl+k ctrl+shift+c", "command": "copyRelativeFilePath", "when": "editorFocus" },
+    { "key": "ctrl+k r", "command": "workbench.action.files.revealActiveFileInWindows" },
+    { "key": "ctrl+k p", "command": "workbench.action.files.copyPathOfActiveFile" }
 ]

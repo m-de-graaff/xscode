@@ -4,6 +4,7 @@ mod active_theme;
 mod activity_bar;
 mod colors;
 mod commands;
+mod context_menu;
 mod editor_brackets;
 mod editor_folding;
 mod editor_font;
