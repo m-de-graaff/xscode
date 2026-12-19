@@ -168,5 +168,12 @@
     { "key": "escape", "command": "list.clear", "when": "listFocus && listHasSelectionOrFocus && !inputFocus" },
     { "key": "enter", "command": "explorer.openAndPassFocus", "when": "filesExplorerFocus && foldersViewVisible && !explorerResourceIsFolder && !inputFocus" },
     { "key": "space", "command": "filesExplorer.openFilePreserveFocus", "when": "filesExplorerFocus && foldersViewVisible && !explorerResourceIsFolder && !inputFocus" },
-    { "key": "f2", "command": "renameFile", "when": "filesExplorerFocus && foldersViewVisible && !explorerResourceIsRoot && !explorerResourceReadonly && !inputFocus" }
+    { "key": "f2", "command": "renameFile", "when": "filesExplorerFocus && foldersViewVisible && !explorerResourceIsRoot && !explorerResourceReadonly && !inputFocus" },
+    { "key": "delete", "command": "moveFileToTrash", "when": "filesExplorerFocus && foldersViewVisible && explorerResourceMoveableToTrash && !inputFocus" },
+    { "key": "shift+delete", "command": "deleteFile", "when": "filesExplorerFocus && foldersViewVisible && !inputFocus" },
+    { "key": "delete", "command": "deleteFile", "when": "filesExplorerFocus && foldersViewVisible && !explorerResourceMoveableToTrash && !inputFocus" },
+    { "key": "ctrl+x", "command": "filesExplorer.cut", "when": "filesExplorerFocus && foldersViewVisible && !explorerResourceIsRoot && !explorerResourceReadonly && !inputFocus" },
+    { "key": "ctrl+c", "command": "filesExplorer.copy", "when": "filesExplorerFocus && foldersViewVisible && !explorerResourceIsRoot && !inputFocus" },
+    { "key": "ctrl+v", "command": "filesExplorer.paste", "when": "filesExplorerFocus && foldersViewVisible && !explorerResourceReadonly && !inputFocus" },
+    { "key": "escape", "command": "filesExplorer.cancelCut", "when": "filesExplorerFocus && foldersViewVisible && explorerResourceCut && !inputFocus" }
 ]

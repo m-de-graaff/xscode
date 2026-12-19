@@ -575,6 +575,30 @@ mod tests {
     }
 
     #[gpui::test]
+    fn deleting_the_open_file_in_the_explorer_closes_it(cx: &mut TestAppContext) {
+        let setup = setup();
+        let folder = setup.project.path().to_owned();
+        let readme = folder.join("README.md");
+        let (shell, cx) = start(cx, &setup, Some(folder), Some(readme.clone()));
+        cx.simulate_input("x");
+        let explorer = shell.read_with(cx, |shell, _| shell.explorer.clone());
+        cx.update(|window, cx| {
+            let handle = explorer.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("shift-delete");
+        cx.run_until_parked();
+        // Asked once, about the unsaved change.
+        cx.simulate_prompt_answer("Delete");
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        assert!(!readme.exists());
+        shell.read_with(cx, |shell, _| assert!(shell.document.is_none()));
+        assert!(!title(&shell, cx).contains("README"));
+    }
+
+    #[gpui::test]
     fn find_options_are_kept_per_folder(cx: &mut TestAppContext) {
         let setup = setup();
         let folder = setup.project.path().to_owned();

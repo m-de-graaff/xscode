@@ -194,6 +194,30 @@ impl Shell {
 
     /// The explorer moved or renamed the open file, or a folder it is in: the editor follows it,
     /// with the language of its new name, and its unsaved text is backed up under that name.
+    /// The explorer deleted files: the open file, if one of them, is closed with its unsaved
+    /// text, as VS Code always does for a delete made in the application.
+    pub fn files_deleted(
+        &mut self,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.document.as_ref().and_then(|doc| doc.path.clone());
+        let Some(open) = open else { return };
+        if !paths
+            .iter()
+            .any(|path| backend::relative(path, &open).is_some())
+        {
+            return;
+        }
+        self.throw_away_backup(cx);
+        self.document = None;
+        self.update_title(window, cx);
+        self.explorer
+            .update(cx, |explorer, cx| explorer.show_file(None, cx));
+        cx.notify();
+    }
+
     pub fn file_moved(
         &mut self,
         from: &Path,
@@ -389,6 +413,13 @@ impl Shell {
         }
         parts.push(WINDOW_TITLE.into());
         let title = parts.join(" - ");
+        let unsaved = self
+            .document
+            .as_ref()
+            .filter(|doc| doc.is_dirty(cx))
+            .and_then(|doc| doc.path.clone());
+        self.explorer
+            .update(cx, |explorer, _| explorer.set_unsaved(unsaved.as_deref()));
         if self.title != title {
             window.set_window_title(&title);
             self.title = title.into();

@@ -24,6 +24,7 @@ mod edit;
 mod exclude;
 mod names;
 mod nesting;
+mod operations;
 mod selection;
 mod sort;
 mod tree;
@@ -117,6 +118,12 @@ pub const EXPLORER_COMMANDS: &[&str] = &[
     "explorer.newFile",
     "explorer.newFolder",
     "renameFile",
+    "moveFileToTrash",
+    "deleteFile",
+    "filesExplorer.cut",
+    "filesExplorer.copy",
+    "filesExplorer.paste",
+    "filesExplorer.cancelCut",
 ];
 
 /// The name of the row a new file or folder is named in.
@@ -133,6 +140,8 @@ pub enum ExplorerEvent {
     Changed(Vec<FileChange>),
     /// The explorer moved or renamed a file or folder.
     Moved { from: PathBuf, to: PathBuf },
+    /// The explorer deleted these files and folders.
+    Deleted(Vec<PathBuf>),
 }
 
 /// The settings the rows follow.
@@ -149,6 +158,10 @@ struct Options {
     reveal_scrolls: bool,
     /// `files.watcherExclude`: what is not watched.
     watcher_exclude: Vec<String>,
+    /// `explorer.confirmDelete`
+    confirm_delete: bool,
+    /// `explorer.incrementalNaming`
+    incremental_naming: settings::IncrementalNaming,
 }
 
 impl Options {
@@ -171,6 +184,8 @@ impl Options {
             auto_reveal: explorer.auto_reveal != settings::AutoReveal::Off,
             reveal_scrolls: explorer.auto_reveal == settings::AutoReveal::On,
             watcher_exclude: settings.watcher_exclude.patterns(),
+            confirm_delete: explorer.confirm_delete,
+            incremental_naming: explorer.incremental_naming,
         }
     }
 }
@@ -204,6 +219,10 @@ pub struct Explorer {
     drag: Option<(f32, f32, Scrollbar)>,
     /// A name being typed for a new or renamed item.
     edit: Option<edit::NameEdit>,
+    /// What Cut or Copy took.
+    clipboard: Option<operations::Clipboard>,
+    /// The open file, when it has unsaved changes.
+    unsaved: Option<PathBuf>,
     focus: FocusHandle,
 }
 
@@ -233,6 +252,8 @@ impl Explorer {
             list_top: Rc::new(Cell::new(px(0.0))),
             drag: None,
             edit: None,
+            clipboard: None,
+            unsaved: None,
             focus: cx.focus_handle(),
         }
     }
@@ -390,6 +411,11 @@ impl Explorer {
             .as_ref()
             .map(Tree::expanded_relative)
             .unwrap_or_default()
+    }
+
+    /// The open file has unsaved changes, or not: deleting it asks about them.
+    pub fn set_unsaved(&mut self, path: Option<&Path>) {
+        self.unsaved = path.map(Path::to_owned);
     }
 
     /// The file in the editor is shown, selected and scrolled to, as `explorer.autoReveal` says.
@@ -673,6 +699,26 @@ impl Explorer {
                 return self.run_edit(|e, w, cx| e.start_new(true, w, cx), window, cx);
             }
             "renameFile" => return self.run_edit(Self::start_rename, window, cx),
+            "moveFileToTrash" => {
+                self.delete(true, window, cx);
+                return true;
+            }
+            "deleteFile" => {
+                self.delete(false, window, cx);
+                return true;
+            }
+            "filesExplorer.cut" | "filesExplorer.copy" => {
+                self.copy(id == "filesExplorer.cut", cx);
+                return true;
+            }
+            "filesExplorer.paste" => {
+                self.paste(window, cx);
+                return true;
+            }
+            "filesExplorer.cancelCut" => {
+                self.cancel_cut(cx);
+                return true;
+            }
             _ => {}
         }
         let rows = self.rows();
@@ -806,8 +852,19 @@ impl Explorer {
         if focused.is_some() || !self.selection.selected().is_empty() {
             context.add("listHasSelectionOrFocus");
         }
+        if self
+            .clipboard
+            .as_ref()
+            .is_some_and(|clipboard| clipboard.cut)
+        {
+            context.add("explorerResourceCut");
+        }
+        if self.clipboard.is_some() {
+            context.add("fileCopied");
+        }
         if let Some(index) = focused {
             let row = &rows[index];
+            context.add("explorerResourceMoveableToTrash");
             if row.is_folder {
                 context.add("explorerResourceIsFolder");
             }
@@ -1063,6 +1120,8 @@ impl Render for Explorer {
             let name = row.label();
             let indent = INDENT * row.depth as f32;
             let debug_name: SharedString = format!("explorer-row-{name}").into();
+            // `.explorer-item.cut`
+            let cut = self.is_cut(&row.path);
             // `list.focusOutline` is drawn inside the row, as VS Code's `outline-offset: -1px`.
             let outline = has_focus_outline.then(|| {
                 div()
@@ -1082,6 +1141,7 @@ impl Render for Explorer {
                 .flex_row()
                 .items_center()
                 .text_size(px(FONT_SIZE))
+                .when(cut, |row| row.opacity(0.5))
                 .when(selected, |row| {
                     row.bg(rgba(selected_bg))
                         .when(selected_fg & 0xff != 0, |row| {
@@ -1286,7 +1346,7 @@ pub(crate) mod tests {
     use super::*;
 
     /// A folder with a file in it, a subfolder, and the explorer showing it with the file open.
-    fn explorer(
+    pub(crate) fn explorer(
         cx: &mut TestAppContext,
     ) -> (tempfile::TempDir, Entity<Explorer>, &mut VisualTestContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -1328,7 +1388,7 @@ pub(crate) mod tests {
         (dir, explorer, cx)
     }
 
-    fn focus(explorer: &Entity<Explorer>, cx: &mut VisualTestContext) {
+    pub(crate) fn focus(explorer: &Entity<Explorer>, cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
             let handle = explorer.read(cx).focus.clone();
             window.focus(&handle, cx);
@@ -1336,12 +1396,12 @@ pub(crate) mod tests {
         cx.run_until_parked();
     }
 
-    fn keys(cx: &mut VisualTestContext, keys: &str) {
+    pub(crate) fn keys(cx: &mut VisualTestContext, keys: &str) {
         cx.simulate_keystrokes(keys);
         cx.run_until_parked();
     }
 
-    fn selected(explorer: &Entity<Explorer>, cx: &VisualTestContext) -> Vec<String> {
+    pub(crate) fn selected(explorer: &Entity<Explorer>, cx: &VisualTestContext) -> Vec<String> {
         explorer.read_with(cx, |explorer, _| {
             let names = explorer.selected().iter();
             names
@@ -1513,7 +1573,7 @@ pub(crate) mod tests {
         assert!(explorer.read_with(cx, |e, _| e.scroll_top()) > before);
     }
 
-    fn click_on(cx: &mut VisualTestContext, name: &'static str) {
+    pub(crate) fn click_on(cx: &mut VisualTestContext, name: &'static str) {
         let at = bounds(cx, name).unwrap_or_else(|| panic!("no {name}"));
         cx.simulate_click(at.center(), Modifiers::none());
         cx.run_until_parked();
@@ -1629,7 +1689,7 @@ pub(crate) mod tests {
         assert!(bounds(cx, "explorer-row-lib.rs").is_none());
     }
 
-    fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Option<Bounds<Pixels>> {
+    pub(crate) fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Option<Bounds<Pixels>> {
         cx.debug_bounds(name)
     }
 
