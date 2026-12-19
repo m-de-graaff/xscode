@@ -5,7 +5,6 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
@@ -31,7 +30,7 @@ impl WorkspaceId {
         let salt = metadata
             .created()
             .ok()
-            .and_then(|born| born.duration_since(UNIX_EPOCH).ok())
+            .and_then(|born| born.duration_since(std::time::UNIX_EPOCH).ok())
             .and_then(|since| u64::try_from(since.as_millis()).ok());
         Some(Self::for_folder_path(&fs_path(folder), salt))
     }
