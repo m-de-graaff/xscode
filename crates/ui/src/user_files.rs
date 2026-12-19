@@ -153,6 +153,8 @@ impl Shell {
             doc.view
                 .update(cx, |view, cx| view.set_options(options, cx));
         }
+        self.explorer
+            .update(cx, |explorer, cx| explorer.set_settings(&settings, cx));
         // Turning auto-save on saves what is unsaved, as in VS Code.
         let auto_save_on = self.settings.files.auto_save == AutoSave::Off
             && settings.files.auto_save != AutoSave::Off;

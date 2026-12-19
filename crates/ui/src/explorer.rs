@@ -1,29 +1,39 @@
 //! A first explorer in the side bar, until the real one comes in P21: the folder of the file that
 //! was opened, as a tree with the icons of the icon theme. A click on a folder opens or closes it,
-//! a click on a file opens it in the editor. Nothing is watched, renamed or moved yet.
+//! a click on a file opens it in the editor. Nothing is watched, renamed or moved yet. The tree is
+//! VS Code's: its order (`sort.rs`), what it hides (`exclude.rs`), nested files (`nesting.rs`) and
+//! compact folders (`tree.rs`).
 //!
 //! Sizes from VS Code 1.150.0: the view's title 35 px high, 20 px in, in 11 px capitals
 //! (`paneviewlet.css`, `compositepart.css`); the folder's header 22 px (`paneview.css`); rows of
 //! 22 px (`explorerView.ts` `ITEM_HEIGHT`), indented 8 px and 8 more per level
 //! (`abstractTree.ts`, `workbench.tree.indent`), with a 16 px twistie that has 6 px after it and
 //! is drawn 3 px to the right (`tree.css`), then the 16 px icon with 6 px after it
-//! (`iconlabel.css`). Folders come first, then files, each by name as `compareFileNamesDefault`
-//! sorts them (`explorer.sortOrder` `default`).
+//! (`iconlabel.css`).
 
-use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+mod exclude;
+mod nesting;
+mod sort;
+mod tree;
+
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use backend::{Backend, DirEntry};
+use backend::Backend;
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton, Render,
     SharedString, Window, div, prelude::*, px, rgba, svg,
 };
+use settings::Settings;
 use theme::ItemKind;
 
 use crate::active_theme;
 use crate::file_icons::{self, ICON_SIZE};
+use exclude::Excludes;
+use nesting::Nester;
+use sort::SortOptions;
+use tree::{Row, Tree, View};
 
 const TITLE_HEIGHT: f32 = 35.0;
 const TITLE_PADDING: f32 = 20.0;
@@ -38,6 +48,9 @@ const ICON_GAP: f32 = 6.0;
 const SMALL_FONT: f32 = 11.0;
 const FONT_SIZE: f32 = 13.0;
 
+/// Names compare as the file system does: without case on Windows.
+const IGNORE_CASE: bool = cfg!(windows);
+
 /// Lucide's chevrons (`icons/LICENSE-LUCIDE`), as `editor_folding.rs` draws them.
 const CHEVRON_RIGHT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"##;
 const CHEVRON_DOWN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"##;
@@ -45,14 +58,47 @@ const CHEVRON_DOWN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 /// A file was clicked.
 pub struct OpenFile(pub PathBuf);
 
+/// The settings the rows follow.
+struct Options {
+    sort: SortOptions,
+    compact: bool,
+    nester: Option<Nester>,
+    nest_expand: bool,
+    excludes: Excludes,
+    git_ignore: bool,
+    /// `explorer.autoReveal` is not off.
+    auto_reveal: bool,
+}
+
+impl Options {
+    fn new(settings: &Settings) -> Self {
+        let explorer = &settings.explorer;
+        let nesting = &explorer.file_nesting;
+        Self {
+            sort: SortOptions {
+                order: explorer.sort_order,
+                lexicographic: explorer.lexicographic,
+                reverse: explorer.sort_order_reverse,
+            },
+            compact: explorer.compact_folders,
+            nester: nesting
+                .enabled
+                .then(|| Nester::new(&nesting.patterns, IGNORE_CASE)),
+            nest_expand: nesting.expand,
+            excludes: Excludes::new(&settings.files_exclude, IGNORE_CASE),
+            git_ignore: explorer.exclude_git_ignore,
+            auto_reveal: explorer.auto_reveal != settings::AutoReveal::Off,
+        }
+    }
+}
+
 pub struct Explorer {
     backend: Arc<dyn Backend>,
     /// The folder shown; `None` until a file is open.
-    root: Option<PathBuf>,
-    /// What each listed folder has, sorted.
-    children: HashMap<PathBuf, Vec<DirEntry>>,
-    /// The open folders, the root always among them.
-    expanded: HashSet<PathBuf>,
+    tree: Option<Tree>,
+    options: Options,
+    /// Folders being listed.
+    listing: HashSet<PathBuf>,
     /// The file in the editor.
     selected: Option<PathBuf>,
     focus: FocusHandle,
@@ -66,22 +112,13 @@ impl Focusable for Explorer {
     }
 }
 
-/// A row of the tree.
-struct Row {
-    path: PathBuf,
-    name: String,
-    depth: usize,
-    is_folder: bool,
-    expanded: bool,
-}
-
 impl Explorer {
     pub fn new(backend: Arc<dyn Backend>, cx: &mut Context<Self>) -> Explorer {
         Explorer {
             backend,
-            root: None,
-            children: HashMap::new(),
-            expanded: HashSet::new(),
+            tree: None,
+            options: Options::new(&Settings::default()),
+            listing: HashSet::new(),
             selected: None,
             focus: cx.focus_handle(),
         }
@@ -90,7 +127,7 @@ impl Explorer {
     /// The folder shown.
     #[cfg(test)]
     pub fn root(&self) -> Option<&Path> {
-        self.root.as_deref()
+        self.tree.as_ref().map(Tree::root)
     }
 
     /// The file in the editor.
@@ -99,44 +136,132 @@ impl Explorer {
         self.selected.as_deref()
     }
 
+    /// Follows the settings: the order, what is hidden, nesting and compact folders.
+    pub fn set_settings(&mut self, settings: &Settings, cx: &mut Context<Self>) {
+        let git_ignore_on = settings.explorer.exclude_git_ignore && !self.options.git_ignore;
+        self.options = Options::new(settings);
+        if git_ignore_on && let Some(tree) = &self.tree {
+            // The `.gitignore` files of the folders listed so far.
+            let folders: Vec<PathBuf> = self.listed_folders(tree);
+            for folder in folders {
+                self.read_git_ignore(folder, cx);
+            }
+        }
+        self.list_wanted(cx);
+        cx.notify();
+    }
+
+    fn listed_folders(&self, tree: &Tree) -> Vec<PathBuf> {
+        let mut folders = vec![tree.root().to_owned()];
+        folders.extend(
+            self.rows()
+                .into_iter()
+                .filter(|row| row.is_folder && tree.is_listed(&row.path))
+                .map(|row| row.path),
+        );
+        folders
+    }
+
     /// The file in the editor is selected. A file outside the folder shown shows its own folder.
     pub fn show_file(&mut self, path: Option<&Path>, cx: &mut Context<Self>) {
         self.selected = path.map(Path::to_owned);
+        let outside = |tree: &Tree| path.is_some_and(|path| !path.starts_with(tree.root()));
         if let Some(folder) = path.and_then(Path::parent)
-            && self
-                .root
-                .as_deref()
-                .is_none_or(|root| !path.unwrap().starts_with(root))
+            && self.tree.as_ref().is_none_or(outside)
         {
-            self.root = Some(folder.to_owned());
-            self.children.clear();
-            self.expanded = HashSet::from([folder.to_owned()]);
-            self.list(folder.to_owned(), cx);
-        } else if let Some(folder) = path.and_then(Path::parent)
-            && let Some(entries) = self.children.get(folder)
-            && !entries
-                .iter()
-                .any(|entry| Some(entry.name.as_ref()) == path.and_then(Path::file_name))
+            self.tree = Some(Tree::new(folder.to_owned()));
+            self.listing.clear();
+        } else if let Some(path) = path
+            && let Some(tree) = &self.tree
+            && tree.is_listed(path.parent().unwrap_or(path))
+            && tree.entry(path).is_none()
+            && let Some(folder) = path.parent()
         {
             // A file made since the folder was listed, as by Save As: nothing is watched yet.
             self.list(folder.to_owned(), cx);
         }
+        if self.options.auto_reveal
+            && let (Some(tree), Some(path)) = (&mut self.tree, path)
+        {
+            tree.reveal(path);
+        }
+        self.list_wanted(cx);
         cx.notify();
+    }
+
+    /// The view of the tree that the settings ask for.
+    fn view(&self) -> View<'_> {
+        View {
+            sort: self.options.sort,
+            compact: self.options.compact,
+            nester: self.options.nester.as_ref(),
+            nest_expand: self.options.nest_expand,
+            excludes: &self.options.excludes,
+            git_ignore: self.options.git_ignore,
+            open_file: self.selected.as_deref(),
+        }
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        self.tree
+            .as_ref()
+            .map(|tree| tree.rows(&self.view()).rows)
+            .unwrap_or_default()
+    }
+
+    /// Lists what the rows need.
+    fn list_wanted(&mut self, cx: &mut Context<Self>) {
+        let Some(tree) = &self.tree else { return };
+        let wanted = tree.rows(&self.view()).wanted;
+        for folder in wanted {
+            self.list(folder, cx);
+        }
     }
 
     /// Reads a folder in the background. A folder that cannot be read shows as empty, and is read
     /// again the next time it is opened.
     fn list(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        if !self.listing.insert(folder.clone()) {
+            return;
+        }
         let reply = self.backend.list(&folder);
         let listed = cx.background_spawn(reply);
         cx.spawn(async move |explorer, cx| {
-            let Ok(mut entries) = listed.await else {
-                return;
-            };
-            entries.sort_by(compare);
+            let listed = listed.await;
             let _ = explorer.update(cx, |explorer, cx| {
-                explorer.children.insert(folder, entries);
+                explorer.listing.remove(&folder);
+                let Ok(entries) = listed else { return };
+                let has_git_ignore = entries.iter().any(|entry| entry.name == ".gitignore");
+                let Some(tree) = &mut explorer.tree else {
+                    return;
+                };
+                if relative_to(tree.root(), &folder).is_none() {
+                    return;
+                }
+                tree.set_listing(folder.clone(), entries);
+                if explorer.options.git_ignore && has_git_ignore {
+                    explorer.read_git_ignore(folder, cx);
+                }
+                explorer.list_wanted(cx);
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the `.gitignore` of a folder for `explorer.excludeGitIgnore`.
+    fn read_git_ignore(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let read = cx.background_spawn(self.backend.read(&folder.join(".gitignore")));
+        cx.spawn(async move |explorer, cx| {
+            let text = read
+                .await
+                .ok()
+                .map(|content| String::from_utf8_lossy(&content.bytes).into_owned());
+            let _ = explorer.update(cx, |explorer, cx| {
+                if let Some(tree) = &mut explorer.tree {
+                    tree.ignores.set(&folder, text.as_deref());
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -146,87 +271,29 @@ impl Explorer {
         window.focus(&self.focus, cx);
         if !row.is_folder {
             cx.emit(OpenFile(row.path.clone()));
-        } else if !self.expanded.remove(&row.path) {
-            self.expanded.insert(row.path.clone());
-            if !self.children.contains_key(&row.path) {
-                self.list(row.path.clone(), cx);
-            }
+        } else {
+            self.toggle(row, cx);
         }
         cx.notify();
     }
 
-    /// The rows in view: what is in the root, and in each open folder below it.
-    fn rows(&self) -> Vec<Row> {
-        let mut rows = Vec::new();
-        if let Some(root) = &self.root {
-            self.add_rows(root, 1, &mut rows);
+    /// Opens or closes a folder, the folders that share its row with it, or the files nested
+    /// under a file.
+    fn toggle(&mut self, row: &Row, cx: &mut Context<Self>) {
+        let Some(tree) = &mut self.tree else { return };
+        if row.is_folder {
+            let folders: Vec<PathBuf> = row.chain.iter().map(|(path, _)| path.clone()).collect();
+            tree.set_expanded(&folders, !row.expanded);
+        } else if row.expandable {
+            tree.toggle_nest(&row.path);
         }
-        rows
-    }
-
-    fn add_rows(&self, folder: &Path, depth: usize, rows: &mut Vec<Row>) {
-        for entry in self.children.get(folder).into_iter().flatten() {
-            let path = folder.join(&entry.name);
-            let expanded = entry.is_folder && self.expanded.contains(&path);
-            rows.push(Row {
-                path: path.clone(),
-                name: entry.name.clone(),
-                depth,
-                is_folder: entry.is_folder,
-                expanded,
-            });
-            if expanded {
-                self.add_rows(&path, depth + 1, rows);
-            }
-        }
+        self.list_wanted(cx);
+        cx.notify();
     }
 }
 
-/// Folders first, then by name as `comparers.ts`' `compareFileNamesDefault`: case ignored, runs
-/// of digits by value; names that are still equal by their text.
-fn compare(a: &DirEntry, b: &DirEntry) -> Ordering {
-    b.is_folder
-        .cmp(&a.is_folder)
-        .then_with(|| compare_names(&a.name, &b.name))
-        .then_with(|| a.name.cmp(&b.name))
-}
-
-fn compare_names(a: &str, b: &str) -> Ordering {
-    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (a.peek().copied(), b.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let number = |chars: &mut std::iter::Peekable<std::str::Chars>| {
-                    let mut digits = String::new();
-                    while let Some(c) = chars.peek().filter(|c| c.is_ascii_digit()) {
-                        digits.push(*c);
-                        chars.next();
-                    }
-                    digits
-                };
-                let (x, y) = (number(&mut a), number(&mut b));
-                let (x_value, y_value) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
-                let order = x_value
-                    .len()
-                    .cmp(&y_value.len())
-                    .then_with(|| x_value.cmp(y_value));
-                if order != Ordering::Equal {
-                    return order;
-                }
-            }
-            (Some(x), Some(y)) => {
-                let order = x.to_lowercase().cmp(y.to_lowercase());
-                if order != Ordering::Equal {
-                    return order;
-                }
-                a.next();
-                b.next();
-            }
-        }
-    }
+fn relative_to(root: &Path, path: &Path) -> Option<PathBuf> {
+    backend::relative(root, path)
 }
 
 impl Render for Explorer {
@@ -258,7 +325,8 @@ impl Render for Explorer {
             .text_size(px(SMALL_FONT))
             .text_color(rgba(colors.side_bar_title_fg))
             .child("EXPLORER");
-        let header = self.root.as_ref().map(|root| {
+        let header = self.tree.as_ref().map(|tree| {
+            let root = tree.root();
             let name = root
                 .file_name()
                 .map_or_else(|| root.to_string_lossy(), |name| name.to_string_lossy());
@@ -289,17 +357,20 @@ impl Render for Explorer {
                 ItemKind::File
             };
             let language = (!row.is_folder).then(|| file_icons::language_id(&row.path, None));
+            let has_chevron = row.expandable;
             let item = file_icons::describe(&row.path, kind, row.expanded, language);
             let icon = file_icons::icon(&item, window, cx);
             let has_twistie = arrows && (row.is_folder || file_twistie);
+            let toggled = row.clone();
             let twistie = has_twistie.then(|| {
-                let chevron = row.is_folder.then(|| {
+                let chevron = has_chevron.then(|| {
                     let shape = if row.expanded {
                         CHEVRON_DOWN
                     } else {
                         CHEVRON_RIGHT
                     };
-                    let debug_name: SharedString = format!("explorer-chevron-{}", row.name).into();
+                    let debug_name: SharedString =
+                        format!("explorer-chevron-{}", row.name()).into();
                     svg()
                         .debug_selector(move || debug_name.to_string())
                         .relative()
@@ -316,9 +387,21 @@ impl Render for Explorer {
                     .items_center()
                     .justify_center()
                     .children(chevron)
+                    .when(!row.is_folder && row.expandable, |twistie| {
+                        // A click on a nested file's twistie shows or hides its nests; one on
+                        // its name opens it.
+                        twistie.on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |explorer, _, window, cx| {
+                                cx.stop_propagation();
+                                window.focus(&explorer.focus, cx);
+                                explorer.toggle(&toggled, cx);
+                            }),
+                        )
+                    })
             });
             let id = SharedString::from(row.path.to_string_lossy().into_owned());
-            let name = row.name.clone();
+            let name = row.label();
             let indent = INDENT * row.depth as f32;
             let debug_name: SharedString = format!("explorer-row-{name}").into();
             div()
@@ -372,32 +455,6 @@ mod tests {
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
 
     use super::*;
-
-    fn entry(name: &str, is_folder: bool) -> DirEntry {
-        DirEntry {
-            name: name.into(),
-            is_folder,
-            modified: None,
-        }
-    }
-
-    #[test]
-    fn folders_come_first_then_names_with_numbers_by_value() {
-        let mut entries = [
-            entry("b.txt", false),
-            entry("file10.rs", false),
-            entry("src", true),
-            entry("A.md", false),
-            entry("file9.rs", false),
-            entry(".git", true),
-        ];
-        entries.sort_by(compare);
-        let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(
-            names,
-            [".git", "src", "A.md", "b.txt", "file9.rs", "file10.rs"]
-        );
-    }
 
     /// A folder with a file in it, a subfolder, and the explorer showing the file.
     fn explorer(
@@ -490,5 +547,40 @@ mod tests {
         let file = bounds(cx, "explorer-row-README.md").unwrap();
         cx.simulate_click(file.center(), Modifiers::none());
         assert_eq!(*opened.borrow(), Some(dir.path().join("README.md")));
+    }
+
+    #[gpui::test]
+    fn compact_folders_share_a_row_and_follow_the_settings(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("a/b/c")).unwrap();
+        fs::write(dir.path().join("a/b/c/x.rs"), "").unwrap();
+        fs::write(dir.path().join("Thumbs.db"), "").unwrap();
+        let file = dir.path().join("main.rs");
+        fs::write(&file, "").unwrap();
+        let (explorer, cx) = cx.add_window_view(|_, cx| {
+            let mut explorer = Explorer::new(Arc::new(backend::LocalBackend), cx);
+            explorer.show_file(Some(&file), cx);
+            explorer
+        });
+        cx.simulate_resize(size(px(300.0), px(400.0)));
+        cx.run_until_parked();
+        // `Thumbs.db` is excluded. What is in `a` is not known until it opens, as in VS Code.
+        assert!(bounds(cx, "explorer-row-Thumbs.db").is_none());
+        let row = bounds(cx, "explorer-row-a").unwrap();
+        cx.simulate_click(row.center(), Modifiers::none());
+        cx.run_until_parked();
+        // `a` and `b` each have one folder in them: one row, open.
+        assert!(bounds(cx, "explorer-row-a/b/c").is_some());
+        assert!(bounds(cx, "explorer-row-x.rs").is_some());
+
+        let settings = Settings::parse(
+            r#"{ "explorer.compactFolders": false, "files.exclude": { "**/Thumbs.db": false } }"#,
+        )
+        .unwrap();
+        explorer.update(cx, |explorer, cx| explorer.set_settings(&settings, cx));
+        cx.run_until_parked();
+        assert!(bounds(cx, "explorer-row-a").is_some());
+        assert!(bounds(cx, "explorer-row-b").is_some());
+        assert!(bounds(cx, "explorer-row-Thumbs.db").is_some());
     }
 }
