@@ -1,7 +1,9 @@
 //! The explorer in the side bar: the workspace folder as a tree with the icons of the icon theme,
 //! or, without a folder, VS Code's "You have not yet opened a folder." with an Open Folder button
 //! (`explorerViewlet.ts`, `emptyView.ts`). A click on a folder opens or closes it, a click on a
-//! file opens it in the editor. The tree is VS Code's: its order (`sort.rs`), what it hides
+//! file opens it in the editor. Changes other programs make show within a second: the folder is
+//! watched (`files.watcherExclude`) and the folders that changed are listed again
+//! (`explorerService.ts` `onDidRunOperation`/`onDidFilesChange`). The tree is VS Code's: its order (`sort.rs`), what it hides
 //! (`exclude.rs`), nested files (`nesting.rs`) and compact folders (`tree.rs`).
 //!
 //! Sizes from VS Code 1.150.0: the view's title 35 px high, 20 px in, in 11 px capitals
@@ -22,10 +24,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use backend::Backend;
+use backend::{Backend, ChangeKind, FileChange};
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton, Render,
-    SharedString, Window, div, prelude::*, px, rgba, svg,
+    SharedString, Task, Window, div, prelude::*, px, rgba, svg,
 };
 use settings::Settings;
 use theme::ItemKind;
@@ -69,6 +71,8 @@ pub enum ExplorerEvent {
     OpenFile(PathBuf),
     /// The Open Folder button was clicked.
     OpenFolder,
+    /// Other programs changed files in the folder.
+    Changed(Vec<FileChange>),
 }
 
 /// The settings the rows follow.
@@ -81,6 +85,8 @@ struct Options {
     git_ignore: bool,
     /// `explorer.autoReveal` is not off.
     auto_reveal: bool,
+    /// `files.watcherExclude`: what is not watched.
+    watcher_exclude: Vec<String>,
 }
 
 impl Options {
@@ -101,6 +107,7 @@ impl Options {
             excludes: Excludes::new(&settings.files_exclude, IGNORE_CASE),
             git_ignore: explorer.exclude_git_ignore,
             auto_reveal: explorer.auto_reveal != settings::AutoReveal::Off,
+            watcher_exclude: settings.watcher_exclude.patterns(),
         }
     }
 }
@@ -112,6 +119,13 @@ pub struct Explorer {
     options: Options,
     /// Folders being listed.
     listing: HashSet<PathBuf>,
+    /// Folders that changed while they were being listed: they are listed again after.
+    relist: HashSet<PathBuf>,
+    /// Watches the folder while it is shown.
+    watching: Option<Task<()>>,
+    /// Whether to watch. Tests turn it on: the test scheduler takes the watcher's thread for
+    /// one it does not know unless the test allows parking.
+    watches: bool,
     /// The file in the editor.
     selected: Option<PathBuf>,
     focus: FocusHandle,
@@ -132,6 +146,9 @@ impl Explorer {
             tree: None,
             options: Options::new(&Settings::default()),
             listing: HashSet::new(),
+            relist: HashSet::new(),
+            watching: None,
+            watches: !cfg!(test),
             selected: None,
             focus: cx.focus_handle(),
         }
@@ -152,7 +169,12 @@ impl Explorer {
     /// Follows the settings: the order, what is hidden, nesting and compact folders.
     pub fn set_settings(&mut self, settings: &Settings, cx: &mut Context<Self>) {
         let git_ignore_on = settings.explorer.exclude_git_ignore && !self.options.git_ignore;
-        self.options = Options::new(settings);
+        let options = Options::new(settings);
+        let watch_again = options.watcher_exclude != self.options.watcher_exclude;
+        self.options = options;
+        if watch_again {
+            self.watch(cx);
+        }
         if git_ignore_on && let Some(tree) = &self.tree {
             // The `.gitignore` files of the folders listed so far.
             let folders: Vec<PathBuf> = self.listed_folders(tree);
@@ -184,8 +206,77 @@ impl Explorer {
             tree
         });
         self.listing.clear();
+        self.relist.clear();
         self.selected = None;
+        self.watch(cx);
         self.list_wanted(cx);
+        cx.notify();
+    }
+
+    /// Watches in a test, which has to allow parking.
+    #[cfg(test)]
+    pub fn watch_in_test(&mut self, cx: &mut Context<Self>) {
+        self.watches = true;
+        self.watch(cx);
+    }
+
+    /// Watches the folder shown, and stops watching the one before.
+    fn watch(&mut self, cx: &mut Context<Self>) {
+        self.watching = None;
+        if !self.watches {
+            return;
+        }
+        let Some(tree) = &self.tree else { return };
+        let root = tree.root().to_owned();
+        let watch = match self.backend.watch(&root, &self.options.watcher_exclude) {
+            Ok(watch) => watch,
+            Err(err) => {
+                eprintln!("could not watch {}: {err}", root.display());
+                return;
+            }
+        };
+        self.watching = Some(cx.spawn(async move |explorer, cx| {
+            while let Some(changes) = watch.next().await {
+                let done = explorer.update(cx, |explorer, cx| explorer.changed(changes, cx));
+                if done.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Lists again the folders that other programs changed.
+    fn changed(&mut self, changes: Vec<FileChange>, cx: &mut Context<Self>) {
+        let Some(tree) = &mut self.tree else { return };
+        for folder in tree.apply_changes(&changes) {
+            if self.listing.contains(&folder) {
+                self.relist.insert(folder);
+            } else {
+                self.list(folder, cx);
+            }
+        }
+        if self.options.git_ignore {
+            for change in &changes {
+                let Some(folder) = change.path.parent() else {
+                    continue;
+                };
+                if change
+                    .path
+                    .file_name()
+                    .is_none_or(|name| name != ".gitignore")
+                {
+                    continue;
+                }
+                if change.kind == ChangeKind::Deleted {
+                    if let Some(tree) = &mut self.tree {
+                        tree.ignores.set(folder, None);
+                    }
+                } else {
+                    self.read_git_ignore(folder.to_owned(), cx);
+                }
+            }
+        }
+        cx.emit(ExplorerEvent::Changed(changes));
         cx.notify();
     }
 
@@ -260,6 +351,10 @@ impl Explorer {
             let listed = listed.await;
             let _ = explorer.update(cx, |explorer, cx| {
                 explorer.listing.remove(&folder);
+                if explorer.relist.remove(&folder) {
+                    explorer.list(folder, cx);
+                    return;
+                }
                 let Ok(entries) = listed else { return };
                 let has_git_ignore = entries.iter().any(|entry| entry.name == ".gitignore");
                 let Some(tree) = &mut explorer.tree else {
@@ -521,7 +616,7 @@ impl Render for Explorer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fs;
 
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
@@ -551,6 +646,89 @@ mod tests {
 
     fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Option<Bounds<Pixels>> {
         cx.debug_bounds(name)
+    }
+
+    /// Watches the folder, as the app does.
+    pub(crate) fn watch(explorer: &Entity<Explorer>, cx: &mut VisualTestContext) {
+        cx.executor().allow_parking();
+        explorer.update(cx, |explorer, cx| explorer.watch_in_test(cx));
+        // The watcher starts on its own thread.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+
+    /// Waits for the watcher until `done`, and says how long that took. Fails after 5 s.
+    pub(crate) fn until(
+        cx: &mut VisualTestContext,
+        mut done: impl FnMut(&mut VisualTestContext) -> bool,
+    ) -> std::time::Duration {
+        let start = std::time::Instant::now();
+        loop {
+            cx.run_until_parked();
+            if done(cx) {
+                return start.elapsed();
+            }
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(5),
+                "timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[gpui::test]
+    fn files_other_programs_make_and_delete_show_within_a_second(cx: &mut TestAppContext) {
+        let (dir, explorer, cx) = explorer(cx);
+        watch(&explorer, cx);
+        fs::write(dir.path().join("new.txt"), "").unwrap();
+        let took = until(cx, |cx| bounds(cx, "explorer-row-new.txt").is_some());
+        assert!(took < std::time::Duration::from_secs(1), "took {took:?}");
+        fs::rename(dir.path().join("new.txt"), dir.path().join("renamed.txt")).unwrap();
+        until(cx, |cx| {
+            bounds(cx, "explorer-row-renamed.txt").is_some()
+                && bounds(cx, "explorer-row-new.txt").is_none()
+        });
+        fs::remove_file(dir.path().join("renamed.txt")).unwrap();
+        until(cx, |cx| bounds(cx, "explorer-row-renamed.txt").is_none());
+    }
+
+    #[gpui::test]
+    fn a_folder_deleted_by_another_program_goes_with_what_was_open_in_it(cx: &mut TestAppContext) {
+        let (dir, explorer, cx) = explorer(cx);
+        watch(&explorer, cx);
+        let folder = bounds(cx, "explorer-row-src").unwrap();
+        cx.simulate_click(folder.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(bounds(cx, "explorer-row-lib.rs").is_some());
+        fs::remove_dir_all(dir.path().join("src")).unwrap();
+        until(cx, |cx| bounds(cx, "explorer-row-src").is_none());
+        assert!(bounds(cx, "explorer-row-lib.rs").is_none());
+        // Made again, it is closed.
+        fs::create_dir(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/lib.rs"), "").unwrap();
+        until(cx, |cx| bounds(cx, "explorer-row-src").is_some());
+        assert!(bounds(cx, "explorer-row-lib.rs").is_none());
+        assert_eq!(
+            explorer.read_with(cx, |e, _| e.expanded_relative()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[gpui::test]
+    fn a_changed_gitignore_hides_what_it_names(cx: &mut TestAppContext) {
+        let (dir, explorer, cx) = explorer(cx);
+        let settings = Settings::parse(r#"{ "explorer.excludeGitIgnore": true }"#).unwrap();
+        explorer.update(cx, |explorer, cx| explorer.set_settings(&settings, cx));
+        cx.run_until_parked();
+        watch(&explorer, cx);
+        fs::write(
+            dir.path().join(".gitignore"),
+            "src/
+",
+        )
+        .unwrap();
+        until(cx, |cx| bounds(cx, "explorer-row-src").is_none());
+        fs::remove_file(dir.path().join(".gitignore")).unwrap();
+        until(cx, |cx| bounds(cx, "explorer-row-src").is_some());
     }
 
     #[gpui::test]

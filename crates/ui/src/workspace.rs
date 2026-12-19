@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use backend::relative;
+use backend::{FileChange, relative};
 use gpui::{AsyncWindowContext, Context, PathPromptOptions, WeakEntity, Window};
 use settings::HotExit;
 use state::{Backups, FindState, WorkspaceId, WorkspaceState};
@@ -191,6 +191,21 @@ impl Shell {
             };
             view.editor.change_find(change, false);
         });
+    }
+
+    /// Other programs changed files in the folder: its settings are read again when they
+    /// changed.
+    pub fn files_changed(&mut self, changes: &[FileChange], window: &Window, cx: &Context<Self>) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let settings = workspace.folder.join(".vscode").join("settings.json");
+        let touched = changes
+            .iter()
+            .any(|change| relative(&change.path, &settings).is_some());
+        if touched {
+            self.reload_user_files(window, cx);
+        }
     }
 
     /// `files.autoSaveWorkspaceFilesOnly`: whether a file may save itself where it is.
@@ -418,6 +433,24 @@ mod tests {
         cx.simulate_keystrokes("ctrl-k f");
         cx.run_until_parked();
         shell.read_with(cx, |shell, _| assert_eq!(shell.settings.editor.tab_size, 4));
+    }
+
+    #[gpui::test]
+    fn folder_settings_changed_by_another_program_apply(cx: &mut TestAppContext) {
+        let setup = setup();
+        let folder = setup.project.path().to_owned();
+        let (shell, cx) = start(cx, &setup, Some(folder.clone()), None);
+        let explorer = shell.read_with(cx, |shell, _| shell.explorer.clone());
+        crate::explorer::tests::watch(&explorer, cx);
+        fs::create_dir(folder.join(".vscode")).unwrap();
+        fs::write(
+            folder.join(".vscode/settings.json"),
+            r#"{ "editor.tabSize": 3 }"#,
+        )
+        .unwrap();
+        crate::explorer::tests::until(cx, |cx| {
+            shell.read_with(cx, |shell, _| shell.settings.editor.tab_size == 3)
+        });
     }
 
     #[gpui::test]

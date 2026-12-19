@@ -133,6 +133,7 @@ impl Shell {
             |shell, _, event, window, cx| match event {
                 ExplorerEvent::OpenFile(path) => shell.open_existing(path.clone(), window, cx),
                 ExplorerEvent::OpenFolder => shell.choose_folder(window, cx),
+                ExplorerEvent::Changed(changes) => shell.files_changed(changes, window, cx),
             },
         )
         .detach();

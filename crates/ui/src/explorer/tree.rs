@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use backend::{DirEntry, relative};
+use backend::{ChangeKind, DirEntry, FileChange, relative};
 
 use super::exclude::{Entry, Excludes, GitIgnores};
 use super::nesting::Nester;
@@ -107,6 +107,21 @@ impl Tree {
             .find(|entry| entry.name == name)
     }
 
+    /// Forgets a folder, as one that was deleted: its listing and those below it.
+    pub fn forget(&mut self, folder: &Path) {
+        self.listings
+            .retain(|path, _| relative(folder, path).is_none());
+        if folder != self.root {
+            self.expanded
+                .retain(|path| relative(folder, path).is_none());
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_expanded(&self, folder: &Path) -> bool {
+        self.expanded.contains(folder)
+    }
+
     /// Opens or closes folders, such as those that share a compact row.
     pub fn set_expanded(&mut self, folders: &[PathBuf], expanded: bool) {
         for folder in folders {
@@ -156,6 +171,40 @@ impl Tree {
         for folder in folders {
             self.expanded.insert(self.root.join(folder));
         }
+    }
+
+    /// The folders to list again after changes by other programs. A deleted folder is forgotten
+    /// at once; a folder that changed as a whole is listed again with every folder listed in it.
+    pub fn apply_changes(&mut self, changes: &[FileChange]) -> Vec<PathBuf> {
+        let mut wanted: Vec<PathBuf> = Vec::new();
+        let want = |folder: &Path, wanted: &mut Vec<PathBuf>| {
+            if !wanted.iter().any(|known| known == folder) {
+                wanted.push(folder.to_owned());
+            }
+        };
+        for change in changes {
+            if change.kind == ChangeKind::Deleted {
+                self.forget(&change.path);
+            }
+            if change.kind == ChangeKind::Updated && self.is_listed(&change.path) {
+                let mut below: Vec<PathBuf> = self
+                    .listings
+                    .keys()
+                    .filter(|folder| relative(&change.path, folder).is_some())
+                    .cloned()
+                    .collect();
+                below.sort();
+                for folder in below {
+                    want(&folder, &mut wanted);
+                }
+            }
+            if let Some(parent) = change.path.parent()
+                && self.is_listed(parent)
+            {
+                want(parent, &mut wanted);
+            }
+        }
+        wanted
     }
 
     /// The rows in view, and the folders that have to be listed: open folders not listed yet,
@@ -519,6 +568,29 @@ mod tests {
             ..view(&options)
         };
         assert_eq!(labels(&tree.rows(&ignoring)), ["src", "a.ts", "README.md"]);
+    }
+
+    #[test]
+    fn changes_say_which_folders_to_list_again() {
+        let r = root();
+        let mut tree = tree();
+        let change = |path: PathBuf, kind| FileChange { path, kind };
+        let wanted = tree.apply_changes(&[
+            change(r.join("new.txt"), ChangeKind::Added),
+            change(r.join("src/lib.rs"), ChangeKind::Updated),
+            change(r.join("elsewhere/x"), ChangeKind::Added),
+        ]);
+        assert_eq!(wanted, [r.clone(), r.join("src")]);
+
+        tree.set_expanded(&[r.join("src/ui")], true);
+        let wanted = tree.apply_changes(&[change(r.join("src/ui"), ChangeKind::Deleted)]);
+        assert_eq!(wanted, [r.join("src")]);
+        assert!(!tree.is_listed(&r.join("src/ui/views")));
+        assert!(!tree.is_expanded(&r.join("src/ui")));
+
+        // The whole folder may have changed.
+        let wanted = tree.apply_changes(&[change(r.clone(), ChangeKind::Updated)]);
+        assert_eq!(wanted, [r.clone(), r.join("src")]);
     }
 
     #[test]
