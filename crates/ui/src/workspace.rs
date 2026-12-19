@@ -248,7 +248,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
     use state::StateStore;
     use tempfile::{TempDir, tempdir};
 
@@ -451,6 +451,43 @@ mod tests {
         crate::explorer::tests::until(cx, |cx| {
             shell.read_with(cx, |shell, _| shell.settings.editor.tab_size == 3)
         });
+    }
+
+    #[gpui::test]
+    fn renaming_the_open_file_in_the_explorer_renames_the_editor(cx: &mut TestAppContext) {
+        let setup = setup();
+        let folder = setup.project.path().to_owned();
+        let readme = folder.join("README.md");
+        let (shell, cx) = start(cx, &setup, Some(folder.clone()), Some(readme));
+        cx.simulate_input("x");
+        let explorer = shell.read_with(cx, |shell, _| shell.explorer.clone());
+        cx.update(|window, cx| {
+            let focus = explorer.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        });
+        cx.simulate_keystrokes("f2");
+        // The whole name, to change the language too.
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("notes.txt");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            title(&shell, cx),
+            format!("\u{25cf} notes.txt - {name} - xscode")
+        );
+        shell.read_with(cx, |shell, _| {
+            let doc = shell.document.as_ref().unwrap();
+            assert_eq!(doc.path, Some(folder.join("notes.txt")));
+            assert_eq!(doc.language_id, "plaintext");
+        });
+        // Saving writes the new file.
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.save_file(window, cx)));
+        cx.run_until_parked();
+        assert_eq!(
+            fs::read_to_string(folder.join("notes.txt")).unwrap(),
+            "xreadme"
+        );
     }
 
     #[gpui::test]

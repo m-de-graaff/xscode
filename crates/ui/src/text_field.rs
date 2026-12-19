@@ -133,6 +133,12 @@ impl TextField {
         cx.notify();
     }
 
+    /// Selects these characters, as a rename selects a name without its extension.
+    pub fn select_chars(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        self.select(range.start, range.end);
+        cx.notify();
+    }
+
     pub fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }

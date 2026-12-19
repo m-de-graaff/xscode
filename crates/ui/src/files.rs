@@ -189,6 +189,41 @@ impl Shell {
         }
     }
 
+    /// The explorer moved or renamed the open file, or a folder it is in: the editor follows it,
+    /// with the language of its new name, and its unsaved text is backed up under that name.
+    pub fn file_moved(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = &mut self.document else {
+            return;
+        };
+        let Some(rest) = doc
+            .path
+            .as_deref()
+            .and_then(|path| backend::relative(from, path))
+        else {
+            return;
+        };
+        let path = if rest.as_os_str().is_empty() {
+            to.to_owned()
+        } else {
+            to.join(rest)
+        };
+        let language = Language::for_path(&path);
+        doc.language_id = language_id(Some(&path), doc.view.read(cx).editor.buffer());
+        doc.path = Some(path.clone());
+        doc.view
+            .update(cx, |view, cx| view.set_language(language, cx));
+        self.update_title(window, cx);
+        self.explorer
+            .update(cx, |explorer, cx| explorer.show_file(Some(&path), cx));
+        self.back_up_moved(window, cx);
+    }
+
     /// Opens a file chosen in the explorer. A click leaves the keyboard in the explorer, as VS
     /// Code's preview does; Enter gives it to the editor.
     pub fn open_from_explorer(

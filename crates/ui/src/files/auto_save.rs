@@ -222,6 +222,22 @@ impl Shell {
         }
     }
 
+    /// The file was moved: unsaved text is backed up under its new name, and the backup under the
+    /// old one goes.
+    pub(crate) fn back_up_moved(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let can_back_up = self.backups.is_some();
+        let Some(doc) = &mut self.document else {
+            return;
+        };
+        if can_back_up && doc.is_dirty(cx) {
+            doc.backup = Some(cx.spawn_in(window, async move |shell, cx| {
+                if let Err(err) = back_up(&shell, cx).await {
+                    eprintln!("could not back up the unsaved text: {err}");
+                }
+            }));
+        }
+    }
+
     /// The unsaved text is thrown away: stops the timers and deletes its backup.
     pub(super) fn throw_away_backup(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = &mut self.document else {

@@ -138,6 +138,7 @@ impl Shell {
                 }
                 ExplorerEvent::OpenFolder => shell.choose_folder(window, cx),
                 ExplorerEvent::Changed(changes) => shell.files_changed(changes, window, cx),
+                ExplorerEvent::Moved { from, to } => shell.file_moved(from, to, window, cx),
             },
         )
         .detach();

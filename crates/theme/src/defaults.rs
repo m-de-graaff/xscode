@@ -142,6 +142,33 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         [Hex(0x5a5d5e80), Hex(0xb8b8b850), Unset, Unset],
     ),
     (
+        "inputValidation.errorBackground",
+        [
+            Hex(0x5a1d1dff),
+            Hex(0xf2dedeff),
+            Hex(0x000000ff),
+            Hex(0xffffffff),
+        ],
+    ),
+    (
+        "inputValidation.warningBackground",
+        [
+            Hex(0x352a05ff),
+            Hex(0xf6f5d2ff),
+            Hex(0x000000ff),
+            Hex(0xffffffff),
+        ],
+    ),
+    (
+        "inputValidation.warningBorder",
+        [
+            Hex(0xb89500ff),
+            Hex(0xb89500ff),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
         "inputValidation.errorBorder",
         [
             Hex(0xbe1100ff),

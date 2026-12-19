@@ -107,6 +107,31 @@ impl Tree {
             .find(|entry| entry.name == name)
     }
 
+    /// Whether a listed folder has an item of this name; without case when `ignore_case`.
+    pub fn has_child(&self, folder: &Path, name: &str, ignore_case: bool) -> bool {
+        let Some(entries) = self.listings.get(folder) else {
+            return false;
+        };
+        entries.iter().any(|entry| {
+            entry.name == name || ignore_case && entry.name.to_lowercase() == name.to_lowercase()
+        })
+    }
+
+    /// A file or folder was moved: what was open in it stays open where it went.
+    pub fn moved(&mut self, from: &Path, to: &Path) {
+        let remap = |set: &mut HashSet<PathBuf>| {
+            let paths: Vec<PathBuf> = set.iter().cloned().collect();
+            for path in paths {
+                if let Some(rest) = relative(from, &path) {
+                    set.remove(&path);
+                    set.insert(to.join(rest));
+                }
+            }
+        };
+        remap(&mut self.expanded);
+        remap(&mut self.nests_toggled);
+    }
+
     /// Forgets a folder, as one that was deleted: its listing and those below it.
     pub fn forget(&mut self, folder: &Path) {
         self.listings
@@ -608,5 +633,16 @@ mod tests {
         let mut again = Tree::new(r.clone());
         again.restore_expanded(&tree.expanded_relative());
         assert_eq!(again.expanded_relative(), tree.expanded_relative());
+    }
+
+    #[test]
+    fn folders_open_in_a_moved_folder_stay_open() {
+        let r = root();
+        let mut tree = tree();
+        tree.reveal(&r.join("src/ui/views/a.rs"));
+        tree.moved(&r.join("src"), &r.join("lib"));
+        assert_eq!(tree.expanded_relative(), ["lib", "lib/ui", "lib/ui/views"]);
+        assert!(tree.has_child(&r, "README.MD", true));
+        assert!(!tree.has_child(&r, "README.MD", false));
     }
 }

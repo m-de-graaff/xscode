@@ -20,7 +20,9 @@
 //! over the explorer or it has the keyboard: 16 px icons with 2 px around them, 4 px apart, 8 px
 //! from the right (`paneview.css`).
 
+mod edit;
 mod exclude;
+mod names;
 mod nesting;
 mod selection;
 mod sort;
@@ -112,7 +114,13 @@ pub const EXPLORER_COMMANDS: &[&str] = &[
     "filesExplorer.openFilePreserveFocus",
     "workbench.files.action.collapseExplorerFolders",
     "workbench.files.action.refreshFilesExplorer",
+    "explorer.newFile",
+    "explorer.newFolder",
+    "renameFile",
 ];
+
+/// The name of the row a new file or folder is named in.
+const NEW_ROW: &str = "\u{1}new";
 
 /// What the explorer asks of the window.
 pub enum ExplorerEvent {
@@ -123,6 +131,8 @@ pub enum ExplorerEvent {
     OpenFolder,
     /// Other programs changed files in the folder.
     Changed(Vec<FileChange>),
+    /// The explorer moved or renamed a file or folder.
+    Moved { from: PathBuf, to: PathBuf },
 }
 
 /// The settings the rows follow.
@@ -192,6 +202,8 @@ pub struct Explorer {
     list_top: Rc<Cell<gpui::Pixels>>,
     /// The scrollbar's slider being dragged: where the mouse went down, and the scroll then.
     drag: Option<(f32, f32, Scrollbar)>,
+    /// A name being typed for a new or renamed item.
+    edit: Option<edit::NameEdit>,
     focus: FocusHandle,
 }
 
@@ -220,6 +232,7 @@ impl Explorer {
             viewport: Rc::new(Cell::new(0.0)),
             list_top: Rc::new(Cell::new(px(0.0))),
             drag: None,
+            edit: None,
             focus: cx.focus_handle(),
         }
     }
@@ -291,6 +304,7 @@ impl Explorer {
         self.open_file = None;
         self.selection = Selection::default();
         self.pending_reveal = None;
+        self.edit = None;
         self.scroll_top = scroll_top;
         self.watch(cx);
         self.list_wanted(cx);
@@ -418,11 +432,48 @@ impl Explorer {
         }
     }
 
+    /// The rows, with the one a new item is named in.
     fn rows(&self) -> Vec<Row> {
-        self.tree
-            .as_ref()
-            .map(|tree| tree.rows(&self.view()).rows)
-            .unwrap_or_default()
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        let mut rows = tree.rows(&self.view()).rows;
+        if let Some(edit) = &self.edit
+            && matches!(
+                edit.kind,
+                edit::EditKind::NewFile | edit::EditKind::NewFolder
+            )
+        {
+            let parent = rows
+                .iter()
+                .position(|row| row.chain.iter().any(|(path, _)| *path == edit.parent));
+            let (at, depth) = match parent {
+                Some(index) => (index + 1, rows[index].depth + 1),
+                None => (0, 1),
+            };
+            let path = edit.parent.join(NEW_ROW);
+            rows.insert(
+                at,
+                Row {
+                    chain: vec![(path.clone(), String::new())],
+                    path,
+                    depth,
+                    is_folder: edit.kind == edit::EditKind::NewFolder,
+                    expandable: false,
+                    expanded: false,
+                    nested: false,
+                },
+            );
+        }
+        rows
+    }
+
+    /// The row that has the text box, if any.
+    fn editing(&self, row: &Row) -> bool {
+        self.edit.as_ref().is_some_and(|edit| match &edit.kind {
+            edit::EditKind::Rename(path) => *path == row.path,
+            _ => row.path.file_name().is_some_and(|name| name == NEW_ROW),
+        })
     }
 
     /// Lists what the rows need.
@@ -498,6 +549,9 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.editing(row) {
+            return;
+        }
         window.focus(&self.focus, cx);
         if modifiers.control {
             self.selection.toggle(&row.path);
@@ -527,9 +581,11 @@ impl Explorer {
         self.rows().into_iter().map(|row| row.path).collect()
     }
 
-    /// Forgets the selection of rows that are gone.
+    /// Forgets the selection of rows that are gone. The item to reveal stays: its folders may
+    /// not be listed yet.
     fn forget_rows_gone(&mut self) {
-        let paths = self.paths();
+        let mut paths = self.paths();
+        paths.extend(self.pending_reveal.clone());
         self.selection.retain(&paths);
     }
 
@@ -608,6 +664,17 @@ impl Explorer {
         if !EXPLORER_COMMANDS.contains(&id) {
             return false;
         }
+        // The text box has the keyboard after these.
+        match id {
+            "explorer.newFile" => {
+                return self.run_edit(|e, w, cx| e.start_new(false, w, cx), window, cx);
+            }
+            "explorer.newFolder" => {
+                return self.run_edit(|e, w, cx| e.start_new(true, w, cx), window, cx);
+            }
+            "renameFile" => return self.run_edit(Self::start_rename, window, cx),
+            _ => {}
+        }
         let rows = self.rows();
         let focused = self
             .selection
@@ -681,6 +748,18 @@ impl Explorer {
         }
         window.focus(&self.focus, cx);
         cx.notify();
+        true
+    }
+
+    /// Starts typing a name, after the one being typed is given up.
+    fn run_edit(
+        &mut self,
+        start: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.edit = None;
+        start(self, window, cx);
         true
     }
 
@@ -834,6 +913,20 @@ impl Render for Explorer {
                 .group_hover(EXPLORER_GROUP, |style| style.visible())
                 .when(focused, |actions| actions.visible())
                 .child(
+                    action("explorer-new-file", icons::FILE_PLUS).on_click(cx.listener(
+                        |explorer, _, window, cx| {
+                            explorer.run("explorer.newFile", window, cx);
+                        },
+                    )),
+                )
+                .child(
+                    action("explorer-new-folder", icons::FOLDER_PLUS).on_click(cx.listener(
+                        |explorer, _, window, cx| {
+                            explorer.run("explorer.newFolder", window, cx);
+                        },
+                    )),
+                )
+                .child(
                     action("explorer-refresh", icons::REFRESH)
                         .on_click(cx.listener(|explorer, _, _, cx| explorer.refresh(cx))),
                 )
@@ -913,8 +1006,10 @@ impl Render for Explorer {
         let last = (((top + shown) / ROW_HEIGHT).ceil() as usize).min(count);
         let focused_path = self.selection.focused().map(Path::to_owned);
         let rows = all.into_iter().take(last).skip(first).map(|row| {
-            let selected = self.selection.is_selected(&row.path);
-            let has_focus_outline = focused && focused_path.as_deref() == Some(row.path.as_path());
+            let editing = self.edit.as_ref().filter(|_| self.editing(&row));
+            let selected = self.selection.is_selected(&row.path) && editing.is_none();
+            let has_focus_outline =
+                focused && editing.is_none() && focused_path.as_deref() == Some(row.path.as_path());
             let kind = if row.is_folder {
                 ItemKind::Folder
             } else {
@@ -998,8 +1093,24 @@ impl Render for Explorer {
                 })
                 .children(twistie)
                 .children(icon.map(|icon| div().flex_none().mr(px(ICON_GAP)).child(icon)))
-                .child(div().whitespace_nowrap().child(name))
+                .map(|line| match editing {
+                    Some(edit) => line.child(name_box(edit, &colors)),
+                    None => line.child(div().whitespace_nowrap().child(name)),
+                })
                 .children(outline)
+                .when(editing.is_some(), |line| {
+                    // Enter and Escape are the box's, as VS Code's `InputBox` key handlers.
+                    line.capture_key_down(cx.listener(
+                        |explorer, event: &gpui::KeyDownEvent, window, cx| {
+                            match event.keystroke.key.as_str() {
+                                "enter" => explorer.accept_edit(window, cx),
+                                "escape" => explorer.cancel_edit(window, cx),
+                                _ => return,
+                            }
+                            cx.stop_propagation();
+                        },
+                    ))
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |explorer, event: &gpui::MouseDownEvent, window, cx| {
@@ -1139,6 +1250,31 @@ impl Render for Explorer {
             .children(welcome)
             .children(list)
     }
+}
+
+/// The text box in a row, with what is wrong with the name under it.
+fn name_box(edit: &edit::NameEdit, colors: &crate::colors::Colors) -> impl IntoElement {
+    let message = edit.message.as_ref().map(|message| {
+        div()
+            .absolute()
+            .top(px(ROW_HEIGHT))
+            .left_0()
+            .right_0()
+            .child(edit::message_box(message, colors))
+    });
+    div()
+        .debug_selector(|| "explorer-name-box".into())
+        .relative()
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .flex()
+        .bg(rgba(colors.input_bg))
+        .text_color(rgba(colors.input_fg))
+        .border_1()
+        .border_color(rgba(colors.focus_border))
+        .child(edit.field.clone())
+        .children(message)
 }
 
 #[cfg(test)]
@@ -1375,6 +1511,100 @@ pub(crate) mod tests {
         let last = bounds(cx, "explorer-row-f099.txt").unwrap();
         assert_eq!(last.bottom(), list.bottom());
         assert!(explorer.read_with(cx, |e, _| e.scroll_top()) > before);
+    }
+
+    fn click_on(cx: &mut VisualTestContext, name: &'static str) {
+        let at = bounds(cx, name).unwrap_or_else(|| panic!("no {name}"));
+        cx.simulate_click(at.center(), Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    fn message(cx: &mut VisualTestContext) -> bool {
+        bounds(cx, "explorer-name-message").is_some()
+    }
+
+    #[gpui::test]
+    fn new_file_makes_the_file_where_the_focus_is_and_opens_it(cx: &mut TestAppContext) {
+        let (dir, explorer, cx) = explorer(cx);
+        let opened = events(&explorer, cx);
+        focus(&explorer, cx);
+        // The focus is on README.md, in the root: the box is the first row.
+        click_on(cx, "explorer-new-file");
+        let row = bounds(cx, "explorer-name-box").unwrap();
+        assert_eq!(row.origin.y, px(TITLE_HEIGHT + HEADER_HEIGHT));
+        cx.simulate_input("notes.txt");
+        keys(cx, "enter");
+        let file = dir.path().join("notes.txt");
+        assert!(file.is_file());
+        assert!(bounds(cx, "explorer-name-box").is_none());
+        assert!(bounds(cx, "explorer-row-notes.txt").is_some());
+        assert_eq!(selected(&explorer, cx), ["notes.txt"]);
+        assert_eq!(*opened.borrow(), [(file, true)]);
+    }
+
+    #[gpui::test]
+    fn new_folder_in_a_folder_makes_the_folders_a_name_has(cx: &mut TestAppContext) {
+        let (dir, explorer, cx) = explorer(cx);
+        click_on(cx, "explorer-row-src");
+        click_on(cx, "explorer-new-folder");
+        // Under `src`, one level in.
+        let src = bounds(cx, "explorer-row-src").unwrap();
+        let row = bounds(cx, "explorer-name-box").unwrap();
+        assert_eq!(row.origin.y, src.origin.y + px(ROW_HEIGHT));
+        cx.simulate_input("a/b");
+        keys(cx, "enter");
+        assert!(dir.path().join("src/a/b").is_dir());
+        // `a` has only `b` in it: they share a row.
+        assert!(bounds(cx, "explorer-row-a/b").is_some());
+        assert_eq!(selected(&explorer, cx), ["b"]);
+    }
+
+    #[gpui::test]
+    fn f2_renames_and_selects_the_name_without_its_extension(cx: &mut TestAppContext) {
+        let (dir, explorer, cx) = explorer(cx);
+        let moved = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = moved.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&explorer, move |_, event: &ExplorerEvent, _| {
+                if let ExplorerEvent::Moved { from, to } = event {
+                    seen.borrow_mut().push((from.clone(), to.clone()));
+                }
+            })
+            .detach();
+        });
+        focus(&explorer, cx);
+        keys(cx, "f2");
+        cx.simulate_input("INTRO");
+        keys(cx, "enter");
+        let to = dir.path().join("INTRO.md");
+        assert!(to.is_file());
+        assert!(!dir.path().join("README.md").exists());
+        assert!(bounds(cx, "explorer-row-INTRO.md").is_some());
+        assert_eq!(*moved.borrow(), [(dir.path().join("README.md"), to)]);
+    }
+
+    #[gpui::test]
+    fn a_wrong_name_is_said_and_not_used_and_escape_gives_up(cx: &mut TestAppContext) {
+        let (dir, explorer, cx) = explorer(cx);
+        focus(&explorer, cx);
+        click_on(cx, "explorer-new-file");
+        cx.simulate_input("src");
+        cx.run_until_parked();
+        assert!(message(cx));
+        keys(cx, "enter");
+        // Still typing.
+        assert!(bounds(cx, "explorer-name-box").is_some());
+        cx.simulate_input("x");
+        cx.run_until_parked();
+        assert!(!message(cx));
+        keys(cx, "escape");
+        assert!(bounds(cx, "explorer-name-box").is_none());
+        assert!(!dir.path().join("srcx").exists());
+        // Renaming to the same name changes nothing.
+        keys(cx, "f2");
+        keys(cx, "enter");
+        assert!(dir.path().join("README.md").is_file());
+        assert!(!message(cx));
     }
 
     #[gpui::test]
