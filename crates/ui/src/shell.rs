@@ -63,6 +63,8 @@ pub struct Shell {
     pub user_data_dir: Option<std::path::PathBuf>,
     /// The folder open in the window.
     pub workspace: Option<Workspace>,
+    /// Whether the next file shown takes the keyboard: not when it was clicked in the explorer.
+    pub editor_takes_focus: bool,
     /// Has the focus when no editor is open, so that keys work.
     pub focus: FocusHandle,
     /// The workspace folder, in the side bar.
@@ -131,7 +133,9 @@ impl Shell {
             &explorer,
             window,
             |shell, _, event, window, cx| match event {
-                ExplorerEvent::OpenFile(path) => shell.open_existing(path.clone(), window, cx),
+                ExplorerEvent::OpenFile { path, focus_editor } => {
+                    shell.open_from_explorer(path.clone(), *focus_editor, window, cx)
+                }
                 ExplorerEvent::OpenFolder => shell.choose_folder(window, cx),
                 ExplorerEvent::Changed(changes) => shell.files_changed(changes, window, cx),
             },
@@ -170,6 +174,7 @@ impl Shell {
             backups: None,
             user_data_dir: None,
             workspace: None,
+            editor_takes_focus: true,
             focus,
         }
     }

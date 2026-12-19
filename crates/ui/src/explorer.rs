@@ -13,29 +13,42 @@
 //! is drawn 3 px to the right (`tree.css`), then the 16 px icon with 6 px after it
 //! (`iconlabel.css`). The empty view's content is 20 px in, each part 13 px (1em) below the last
 //! (`views.css`); its button at most 300 px wide, 4 px padding around 18 px of text, rounded 4 px
-//! (`button.css`).
+//! (`button.css`). The rows scroll, and only those in view are drawn; the scrollbar is 10 px
+//! wide and shows while the mouse is over the list (`listWidget.ts`, `scrollableElement.ts`).
+//! The keyboard moves as VS Code's lists do (`listCommands.ts`); the selection is
+//! `selection.rs`. The folder's header has Refresh and Collapse Folders, shown while the mouse is
+//! over the explorer or it has the keyboard: 16 px icons with 2 px around them, 4 px apart, 8 px
+//! from the right (`paneview.css`).
 
 mod exclude;
 mod nesting;
+mod selection;
 mod sort;
 mod tree;
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use backend::{Backend, ChangeKind, FileChange};
+use editor::Scrollbar;
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton, Render,
-    SharedString, Task, Window, div, prelude::*, px, rgba, svg,
+    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, KeyContext, Modifiers,
+    MouseButton, Render, ScrollEvent, SharedString, Task, Window, canvas, div, prelude::*, px,
+    rgba, svg,
 };
 use settings::Settings;
 use theme::ItemKind;
 
 use crate::active_theme;
 use crate::file_icons::{self, ICON_SIZE};
+use crate::icons;
+use crate::keymap::RunCommand;
 use exclude::Excludes;
 use nesting::Nester;
+use selection::{Selection, index_of};
 use sort::SortOptions;
 use tree::{Row, Tree, View};
 
@@ -64,11 +77,48 @@ const WELCOME_GAP: f32 = 13.0;
 const BUTTON_MAX_WIDTH: f32 = 300.0;
 const BUTTON_HEIGHT: f32 = 26.0;
 const BUTTON_RADIUS: f32 = 4.0;
+const SCROLLBAR_WIDTH: f32 = 10.0;
+const ACTION_PADDING: f32 = 2.0;
+const ACTION_GAP: f32 = 4.0;
+const ACTIONS_RIGHT: f32 = 8.0;
+const ACTION_RADIUS: f32 = 5.0;
+/// The list's group, for what shows while the mouse is over it.
+const LIST_GROUP: &str = "explorer-list";
+const EXPLORER_GROUP: &str = "explorer";
+
+/// The commands [`Explorer::run`] knows.
+pub const EXPLORER_COMMANDS: &[&str] = &[
+    "list.focusDown",
+    "list.focusAnyDown",
+    "list.focusUp",
+    "list.focusAnyUp",
+    "list.focusPageDown",
+    "list.focusPageUp",
+    "list.focusFirst",
+    "list.focusAnyFirst",
+    "list.focusLast",
+    "list.focusAnyLast",
+    "list.expandSelectionDown",
+    "list.expandSelectionUp",
+    "list.selectAll",
+    "list.clear",
+    "list.toggleSelection",
+    "list.collapseAll",
+    "list.collapse",
+    "list.expand",
+    "list.select",
+    "list.toggleExpand",
+    "explorer.openAndPassFocus",
+    "filesExplorer.openFilePreserveFocus",
+    "workbench.files.action.collapseExplorerFolders",
+    "workbench.files.action.refreshFilesExplorer",
+];
 
 /// What the explorer asks of the window.
 pub enum ExplorerEvent {
-    /// A file was clicked.
-    OpenFile(PathBuf),
+    /// A file was clicked, or chosen with the keyboard. `focus_editor`: whether the keyboard
+    /// goes to the editor, or stays in the explorer.
+    OpenFile { path: PathBuf, focus_editor: bool },
     /// The Open Folder button was clicked.
     OpenFolder,
     /// Other programs changed files in the folder.
@@ -85,6 +135,8 @@ struct Options {
     git_ignore: bool,
     /// `explorer.autoReveal` is not off.
     auto_reveal: bool,
+    /// `explorer.autoReveal` is on: the open file is also scrolled to.
+    reveal_scrolls: bool,
     /// `files.watcherExclude`: what is not watched.
     watcher_exclude: Vec<String>,
 }
@@ -107,6 +159,7 @@ impl Options {
             excludes: Excludes::new(&settings.files_exclude, IGNORE_CASE),
             git_ignore: explorer.exclude_git_ignore,
             auto_reveal: explorer.auto_reveal != settings::AutoReveal::Off,
+            reveal_scrolls: explorer.auto_reveal == settings::AutoReveal::On,
             watcher_exclude: settings.watcher_exclude.patterns(),
         }
     }
@@ -127,7 +180,18 @@ pub struct Explorer {
     /// one it does not know unless the test allows parking.
     watches: bool,
     /// The file in the editor.
-    selected: Option<PathBuf>,
+    open_file: Option<PathBuf>,
+    selection: Selection,
+    /// The file to scroll to once its row is there.
+    pending_reveal: Option<PathBuf>,
+    /// How far the rows are scrolled, in pixels. Can be past the end until the folders are
+    /// listed, as when it is restored.
+    scroll_top: f32,
+    /// The height of the list in the last frame, and where it began in the window.
+    viewport: Rc<Cell<f32>>,
+    list_top: Rc<Cell<gpui::Pixels>>,
+    /// The scrollbar's slider being dragged: where the mouse went down, and the scroll then.
+    drag: Option<(f32, f32, Scrollbar)>,
     focus: FocusHandle,
 }
 
@@ -149,9 +213,20 @@ impl Explorer {
             relist: HashSet::new(),
             watching: None,
             watches: !cfg!(test),
-            selected: None,
+            open_file: None,
+            selection: Selection::default(),
+            pending_reveal: None,
+            scroll_top: 0.0,
+            viewport: Rc::new(Cell::new(0.0)),
+            list_top: Rc::new(Cell::new(px(0.0))),
+            drag: None,
             focus: cx.focus_handle(),
         }
+    }
+
+    /// How far the rows are scrolled, to keep for the folder.
+    pub fn scroll_top(&self) -> f32 {
+        self.scroll_top
     }
 
     /// The folder shown.
@@ -160,10 +235,10 @@ impl Explorer {
         self.tree.as_ref().map(Tree::root)
     }
 
-    /// The file in the editor.
+    /// The rows selected.
     #[cfg(test)]
-    pub fn selected(&self) -> Option<&Path> {
-        self.selected.as_deref()
+    pub fn selected(&self) -> &[PathBuf] {
+        self.selection.selected()
     }
 
     /// Follows the settings: the order, what is hidden, nesting and compact folders.
@@ -199,7 +274,13 @@ impl Explorer {
 
     /// Shows a folder, with the folders below it that were open (`Tree::expanded_relative`), or
     /// none.
-    pub fn set_root(&mut self, root: Option<PathBuf>, expanded: &[String], cx: &mut Context<Self>) {
+    pub fn set_root(
+        &mut self,
+        root: Option<PathBuf>,
+        expanded: &[String],
+        scroll_top: f32,
+        cx: &mut Context<Self>,
+    ) {
         self.tree = root.map(|root| {
             let mut tree = Tree::new(root);
             tree.restore_expanded(expanded);
@@ -207,7 +288,10 @@ impl Explorer {
         });
         self.listing.clear();
         self.relist.clear();
-        self.selected = None;
+        self.open_file = None;
+        self.selection = Selection::default();
+        self.pending_reveal = None;
+        self.scroll_top = scroll_top;
         self.watch(cx);
         self.list_wanted(cx);
         cx.notify();
@@ -247,8 +331,14 @@ impl Explorer {
 
     /// Lists again the folders that other programs changed.
     fn changed(&mut self, changes: Vec<FileChange>, cx: &mut Context<Self>) {
+        self.list_changed(&changes, cx);
+        cx.emit(ExplorerEvent::Changed(changes));
+    }
+
+    /// Lists again the folders where things changed.
+    fn list_changed(&mut self, changes: &[FileChange], cx: &mut Context<Self>) {
         let Some(tree) = &mut self.tree else { return };
-        for folder in tree.apply_changes(&changes) {
+        for folder in tree.apply_changes(changes) {
             if self.listing.contains(&folder) {
                 self.relist.insert(folder);
             } else {
@@ -256,7 +346,7 @@ impl Explorer {
             }
         }
         if self.options.git_ignore {
-            for change in &changes {
+            for change in changes {
                 let Some(folder) = change.path.parent() else {
                     continue;
                 };
@@ -276,7 +366,7 @@ impl Explorer {
                 }
             }
         }
-        cx.emit(ExplorerEvent::Changed(changes));
+        self.forget_rows_gone();
         cx.notify();
     }
 
@@ -288,9 +378,9 @@ impl Explorer {
             .unwrap_or_default()
     }
 
-    /// The file in the editor is selected, and with `explorer.autoReveal` shown.
+    /// The file in the editor is shown, selected and scrolled to, as `explorer.autoReveal` says.
     pub fn show_file(&mut self, path: Option<&Path>, cx: &mut Context<Self>) {
-        self.selected = path.map(Path::to_owned);
+        self.open_file = path.map(Path::to_owned);
         if let Some(path) = path
             && let Some(tree) = &self.tree
             && tree.is_listed(path.parent().unwrap_or(path))
@@ -305,7 +395,12 @@ impl Explorer {
             && relative_to(tree.root(), path).is_some()
         {
             tree.reveal(path);
+            self.selection.set(path);
+            if self.options.reveal_scrolls {
+                self.pending_reveal = Some(path.to_owned());
+            }
         }
+        self.reveal_pending();
         self.list_wanted(cx);
         cx.notify();
     }
@@ -319,7 +414,7 @@ impl Explorer {
             nest_expand: self.options.nest_expand,
             excludes: &self.options.excludes,
             git_ignore: self.options.git_ignore,
-            open_file: self.selected.as_deref(),
+            open_file: self.open_file.as_deref(),
         }
     }
 
@@ -368,6 +463,8 @@ impl Explorer {
                     explorer.read_git_ignore(folder, cx);
                 }
                 explorer.list_wanted(cx);
+                explorer.forget_rows_gone();
+                explorer.reveal_pending();
                 cx.notify();
             });
         })
@@ -392,14 +489,266 @@ impl Explorer {
         .detach();
     }
 
-    fn click(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
+    /// A click: Ctrl adds the row to the selection or takes it away, Shift selects from the
+    /// anchor; a plain click selects the row and opens it, keeping the keyboard here.
+    fn click(
+        &mut self,
+        row: &Row,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         window.focus(&self.focus, cx);
-        if !row.is_folder {
-            cx.emit(ExplorerEvent::OpenFile(row.path.clone()));
+        if modifiers.control {
+            self.selection.toggle(&row.path);
+        } else if modifiers.shift {
+            self.selection.select_range(&self.paths(), &row.path);
         } else {
-            self.toggle(row, cx);
+            self.selection.set(&row.path);
+            self.open(row, false, cx);
         }
         cx.notify();
+    }
+
+    /// Opens a file in the editor, or opens or closes a folder.
+    fn open(&mut self, row: &Row, focus_editor: bool, cx: &mut Context<Self>) {
+        if row.is_folder {
+            self.toggle(row, cx);
+        } else {
+            cx.emit(ExplorerEvent::OpenFile {
+                path: row.path.clone(),
+                focus_editor,
+            });
+        }
+    }
+
+    /// The paths of the rows, in order.
+    fn paths(&self) -> Vec<PathBuf> {
+        self.rows().into_iter().map(|row| row.path).collect()
+    }
+
+    /// Forgets the selection of rows that are gone.
+    fn forget_rows_gone(&mut self) {
+        let paths = self.paths();
+        self.selection.retain(&paths);
+    }
+
+    /// Scrolls to the open file once its row is there.
+    fn reveal_pending(&mut self) {
+        let Some(path) = &self.pending_reveal else {
+            return;
+        };
+        if let Some(index) = index_of(&self.paths(), path) {
+            self.pending_reveal = None;
+            self.scroll_to(index, true);
+        }
+    }
+
+    /// The height of the list: the last frame's.
+    fn view_height(&self) -> f32 {
+        self.viewport.get()
+    }
+
+    /// The furthest the rows can scroll.
+    fn max_scroll(&self, rows: usize) -> f32 {
+        (rows as f32 * ROW_HEIGHT - self.view_height()).max(0.0)
+    }
+
+    fn set_scroll(&mut self, top: f32, rows: usize) {
+        self.scroll_top = top.clamp(0.0, self.max_scroll(rows));
+    }
+
+    /// Scrolls so that the row shows: to the middle (`reveal(item, 0.5)`), or just enough.
+    fn scroll_to(&mut self, index: usize, middle: bool) {
+        let rows = self.paths().len();
+        let top = index as f32 * ROW_HEIGHT;
+        let view = self.view_height();
+        let scroll = self.scroll_top.min(self.max_scroll(rows));
+        if top >= scroll && top + ROW_HEIGHT <= scroll + view {
+            return;
+        }
+        let wanted = if middle {
+            top - (view - ROW_HEIGHT) / 2.0
+        } else if top < scroll {
+            top
+        } else {
+            top + ROW_HEIGHT - view
+        };
+        self.set_scroll(wanted, rows);
+    }
+
+    fn scroll_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(px(ROW_HEIGHT)).y.as_f32();
+        let rows = self.paths().len();
+        self.set_scroll(self.scroll_top.min(self.max_scroll(rows)) - delta, rows);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// The keyboard moved to the row at `index`: it shows, and a single selection follows.
+    fn focus_row(&mut self, index: usize, extend: bool) {
+        let paths = self.paths();
+        let Some(path) = paths.get(index) else { return };
+        if extend {
+            self.selection.select_range(&paths, path);
+        } else {
+            self.selection.move_focus(path);
+        }
+        self.scroll_to(index, false);
+    }
+
+    /// The rows a page holds.
+    fn page(&self) -> usize {
+        ((self.view_height() / ROW_HEIGHT).floor() as usize).max(1)
+    }
+
+    /// The commands of VS Code's lists and of its explorer that work on rows. Returns false for
+    /// other commands.
+    pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !EXPLORER_COMMANDS.contains(&id) {
+            return false;
+        }
+        let rows = self.rows();
+        let focused = self
+            .selection
+            .focused()
+            .and_then(|path| rows.iter().position(|row| row.path == path));
+        let last = rows.len().saturating_sub(1);
+        let down = |by: usize| focused.map_or(0, |index| (index + by).min(last));
+        let up = |by: usize| focused.map_or(last, |index| index.saturating_sub(by));
+        match id {
+            "list.focusDown" | "list.focusAnyDown" => self.focus_row(down(1), false),
+            "list.focusUp" | "list.focusAnyUp" => self.focus_row(up(1), false),
+            "list.focusPageDown" => self.focus_row(down(self.page() - 1).max(down(1)), false),
+            "list.focusPageUp" => self.focus_row(up(self.page() - 1).min(up(1)), false),
+            "list.focusFirst" | "list.focusAnyFirst" => self.focus_row(0, false),
+            "list.focusLast" | "list.focusAnyLast" => self.focus_row(last, false),
+            "list.expandSelectionDown" => self.focus_row(down(1), true),
+            "list.expandSelectionUp" => self.focus_row(up(1), true),
+            "list.selectAll" => self.selection.select_all(&self.paths()),
+            "list.clear" => self.selection.clear(),
+            "list.toggleSelection" => {
+                if let Some(index) = focused {
+                    self.selection.toggle(&rows[index].path);
+                }
+            }
+            "list.collapseAll" | "workbench.files.action.collapseExplorerFolders" => {
+                self.collapse_all(cx)
+            }
+            "workbench.files.action.refreshFilesExplorer" => self.refresh(cx),
+            "list.collapse" => {
+                let Some(index) = focused else { return true };
+                let row = &rows[index];
+                if row.expandable && row.expanded {
+                    self.toggle(row, cx);
+                } else if let Some(parent) = rows[..index].iter().rposition(|r| r.depth < row.depth)
+                {
+                    self.focus_row(parent, false);
+                }
+            }
+            "list.expand" => {
+                let Some(index) = focused else { return true };
+                let row = &rows[index];
+                if row.expandable && !row.expanded {
+                    self.toggle(row, cx);
+                } else if rows
+                    .get(index + 1)
+                    .is_some_and(|next| next.depth > row.depth)
+                {
+                    self.focus_row(index + 1, false);
+                }
+            }
+            // Enter on a folder, and Space: opens or closes it.
+            "list.select" | "list.toggleExpand" => {
+                let Some(index) = focused else { return true };
+                let row = rows[index].clone();
+                self.selection.set(&row.path);
+                if row.expandable {
+                    self.toggle(&row, cx);
+                } else if id == "list.select" {
+                    self.open(&row, true, cx);
+                }
+            }
+            "explorer.openAndPassFocus" | "filesExplorer.openFilePreserveFocus" => {
+                let Some(index) = focused else { return true };
+                let row = rows[index].clone();
+                if !row.is_folder {
+                    self.selection.set(&row.path);
+                    self.open(&row, id == "explorer.openAndPassFocus", cx);
+                }
+            }
+            _ => return false,
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+        true
+    }
+
+    /// `workbench.files.action.collapseExplorerFolders`
+    pub fn collapse_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(tree) = &mut self.tree {
+            tree.collapse_all();
+        }
+        self.forget_rows_gone();
+        cx.notify();
+    }
+
+    /// `workbench.files.action.refreshFilesExplorer`: lists every listed folder again.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(tree) = &self.tree else { return };
+        let root = tree.root().to_owned();
+        let change = FileChange {
+            path: root,
+            kind: ChangeKind::Updated,
+        };
+        self.list_changed(&[change], cx);
+        if self.options.git_ignore
+            && let Some(tree) = &self.tree
+        {
+            for folder in self.listed_folders(tree) {
+                self.read_git_ignore(folder, cx);
+            }
+        }
+    }
+
+    /// What is true of the explorer for key bindings' `when`.
+    fn key_context(&self) -> KeyContext {
+        let mut context = KeyContext::default();
+        context.add("listFocus");
+        context.add("filesExplorerFocus");
+        context.add("explorerViewletFocus");
+        context.add("foldersViewVisible");
+        context.add("listSupportsMultiselect");
+        let rows = self.rows();
+        let focused = self
+            .selection
+            .focused()
+            .and_then(|path| rows.iter().position(|row| row.path == path));
+        if focused.is_some() || !self.selection.selected().is_empty() {
+            context.add("listHasSelectionOrFocus");
+        }
+        if let Some(index) = focused {
+            let row = &rows[index];
+            if row.is_folder {
+                context.add("explorerResourceIsFolder");
+            }
+            if row.expandable && row.expanded {
+                context.add("treeElementCanCollapse");
+            }
+            if row.expandable && !row.expanded {
+                context.add("treeElementCanExpand");
+            }
+            if row.depth > 1 {
+                context.add("treeElementHasParent");
+            }
+            if rows
+                .get(index + 1)
+                .is_some_and(|next| next.depth > row.depth)
+            {
+                context.add("treeElementHasChild");
+            }
+        }
+        context
     }
 
     /// Opens or closes a folder, the folders that share its row with it, or the files nested
@@ -459,6 +808,40 @@ impl Render for Explorer {
             }
             None => "No Folder Opened".to_owned(),
         };
+        let action = |name: &'static str, shape: &'static str| {
+            div()
+                .id(name)
+                .debug_selector(move || name.into())
+                .flex_none()
+                .ml(px(ACTION_GAP))
+                .p(px(ACTION_PADDING))
+                .rounded(px(ACTION_RADIUS))
+                .hover(move |style| style.bg(rgba(colors.toolbar_hover)))
+                .child(
+                    svg()
+                        .data(shape.as_bytes())
+                        .size(px(ICON_SIZE))
+                        .text_color(rgba(colors.side_bar_section_fg)),
+                )
+        };
+        let actions = self.tree.is_some().then(|| {
+            div()
+                .ml_auto()
+                .mr(px(ACTIONS_RIGHT))
+                .flex()
+                .items_center()
+                .invisible()
+                .group_hover(EXPLORER_GROUP, |style| style.visible())
+                .when(focused, |actions| actions.visible())
+                .child(
+                    action("explorer-refresh", icons::REFRESH)
+                        .on_click(cx.listener(|explorer, _, _, cx| explorer.refresh(cx))),
+                )
+                .child(
+                    action("explorer-collapse", icons::COLLAPSE_ALL)
+                        .on_click(cx.listener(|explorer, _, _, cx| explorer.collapse_all(cx))),
+                )
+        });
         let header = div()
             .debug_selector(|| "explorer-header".into())
             .flex_none()
@@ -475,7 +858,8 @@ impl Render for Explorer {
             .text_size(px(SMALL_FONT))
             .font_weight(gpui::FontWeight::BOLD)
             .text_color(rgba(colors.side_bar_section_fg))
-            .child(SharedString::from(name.to_uppercase()));
+            .child(SharedString::from(name.to_uppercase()))
+            .children(actions);
         let welcome = self.tree.is_none().then(|| {
             let button = div()
                 .id("explorer-open-folder")
@@ -515,8 +899,22 @@ impl Render for Explorer {
                 )
         });
 
-        let rows = self.rows().into_iter().map(|row| {
-            let selected = self.selected.as_deref() == Some(row.path.as_path());
+        let all = self.rows();
+        let count = all.len();
+        let view = self.view_height();
+        // Before the first frame the list's height is not known: the window's is enough.
+        let shown = if view > 0.0 {
+            view
+        } else {
+            window.viewport_size().height.as_f32()
+        };
+        let top = self.scroll_top.min(self.max_scroll(count)).max(0.0);
+        let first = (top / ROW_HEIGHT).floor() as usize;
+        let last = (((top + shown) / ROW_HEIGHT).ceil() as usize).min(count);
+        let focused_path = self.selection.focused().map(Path::to_owned);
+        let rows = all.into_iter().take(last).skip(first).map(|row| {
+            let selected = self.selection.is_selected(&row.path);
+            let has_focus_outline = focused && focused_path.as_deref() == Some(row.path.as_path());
             let kind = if row.is_folder {
                 ItemKind::Folder
             } else {
@@ -570,9 +968,18 @@ impl Render for Explorer {
             let name = row.label();
             let indent = INDENT * row.depth as f32;
             let debug_name: SharedString = format!("explorer-row-{name}").into();
+            // `list.focusOutline` is drawn inside the row, as VS Code's `outline-offset: -1px`.
+            let outline = has_focus_outline.then(|| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border_1()
+                    .border_color(rgba(colors.list_focus_outline))
+            });
             div()
                 .id(gpui::ElementId::Name(id))
                 .debug_selector(move || debug_name.to_string())
+                .relative()
                 .flex_none()
                 .h(px(ROW_HEIGHT))
                 .pl(px(indent))
@@ -592,26 +999,145 @@ impl Render for Explorer {
                 .children(twistie)
                 .children(icon.map(|icon| div().flex_none().mr(px(ICON_GAP)).child(icon)))
                 .child(div().whitespace_nowrap().child(name))
+                .children(outline)
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |explorer, _, window, cx| {
-                        explorer.click(&row, window, cx);
+                    cx.listener(move |explorer, event: &gpui::MouseDownEvent, window, cx| {
+                        explorer.click(&row, event.modifiers, window, cx);
                     }),
                 )
         });
 
+        let scrollbar = Scrollbar::new(
+            shown as f64,
+            count as f64 * ROW_HEIGHT as f64,
+            top as f64,
+            0.0,
+        );
+        let slider = scrollbar.map(|bar| {
+            let dragging = self.drag.is_some();
+            let color = if dragging {
+                colors.scrollbar_slider_active
+            } else {
+                colors.scrollbar_slider
+            };
+            div()
+                .id("explorer-scrollbar")
+                .debug_selector(|| "explorer-scrollbar".into())
+                .absolute()
+                .top_0()
+                .right_0()
+                .w(px(SCROLLBAR_WIDTH))
+                .h_full()
+                .invisible()
+                .group_hover(LIST_GROUP, |style| style.visible())
+                .when(dragging, |track| track.visible())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |explorer, event: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        let offset = (event.position.y - explorer.list_top.get()).as_f32();
+                        let slider_top = bar.slider_position() as f32;
+                        let on_slider =
+                            offset >= slider_top && offset < slider_top + bar.slider_size() as f32;
+                        let rows = explorer.paths().len();
+                        if !on_slider {
+                            explorer.set_scroll(bar.position_for_click(offset as f64) as f32, rows);
+                        }
+                        explorer.drag = Some((event.position.y.as_f32(), explorer.scroll_top, bar));
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .w_full()
+                        .top(px(bar.slider_position() as f32))
+                        .h(px(bar.slider_size() as f32))
+                        .bg(rgba(color))
+                        .hover(move |style| style.bg(rgba(colors.scrollbar_slider_hover))),
+                )
+        });
+        let viewport = self.viewport.clone();
+        let list_top = self.list_top.clone();
+        let list = self.tree.is_some().then(|| {
+            div()
+                .debug_selector(|| "explorer-list".into())
+                .group(LIST_GROUP)
+                .relative()
+                .flex_1()
+                .overflow_hidden()
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            viewport.set(bounds.size.height.as_f32());
+                            list_top.set(bounds.origin.y);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(first as f32 * ROW_HEIGHT - top))
+                        .flex()
+                        .flex_col()
+                        .children(rows),
+                )
+                .children(slider)
+                .on_scroll(cx.listener(|explorer, event, _, cx| {
+                    explorer.scroll_wheel(event, cx);
+                }))
+        });
+
         div()
             .debug_selector(|| "explorer".into())
+            .key_context(self.key_context())
+            .on_action(cx.listener(|explorer, command: &RunCommand, window, cx| {
+                if !explorer.run(&command.id, window, cx) {
+                    cx.propagate();
+                }
+            }))
             .track_focus(&self.focus)
+            .group(EXPLORER_GROUP)
             .size_full()
             .flex()
             .flex_col()
             .overflow_hidden()
             .text_color(rgba(colors.side_bar_fg))
+            .on_mouse_move(
+                cx.listener(|explorer, event: &gpui::MouseMoveEvent, _, cx| {
+                    let Some((from, scroll, bar)) = explorer.drag else {
+                        return;
+                    };
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        explorer.drag = None;
+                        cx.notify();
+                        return;
+                    }
+                    let moved = event.position.y.as_f32() - from;
+                    let rows = explorer.paths().len();
+                    explorer.set_scroll(scroll + bar.distance_for_drag(moved as f64) as f32, rows);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|explorer, _, _, cx| {
+                    if explorer.drag.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
             .child(title)
             .child(header)
             .children(welcome)
-            .children(rows)
+            .children(list)
     }
 }
 
@@ -633,15 +1159,244 @@ pub(crate) mod tests {
         fs::write(dir.path().join("README.md"), "").unwrap();
         let file = dir.path().join("README.md");
         let root = dir.path().to_owned();
+        cx.update(crate::keymap::install);
         let (explorer, cx) = cx.add_window_view(|_, cx| {
             let mut explorer = Explorer::new(Arc::new(backend::LocalBackend), cx);
-            explorer.set_root(Some(root), &[], cx);
+            explorer.set_root(Some(root), &[], 0.0, cx);
             explorer.show_file(Some(&file), cx);
             explorer
         });
         cx.simulate_resize(size(px(300.0), px(400.0)));
         cx.run_until_parked();
         (dir, explorer, cx)
+    }
+
+    /// A folder of 100 files, `f000.txt` to `f099.txt`, scrolled `scroll_top` down.
+    fn long(
+        cx: &mut TestAppContext,
+        scroll_top: f32,
+    ) -> (tempfile::TempDir, Entity<Explorer>, &mut VisualTestContext) {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..100 {
+            fs::write(dir.path().join(format!("f{i:03}.txt")), "").unwrap();
+        }
+        let root = dir.path().to_owned();
+        cx.update(crate::keymap::install);
+        let (explorer, cx) = cx.add_window_view(|_, cx| {
+            let mut explorer = Explorer::new(Arc::new(backend::LocalBackend), cx);
+            explorer.set_root(Some(root), &[], scroll_top, cx);
+            explorer
+        });
+        cx.simulate_resize(size(px(300.0), px(400.0)));
+        cx.run_until_parked();
+        (dir, explorer, cx)
+    }
+
+    fn focus(explorer: &Entity<Explorer>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            let handle = explorer.read(cx).focus.clone();
+            window.focus(&handle, cx);
+        });
+        cx.run_until_parked();
+    }
+
+    fn keys(cx: &mut VisualTestContext, keys: &str) {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+
+    fn selected(explorer: &Entity<Explorer>, cx: &VisualTestContext) -> Vec<String> {
+        explorer.read_with(cx, |explorer, _| {
+            let names = explorer.selected().iter();
+            names
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        })
+    }
+
+    /// The events the explorer sends.
+    fn events(
+        explorer: &Entity<Explorer>,
+        cx: &mut VisualTestContext,
+    ) -> std::rc::Rc<std::cell::RefCell<Vec<(PathBuf, bool)>>> {
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = opened.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(explorer, move |_, event: &ExplorerEvent, _| {
+                if let ExplorerEvent::OpenFile { path, focus_editor } = event {
+                    seen.borrow_mut().push((path.clone(), *focus_editor));
+                }
+            })
+            .detach();
+        });
+        opened
+    }
+
+    #[gpui::test]
+    fn the_keyboard_moves_through_the_rows_and_opens_and_closes_folders(cx: &mut TestAppContext) {
+        let (_dir, explorer, cx) = explorer(cx);
+        focus(&explorer, cx);
+        // The open file is selected; the selection follows the keyboard.
+        assert_eq!(selected(&explorer, cx), ["README.md"]);
+        keys(cx, "up");
+        assert_eq!(selected(&explorer, cx), ["src"]);
+        keys(cx, "right");
+        assert!(bounds(cx, "explorer-row-lib.rs").is_some());
+        keys(cx, "right");
+        assert_eq!(selected(&explorer, cx), ["lib.rs"]);
+        keys(cx, "left");
+        assert_eq!(selected(&explorer, cx), ["src"]);
+        keys(cx, "left");
+        assert!(bounds(cx, "explorer-row-lib.rs").is_none());
+        keys(cx, "enter");
+        assert!(bounds(cx, "explorer-row-lib.rs").is_some());
+        keys(cx, "space");
+        assert!(bounds(cx, "explorer-row-lib.rs").is_none());
+        keys(cx, "end");
+        assert_eq!(selected(&explorer, cx), ["README.md"]);
+        keys(cx, "home");
+        assert_eq!(selected(&explorer, cx), ["src"]);
+    }
+
+    #[gpui::test]
+    fn enter_opens_a_file_in_the_editor_and_space_keeps_the_keyboard(cx: &mut TestAppContext) {
+        let (dir, explorer, cx) = explorer(cx);
+        let opened = events(&explorer, cx);
+        focus(&explorer, cx);
+        let readme = dir.path().join("README.md");
+        keys(cx, "space");
+        keys(cx, "enter");
+        assert_eq!(*opened.borrow(), [(readme.clone(), false), (readme, true)]);
+        // A click opens, and leaves the keyboard in the explorer.
+        let file = bounds(cx, "explorer-row-README.md").unwrap();
+        cx.simulate_click(file.center(), Modifiers::none());
+        assert!(!opened.borrow().last().unwrap().1);
+    }
+
+    #[gpui::test]
+    fn ctrl_and_shift_select_several_rows(cx: &mut TestAppContext) {
+        let (_dir, explorer, cx) = explorer(cx);
+        let opened = events(&explorer, cx);
+        let src = bounds(cx, "explorer-row-src").unwrap();
+        let readme = bounds(cx, "explorer-row-README.md").unwrap();
+        cx.simulate_click(src.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(selected(&explorer, cx), ["src"]);
+        // `src` opened; README.md is now the third row.
+        let readme = bounds(cx, "explorer-row-README.md").unwrap_or(readme);
+        cx.simulate_click(readme.center(), Modifiers::control());
+        cx.run_until_parked();
+        assert_eq!(selected(&explorer, cx), ["src", "README.md"]);
+        // Neither opened a file.
+        assert!(opened.borrow().is_empty());
+        cx.simulate_click(src.center(), Modifiers::control());
+        cx.run_until_parked();
+        assert_eq!(selected(&explorer, cx), ["README.md"]);
+        // Ctrl+click moved the anchor to `src`.
+        cx.simulate_click(readme.center(), Modifiers::shift());
+        cx.run_until_parked();
+        assert_eq!(selected(&explorer, cx), ["src", "lib.rs", "README.md"]);
+        keys(cx, "escape");
+        assert!(selected(&explorer, cx).is_empty());
+        keys(cx, "ctrl-a");
+        assert_eq!(selected(&explorer, cx), ["src", "lib.rs", "README.md"]);
+        // A click closes `src` again.
+        cx.simulate_click(src.center(), Modifiers::none());
+        cx.run_until_parked();
+        keys(cx, "shift-down");
+        assert_eq!(selected(&explorer, cx), ["src", "README.md"]);
+    }
+
+    #[gpui::test]
+    fn only_the_rows_in_view_are_drawn_and_the_wheel_scrolls(cx: &mut TestAppContext) {
+        let (_dir, explorer, cx) = long(cx, 0.0);
+        assert!(bounds(cx, "explorer-row-f000.txt").is_some());
+        assert!(bounds(cx, "explorer-row-f050.txt").is_none());
+        let list = bounds(cx, "explorer-list").unwrap();
+        cx.simulate_event(gpui::ScrollEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-50.0 * ROW_HEIGHT))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            explorer.read_with(cx, |e, _| e.scroll_top()),
+            50.0 * ROW_HEIGHT
+        );
+        let row = bounds(cx, "explorer-row-f050.txt").unwrap();
+        assert_eq!(row.origin.y, list.origin.y);
+        assert!(bounds(cx, "explorer-row-f000.txt").is_none());
+        // No further than the last row.
+        cx.simulate_event(gpui::ScrollEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-100.0 * ROW_HEIGHT))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        let last = bounds(cx, "explorer-row-f099.txt").unwrap();
+        assert_eq!(last.bottom(), list.bottom());
+    }
+
+    #[gpui::test]
+    fn the_scrollbar_shows_over_the_list_and_a_click_on_it_scrolls(cx: &mut TestAppContext) {
+        let (_dir, explorer, cx) = long(cx, 0.0);
+        let list = bounds(cx, "explorer-list").unwrap();
+        cx.simulate_mouse_move(list.center(), None, Modifiers::none());
+        cx.run_until_parked();
+        let bar = bounds(cx, "explorer-scrollbar").unwrap();
+        assert_eq!(bar.size.width, px(SCROLLBAR_WIDTH));
+        assert_eq!(bar.right(), list.right());
+        // Near the end of the track: the slider's middle goes there.
+        let near_end = gpui::point(bar.center().x, bar.bottom() - px(5.0));
+        cx.simulate_click(near_end, Modifiers::none());
+        cx.run_until_parked();
+        let rows = 100.0 * ROW_HEIGHT;
+        let most = rows - list.size.height.as_f32();
+        let top = explorer.read_with(cx, |e, _| e.scroll_top());
+        assert!(top > most * 0.9, "{top} of {most}");
+    }
+
+    #[gpui::test]
+    fn the_scroll_is_restored_and_the_open_file_is_scrolled_to(cx: &mut TestAppContext) {
+        let (dir, explorer, cx) = long(cx, 2.0 * ROW_HEIGHT);
+        let list = bounds(cx, "explorer-row-f002.txt").unwrap();
+        assert_eq!(list.origin.y, px(TITLE_HEIGHT + HEADER_HEIGHT));
+        let file = dir.path().join("f080.txt");
+        explorer.update(cx, |explorer, cx| explorer.show_file(Some(&file), cx));
+        cx.run_until_parked();
+        // To the middle of the list.
+        let row = bounds(cx, "explorer-row-f080.txt").unwrap();
+        let list = bounds(cx, "explorer-list").unwrap();
+        assert!((row.center().y - list.center().y).abs() <= px(ROW_HEIGHT));
+        // The keyboard scrolls just enough.
+        focus(&explorer, cx);
+        let before = explorer.read_with(cx, |e, _| e.scroll_top());
+        keys(cx, "end");
+        let last = bounds(cx, "explorer-row-f099.txt").unwrap();
+        assert_eq!(last.bottom(), list.bottom());
+        assert!(explorer.read_with(cx, |e, _| e.scroll_top()) > before);
+    }
+
+    #[gpui::test]
+    fn the_headers_buttons_refresh_and_close_every_folder(cx: &mut TestAppContext) {
+        let (dir, explorer, cx) = explorer(cx);
+        focus(&explorer, cx);
+        let folder = bounds(cx, "explorer-row-src").unwrap();
+        cx.simulate_click(folder.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(bounds(cx, "explorer-row-lib.rs").is_some());
+        // Nothing is watched in this test: only Refresh shows the new file.
+        fs::write(dir.path().join("src/new.rs"), "").unwrap();
+        cx.run_until_parked();
+        assert!(bounds(cx, "explorer-row-new.rs").is_none());
+        let refresh = bounds(cx, "explorer-refresh").unwrap();
+        cx.simulate_click(refresh.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(bounds(cx, "explorer-row-new.rs").is_some());
+        let collapse = bounds(cx, "explorer-collapse").unwrap();
+        cx.simulate_click(collapse.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(bounds(cx, "explorer-row-lib.rs").is_none());
     }
 
     fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Option<Bounds<Pixels>> {
@@ -792,7 +1547,7 @@ pub(crate) mod tests {
         let seen = opened.clone();
         cx.update(|_, cx| {
             cx.subscribe(&explorer, move |_, event: &ExplorerEvent, _| {
-                if let ExplorerEvent::OpenFile(path) = event {
+                if let ExplorerEvent::OpenFile { path, .. } = event {
                     *seen.borrow_mut() = Some(path.clone());
                 }
             })
@@ -813,7 +1568,7 @@ pub(crate) mod tests {
         let root = dir.path().to_owned();
         let (explorer, cx) = cx.add_window_view(|_, cx| {
             let mut explorer = Explorer::new(Arc::new(backend::LocalBackend), cx);
-            explorer.set_root(Some(root), &[], cx);
+            explorer.set_root(Some(root), &[], 0.0, cx);
             explorer
         });
         cx.simulate_resize(size(px(300.0), px(400.0)));

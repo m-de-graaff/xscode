@@ -553,8 +553,13 @@ mod tests {
                 .any(|(known, _)| *known == id);
             let sticky_command = crate::editor_sticky::STICKY_COMMANDS.contains(&id);
             let quick_command = crate::quick_pick::QUICK_INPUT_COMMANDS.contains(&id);
+            let explorer_command = crate::explorer::EXPLORER_COMMANDS.contains(&id);
             assert!(
-                find(id).is_some() || find_command || sticky_command || quick_command,
+                find(id).is_some()
+                    || find_command
+                    || sticky_command
+                    || quick_command
+                    || explorer_command,
                 "{id}"
             );
         }

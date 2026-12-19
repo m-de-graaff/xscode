@@ -140,6 +140,12 @@ impl Tree {
         }
     }
 
+    /// Closes every folder but the root (`workbench.files.action.collapseExplorerFolders`).
+    pub fn collapse_all(&mut self) {
+        self.expanded = HashSet::from([self.root.clone()]);
+        self.nests_toggled.clear();
+    }
+
     /// Opens the folders `path` is in, so that it shows.
     pub fn reveal(&mut self, path: &Path) {
         let Some(rest) = relative(&self.root, path) else {

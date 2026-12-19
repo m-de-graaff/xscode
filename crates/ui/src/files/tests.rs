@@ -113,7 +113,9 @@ fn a_file_saved_under_a_name_takes_its_language_and_shows_in_the_explorer(cx: &m
     let root = dir.path().to_owned();
     shell.update(cx, |shell, cx| {
         let explorer = shell.explorer.clone();
-        explorer.update(cx, |explorer, cx| explorer.set_root(Some(root), &[], cx));
+        explorer.update(cx, |explorer, cx| {
+            explorer.set_root(Some(root), &[], 0.0, cx)
+        });
     });
     cx.simulate_keystrokes("ctrl-n");
     cx.simulate_input("x");
@@ -134,7 +136,7 @@ fn a_file_saved_under_a_name_takes_its_language_and_shows_in_the_explorer(cx: &m
         shell.explorer.clone()
     });
     explorer.read_with(cx, |explorer, _| {
-        assert_eq!(explorer.selected(), Some(path.as_path()));
+        assert_eq!(explorer.selected(), std::slice::from_ref(&path));
     });
     assert!(cx.debug_bounds("explorer-row-main.rs").is_some());
 }
@@ -411,9 +413,6 @@ fn a_file_clicked_in_the_explorer_opens_in_the_editor(cx: &mut TestAppContext) {
     let explorer = shell.read_with(cx, |shell, _| shell.explorer.clone());
     explorer.read_with(cx, |explorer, _| {
         assert_eq!(explorer.root(), Some(dir.path()));
-        assert_eq!(
-            explorer.selected(),
-            Some(dir.path().join("b.txt").as_path())
-        );
+        assert_eq!(explorer.selected(), [dir.path().join("b.txt")]);
     });
 }

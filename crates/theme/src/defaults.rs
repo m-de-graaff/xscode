@@ -590,6 +590,15 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         [Ref("sideBar.foreground"); 4],
     ),
     ("sideBarSectionHeader.border", [Ref("contrastBorder"); 4]),
+    (
+        "list.focusOutline",
+        [
+            Ref("focusBorder"),
+            Ref("focusBorder"),
+            Ref("contrastActiveBorder"),
+            Ref("contrastActiveBorder"),
+        ],
+    ),
     ("button.foreground", [Hex(0xffffffff); 4]),
     (
         "button.background",

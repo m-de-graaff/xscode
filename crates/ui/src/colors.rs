@@ -410,6 +410,8 @@ pub struct Colors {
     pub side_bar_section_bg: u32,
     pub side_bar_section_fg: u32,
     pub side_bar_section_border: u32,
+    /// The outline of the row with the keyboard, while the list has it.
+    pub list_focus_outline: u32,
     /// A button, such as the explorer's Open Folder.
     pub button_bg: u32,
     pub button_fg: u32,
@@ -547,6 +549,7 @@ impl Colors {
             side_bar_section_bg: 0,
             side_bar_section_fg: opaque(TEXT_SECONDARY),
             side_bar_section_border: 0,
+            list_focus_outline: opaque(INPUT_FOCUS_BORDER),
             button_bg: opaque(BUTTON_PRIMARY_BG),
             button_fg: opaque(BUTTON_PRIMARY_FG),
             button_hover_bg: opaque(BUTTON_PRIMARY_HOVER),
@@ -691,6 +694,7 @@ impl Colors {
                 .or_else(|| theme.color("foreground"))
                 .map_or(0, |color| color.0),
             side_bar_section_border: color("sideBarSectionHeader.border"),
+            list_focus_outline: color("list.focusOutline"),
             button_bg: color("button.background"),
             button_fg: color("button.foreground"),
             button_hover_bg: color("button.hoverBackground"),

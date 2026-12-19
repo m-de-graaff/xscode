@@ -134,7 +134,7 @@ impl Shell {
         }
         let root = self.workspace.as_ref().map(|w| w.folder.clone());
         self.explorer.update(cx, |explorer, cx| {
-            explorer.set_root(root, &kept.expanded, cx)
+            explorer.set_root(root, &kept.expanded, kept.scroll_top, cx)
         });
         self.read_folder_settings(window, cx);
         self.update_title(window, cx);
@@ -152,7 +152,7 @@ impl Shell {
         };
         let state = WorkspaceState {
             expanded: self.explorer.read(cx).expanded_relative(),
-            scroll_top: 0.0,
+            scroll_top: self.explorer.read(cx).scroll_top(),
             open_file: self.document.as_ref().and_then(|doc| doc.path.clone()),
             find: workspace.find,
         };
@@ -473,7 +473,7 @@ mod tests {
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.use_folder(Some(folder.clone()), window, cx);
-                shell.open_existing(folder.join("src").join("lib.rs"), window, cx);
+                shell.open_from_explorer(folder.join("src").join("lib.rs"), true, window, cx);
             });
         });
         cx.run_until_parked();
@@ -506,7 +506,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "notes");
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| {
-                shell.open_existing(folder.join("README.md"), window, cx);
+                shell.open_from_explorer(folder.join("README.md"), true, window, cx);
             });
         });
         cx.run_until_parked();
