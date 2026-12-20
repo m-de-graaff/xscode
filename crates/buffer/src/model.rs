@@ -27,7 +27,7 @@ pub struct UndoOutcome {
 }
 
 /// The text of an open file, its version and its undo history.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TextModel {
     buffer: TextBuffer,
     undo: UndoStack,

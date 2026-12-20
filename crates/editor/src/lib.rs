@@ -29,6 +29,7 @@ mod replace;
 mod scroll;
 mod scrollbar;
 mod search;
+mod shared;
 mod sticky;
 mod typing;
 mod view_lines;

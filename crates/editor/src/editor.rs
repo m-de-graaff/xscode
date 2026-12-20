@@ -15,6 +15,7 @@ use crate::folding::Folding;
 use crate::guess::guess_indentation;
 use crate::multi_cursor::Occurrences;
 use crate::options::{WordWrap, WrappingStrategy};
+use crate::shared::{Link, ModelOp};
 use crate::sticky::Sticky;
 use crate::view_lines::{Affinity, ViewLines, ViewPosition, ViewRow};
 use crate::wrap::{CharWidths, WrapOptions};
@@ -60,6 +61,8 @@ pub struct Editor {
     pub(crate) brackets: BracketState,
     /// The scopes whose first lines stick at the top.
     pub(crate) sticky: Sticky,
+    /// The log of changes this editor shares with others on the same text.
+    pub(crate) link: Option<Link>,
 }
 
 impl Editor {
@@ -85,8 +88,19 @@ impl Editor {
             folding: Folding::default(),
             brackets: BracketState::default(),
             sticky: Sticky::default(),
+            link: None,
         }
         .with_folding()
+    }
+
+    /// A new editor with this text, its undo history, these options and these cursors, on its own.
+    pub(crate) fn duplicate(&self) -> Editor {
+        let mut copy = Editor::new(self.buffer().clone(), self.settings.clone());
+        copy.model = self.model.clone();
+        copy.options = self.options.clone();
+        copy.word_wrap_override = self.word_wrap_override;
+        copy.set_cursors_after_edit(&self.selections());
+        copy
     }
 
     fn with_folding(mut self) -> Self {
@@ -210,7 +224,13 @@ impl Editor {
 
     /// Undo stops here: edits before and after it are undone separately.
     pub fn push_undo_stop(&mut self) {
+        self.undo_stop();
+    }
+
+    /// Ends the undo step, for the twins too.
+    pub(crate) fn undo_stop(&mut self) {
         self.model.push_undo_stop();
+        self.record(ModelOp::UndoStop);
     }
 
     /// At least 1. A visible column can not be divided into stops of 0.
@@ -288,7 +308,7 @@ impl Editor {
 
     /// Replaces the cursors for a command: edits before and after it are undone separately.
     pub(crate) fn move_cursors_to(&mut self, cursors: Vec<Cursor>) {
-        self.model.push_undo_stop();
+        self.undo_stop();
         self.set_cursors(cursors);
     }
 
