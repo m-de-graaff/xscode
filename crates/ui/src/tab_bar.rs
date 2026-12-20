@@ -13,7 +13,7 @@ use std::path::Path;
 use gpui::{
     Context, IntoElement, MouseButton, ScrollHandle, Window, div, prelude::*, px, rgba, svg,
 };
-use settings::{EditorPartOptions, ShowTabs, TabActionLocation, TabSizing};
+use settings::{EditorPartOptions, PinnedTabSizing, ShowTabs, TabActionLocation, TabSizing};
 use theme::ItemKind;
 
 use crate::colors::Colors;
@@ -29,6 +29,10 @@ const TAB_PADDING_LEFT: f32 = 10.0;
 const TAB_PADDING_SMALL: f32 = 5.0;
 const TAB_FIT_MIN_WIDTH: f32 = 120.0;
 const TAB_SHRINK_MIN_WIDTH: f32 = 80.0;
+/// A pinned tab with `pinnedTabSizing` `compact`: its icon only.
+const STICKY_COMPACT_WIDTH: f32 = 38.0;
+/// A pinned tab with `pinnedTabSizing` `shrink`.
+const STICKY_SHRINK_WIDTH: f32 = 80.0;
 const ICON_GAP: f32 = 6.0;
 const ACTIONS_WIDTH: f32 = 28.0;
 const ACTION_ICON: f32 = 16.0;
@@ -49,6 +53,10 @@ pub struct TabInfo<'a> {
     pub path: &'a Path,
     pub label: TabLabel,
     pub active: bool,
+    /// A preview, which the next one replaces: its name is in italics.
+    pub preview: bool,
+    /// Pinned: before the other tabs, with a pin.
+    pub sticky: bool,
     pub dirty: bool,
     /// VS Code's language id of the file.
     pub language_id: &'a str,
@@ -99,10 +107,30 @@ pub fn tab_bar(
         return None;
     }
     let wrap = options.wrap_tabs && options.show_tabs == ShowTabs::Multiple;
-    let tabs: Vec<_> = tabs
-        .into_iter()
-        .map(|info| tab(info, options, bar.hover, colors, window, cx))
-        .collect();
+    // `pinnedTabsOnSeparateRow`: the pinned tabs above the others.
+    let separate = options.pinned_tabs_on_separate_row
+        && options.show_tabs == ShowTabs::Multiple
+        && tabs.iter().any(|tab| tab.sticky)
+        && tabs.iter().any(|tab| !tab.sticky);
+    let (pinned, others): (Vec<TabInfo>, Vec<TabInfo>) = if separate {
+        tabs.into_iter().partition(|tab| tab.sticky)
+    } else {
+        (Vec::new(), tabs)
+    };
+    let mut render = |tabs: Vec<TabInfo>| -> Vec<_> {
+        tabs.into_iter()
+            .map(|info| tab(info, options, bar.hover, colors, window, cx))
+            .collect()
+    };
+    let pinned_row = (!pinned.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_row()
+            .w_full()
+            .h(px(TAB_BAR_HEIGHT))
+            .children(render(pinned))
+    });
+    let others = render(others);
     let row = div()
         .id("tabs")
         .flex()
@@ -114,17 +142,30 @@ pub fn tab_bar(
                 .overflow_x_scroll()
                 .track_scroll(bar.scroll)
         })
-        .children(tabs);
+        // A double click beside the tabs opens a new file.
+        .on_click(cx.listener(|shell, event: &gpui::ClickEvent, window, cx| {
+            if event.click_count() == 2 {
+                shell.new_file_from_tab_bar(window, cx);
+            }
+        }))
+        .children(others);
+    let fixed_height = !wrap;
     Some(
         div()
             .debug_selector(|| "tab-bar".into())
             .relative()
             .flex_none()
+            .flex()
+            .flex_col()
             .w_full()
-            .when(!wrap, |bar| bar.h(px(TAB_BAR_HEIGHT)))
+            .when(fixed_height, |bar| {
+                let rows = if pinned_row.is_some() { 2.0 } else { 1.0 };
+                bar.h(px(TAB_BAR_HEIGHT * rows))
+            })
             .bg(rgba(colors.tabs_bg))
             // Under the tabs: the active tab joins the editor.
             .child(line(colors.tabs_border).bottom_0())
+            .children(pinned_row)
             .child(row),
     )
 }
@@ -136,7 +177,7 @@ fn tab(
     colors: &Colors,
     window: &Window,
     cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
+) -> gpui::AnyElement {
     let key = tab.key();
     let id = tab.id;
     let hovered = hover.tab == Some(id);
@@ -185,7 +226,11 @@ fn tab(
                 })
         })
         .child(tab.label.name.clone());
+    let preview_name = format!("tab-preview-{key}");
     let label = div()
+        .when(tab.preview, |label| {
+            label.italic().debug_selector(move || preview_name)
+        })
         .flex()
         .flex_row()
         .items_baseline()
@@ -246,16 +291,39 @@ fn tab(
         .on_mouse_down(
             MouseButton::Middle,
             cx.listener(move |shell, _, window, cx| {
-                shell.close_documents(vec![id], window, cx);
+                shell.close_by_mouse(id, window, cx);
             }),
-        );
-    let element = match options.tab_sizing {
-        TabSizing::Fit => element.flex_none().min_w(px(TAB_FIT_MIN_WIDTH)),
-        TabSizing::Shrink => element
+        )
+        // A double click keeps a preview.
+        .on_click(cx.listener(move |shell, event: &gpui::ClickEvent, _, cx| {
+            if event.click_count() == 2 {
+                shell.keep_editor_of(id, cx);
+            }
+            cx.stop_propagation();
+        }));
+    let sticky_sizing = tab.sticky.then_some(options.pinned_tab_sizing);
+    if sticky_sizing == Some(PinnedTabSizing::Compact) {
+        return element
+            .flex_none()
+            .w(px(STICKY_COMPACT_WIDTH))
+            .pl_0()
+            .justify_center()
+            .children(icon)
+            .children(modified)
+            .when(tab.active, |tab| {
+                tab.child(line(colors.tab_active_border_top).top_0())
+                    .child(line(colors.tab_active_border).bottom_0())
+            })
+            .into_any_element();
+    }
+    let element = match (sticky_sizing, options.tab_sizing) {
+        (Some(PinnedTabSizing::Shrink), _) => element.flex_none().w(px(STICKY_SHRINK_WIDTH)),
+        (_, TabSizing::Fit) => element.flex_none().min_w(px(TAB_FIT_MIN_WIDTH)),
+        (_, TabSizing::Shrink) => element
             .flex_shrink(1.0)
             .flex_basis(gpui::Length::Auto)
             .min_w(px(TAB_SHRINK_MIN_WIDTH)),
-        TabSizing::Fixed => element
+        (_, TabSizing::Fixed) => element
             .flex_grow(1.0)
             .flex_shrink(1.0)
             .flex_basis(px(0.0))
@@ -278,6 +346,7 @@ fn tab(
             tab.child(line(colors.tab_active_border_top).top_0())
                 .child(line(colors.tab_active_border).bottom_0())
         })
+        .into_any_element()
 }
 
 /// The close button, or the dot of unsaved changes, in its 28 px. `None` when the tab has none.
@@ -291,14 +360,15 @@ fn actions(
     cx: &mut Context<Shell>,
 ) -> Option<impl IntoElement + use<>> {
     let close_visible = options.tab_action_close_visibility;
-    if !close_visible && !tab.dirty {
+    let pin_visible = tab.sticky && options.tab_action_unpin_visibility;
+    if !close_visible && !pin_visible && !tab.dirty {
         return None;
     }
     let id = tab.id;
     let over_action = hover.action == Some(id);
     let shown = tab.active || hover.tab == Some(id) || tab.dirty;
     let hover_bg = colors.toolbar_hover;
-    let content = if tab.dirty && !(over_action && close_visible) {
+    let content = if tab.dirty && !(over_action && (close_visible || pin_visible)) {
         let name = format!("tab-dirty-{key}");
         Some(
             div()
@@ -308,7 +378,29 @@ fn actions(
                 .bg(rgba(fg))
                 .into_any_element(),
         )
-    } else if shown {
+    } else if pin_visible {
+        let name = format!("tab-pinned-{key}");
+        Some(
+            div()
+                .id("tab-pinned")
+                .debug_selector(move || name)
+                .p(px(ACTION_PADDING))
+                .rounded(px(3.0))
+                .hover(move |style| style.bg(rgba(hover_bg)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.unpin(id, cx);
+                    cx.stop_propagation();
+                }))
+                .child(
+                    svg()
+                        .data(icons::PIN.as_bytes())
+                        .size(px(ACTION_ICON))
+                        .text_color(rgba(fg)),
+                )
+                .into_any_element(),
+        )
+    } else if shown && close_visible && !tab.sticky {
         let name = format!("tab-close-{key}");
         Some(
             div()
@@ -321,6 +413,7 @@ fn actions(
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.close_documents(vec![id], window, cx);
+                    cx.stop_propagation();
                 }))
                 .child(
                     svg()

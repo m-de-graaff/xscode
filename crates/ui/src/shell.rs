@@ -342,10 +342,13 @@ impl Render for Shell {
                 .zip(&paths)
                 .filter_map(|((id, label), path)| {
                     let doc = self.doc(id)?;
+                    let model = &self.editors.active().model;
                     Some(TabInfo {
                         id,
                         path,
                         label,
+                        preview: !model.is_pinned(&id),
+                        sticky: model.is_sticky(&id),
                         active: active == Some(id),
                         dirty: doc.is_dirty(cx),
                         language_id: doc.language_id,
@@ -407,6 +410,9 @@ impl Render for Shell {
         let mut context = gpui::KeyContext::default();
         if self.active_doc().is_some() {
             context.add("editorIsOpen");
+        }
+        if self.active_editor_is_pinned() {
+            context.add("activeEditorIsPinned");
         }
         div()
             .key_context(context)

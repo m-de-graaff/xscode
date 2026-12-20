@@ -587,3 +587,220 @@ fn highlight_modified_tabs_marks_the_unsaved_ones(cx: &mut TestAppContext) {
     assert!(exists(cx, "tab-modified-b.txt"));
     assert!(!exists(cx, "tab-modified-a.txt"));
 }
+
+/// A file chosen in the explorer: a click keeps the keyboard there, Enter does not.
+fn from_explorer(shell: &Entity<Shell>, cx: &mut VisualTestContext, path: PathBuf, enter: bool) {
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_from_explorer(path, enter, window, cx)
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// The name of the active group's preview tab.
+fn preview(shell: &Entity<Shell>, cx: &VisualTestContext) -> Option<String> {
+    shell.read_with(cx, |shell, _| {
+        let id = *shell.editors.active().model.preview()?;
+        shell.doc(id).map(|doc| doc.name())
+    })
+}
+
+/// The names of the active group's pinned tabs.
+fn pinned(shell: &Entity<Shell>, cx: &VisualTestContext) -> Vec<String> {
+    shell.read_with(cx, |shell, _| {
+        let model = &shell.editors.active().model;
+        model
+            .editors()
+            .iter()
+            .filter(|id| model.is_sticky(id))
+            .filter_map(|id| shell.doc(*id).map(|doc| doc.name()))
+            .collect()
+    })
+}
+
+fn double_click(cx: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>) {
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position,
+            button: gpui::MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position,
+            button: gpui::MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count,
+        });
+    }
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_click_in_the_explorer_opens_a_preview_the_next_click_replaces(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &[]);
+    from_explorer(&shell, cx, setup.path("a.txt"), false);
+    assert_eq!(tabs(&shell, cx), ["a.txt"]);
+    assert_eq!(preview(&shell, cx).as_deref(), Some("a.txt"));
+    assert!(exists(cx, "tab-preview-a.txt"));
+    from_explorer(&shell, cx, setup.path("b.txt"), false);
+    assert_eq!(tabs(&shell, cx), ["b.txt"]);
+    assert_eq!(preview(&shell, cx).as_deref(), Some("b.txt"));
+    // The file it replaced is closed.
+    assert_eq!(shell.read_with(cx, |shell, _| shell.documents.len()), 1);
+}
+
+#[gpui::test]
+fn enter_in_the_explorer_and_other_ways_of_opening_keep_the_tab(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["src/c.rs"]);
+    assert_eq!(preview(&shell, cx), None);
+    from_explorer(&shell, cx, setup.path("a.txt"), true);
+    assert_eq!(preview(&shell, cx), None);
+    assert!(!exists(cx, "tab-preview-a.txt"));
+    from_explorer(&shell, cx, setup.path("b.txt"), false);
+    assert_eq!(tabs(&shell, cx), ["c.rs", "a.txt", "b.txt"]);
+}
+
+#[gpui::test]
+fn typing_in_a_preview_keeps_it(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &[]);
+    from_explorer(&shell, cx, setup.path("a.txt"), false);
+    click(cx, "tab-a.txt");
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert_eq!(preview(&shell, cx), None);
+    from_explorer(&shell, cx, setup.path("b.txt"), false);
+    assert_eq!(tabs(&shell, cx), ["a.txt", "b.txt"]);
+}
+
+#[gpui::test]
+fn a_double_click_on_the_tab_or_ctrl_k_enter_keeps_a_preview(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &[]);
+    from_explorer(&shell, cx, setup.path("a.txt"), false);
+    let a = bounds(cx, "tab-a.txt").center();
+    double_click(cx, a);
+    assert_eq!(preview(&shell, cx), None);
+    from_explorer(&shell, cx, setup.path("b.txt"), false);
+    assert_eq!(preview(&shell, cx).as_deref(), Some("b.txt"));
+    click(cx, "tab-b.txt");
+    cx.simulate_keystrokes("ctrl-k enter");
+    cx.run_until_parked();
+    assert_eq!(preview(&shell, cx), None);
+    from_explorer(&shell, cx, setup.path("src/c.rs"), false);
+    assert_eq!(tabs(&shell, cx), ["a.txt", "b.txt", "c.rs"]);
+}
+
+#[gpui::test]
+fn without_enable_preview_every_file_keeps_its_tab(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(&setup, r#"{ "workbench.editor.enablePreview": false }"#);
+    let (shell, cx) = start(cx, &setup, &[]);
+    from_explorer(&shell, cx, setup.path("a.txt"), false);
+    from_explorer(&shell, cx, setup.path("b.txt"), false);
+    assert_eq!(tabs(&shell, cx), ["a.txt", "b.txt"]);
+    assert_eq!(preview(&shell, cx), None);
+}
+
+#[gpui::test]
+fn a_double_click_beside_the_tabs_opens_a_new_file(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    let bar = bounds(cx, "tab-bar");
+    double_click(cx, gpui::point(bar.right() - px(20.0), bar.center().y));
+    assert_eq!(tabs(&shell, cx), ["a.txt", "Untitled-1"]);
+    assert_eq!(preview(&shell, cx), None);
+}
+
+#[gpui::test]
+fn a_pinned_tab_goes_first_and_shows_a_pin(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt", "src/c.rs"]);
+    cx.simulate_keystrokes("ctrl-k shift-enter");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["c.rs", "a.txt", "b.txt"]);
+    assert_eq!(pinned(&shell, cx), ["c.rs"]);
+    assert!(exists(cx, "tab-pinned-c.rs"));
+    assert!(!exists(cx, "tab-close-c.rs"));
+    // The same keys unpin it; it stays where it is.
+    cx.simulate_keystrokes("ctrl-k shift-enter");
+    cx.run_until_parked();
+    assert!(pinned(&shell, cx).is_empty());
+    assert_eq!(tabs(&shell, cx), ["c.rs", "a.txt", "b.txt"]);
+    // The pin is a button that unpins.
+    cx.simulate_keystrokes("ctrl-k shift-enter");
+    cx.run_until_parked();
+    click(cx, "tab-pinned-c.rs");
+    assert!(pinned(&shell, cx).is_empty());
+}
+
+#[gpui::test]
+fn ctrl_w_and_a_middle_click_leave_a_pinned_tab_open(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt", "src/c.rs"]);
+    cx.simulate_keystrokes("ctrl-k shift-enter");
+    cx.run_until_parked();
+    // Ctrl+W shows the file used last that is not pinned instead.
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["c.rs", "a.txt", "b.txt"]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+    let c = bounds(cx, "tab-c.rs").center();
+    cx.simulate_mouse_down(c, gpui::MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_up(c, gpui::MouseButton::Middle, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["c.rs", "a.txt", "b.txt"]);
+    // Closing all leaves it too.
+    cx.simulate_keystrokes("ctrl-k w");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["c.rs"]);
+}
+
+#[gpui::test]
+fn prevent_pinned_editor_close_never_lets_ctrl_w_close_it(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(
+        &setup,
+        r#"{ "workbench.editor.preventPinnedEditorClose": "never" }"#,
+    );
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-k shift-enter");
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["a.txt"]);
+}
+
+#[gpui::test]
+fn compact_pinned_tabs_show_only_their_icon(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(
+        &setup,
+        r#"{ "workbench.editor.pinnedTabSizing": "compact" }"#,
+    );
+    let (_shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-k shift-enter");
+    cx.run_until_parked();
+    assert_eq!(bounds(cx, "tab-b.txt").size.width, px(38.0));
+    assert!(!exists(cx, "tab-name-b.txt"));
+}
+
+#[gpui::test]
+fn pinned_tabs_can_have_a_row_of_their_own(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(
+        &setup,
+        r#"{ "workbench.editor.pinnedTabsOnSeparateRow": true }"#,
+    );
+    let (_shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-k shift-enter");
+    cx.run_until_parked();
+    let pinned = bounds(cx, "tab-b.txt");
+    let other = bounds(cx, "tab-a.txt");
+    assert!(pinned.bottom() <= other.origin.y);
+    assert_eq!(bounds(cx, "tab-bar").size.height, px(70.0));
+}

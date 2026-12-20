@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use gpui::{App, Context, Focusable, Window};
-use settings::{Settings, UntitledLabelFormat};
+use settings::{PreventPinnedClose, Settings, UntitledLabelFormat};
 
 use super::group_model::{GroupModel, ModelOptions, OpenOptions};
 use super::labels::{LabelInput, TabLabel, first_line_name, tab_labels};
@@ -246,7 +246,9 @@ impl Shell {
             .collect()
     }
 
-    /// Opens a new file in the active group, as its active tab.
+    /// Opens a new file in the active group, as its active tab. A file that takes the keyboard
+    /// keeps its tab; one clicked in the explorer is a preview, which the next preview replaces,
+    /// with `workbench.editor.enablePreview`.
     pub(crate) fn add_editor(
         &mut self,
         id: DocId,
@@ -255,15 +257,96 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let options = OpenOptions {
-            pinned: true,
+            pinned: focus || !self.settings.editors.enable_preview,
             active: true,
             ..OpenOptions::default()
         };
-        self.editors.active_mut().model.open(id, options);
+        let opened = self.editors.active_mut().model.open(id, options);
+        if let Some(replaced) = opened.replaced
+            && !self.editors.shows(replaced)
+        {
+            // A preview is never unsaved: typing keeps it.
+            self.throw_away_backup(replaced, cx);
+            self.documents.retain(|doc| doc.id != replaced);
+        }
         self.editor_changed(window, cx);
         if focus {
             self.focus_active_editor(window, cx);
         }
+    }
+
+    /// The file's preview tab stays, in every group that shows it.
+    pub(crate) fn keep_editor_of(&mut self, id: DocId, cx: &mut Context<Self>) {
+        for group in &mut self.editors.groups {
+            if group.model.contains(&id) && !group.model.is_pinned(&id) {
+                group.model.pin(&id);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Typing in a preview keeps it.
+    pub(crate) fn keep_if_dirty(&mut self, id: DocId, cx: &mut Context<Self>) {
+        if self.doc(id).is_some_and(|doc| doc.is_dirty(cx)) {
+            self.keep_editor_of(id, cx);
+        }
+    }
+
+    /// `workbench.action.keepEditor`
+    pub fn keep_editor(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.active_doc_id() {
+            self.keep_editor_of(id, cx);
+        }
+    }
+
+    /// `workbench.action.pinEditor`: the tab goes after the other pinned ones.
+    pub fn pin_editor(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.active_doc_id() {
+            self.editors.active_mut().model.stick(&id);
+            cx.notify();
+        }
+    }
+
+    /// `workbench.action.unpinEditor`
+    pub fn unpin_editor(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.active_doc_id() {
+            self.unpin(id, cx);
+        }
+    }
+
+    /// The pin of a tab was clicked.
+    pub(crate) fn unpin(&mut self, id: DocId, cx: &mut Context<Self>) {
+        self.editors.active_mut().model.unstick(&id);
+        cx.notify();
+    }
+
+    /// Whether the active editor is pinned: `activeEditorIsPinned`.
+    pub fn active_editor_is_pinned(&self) -> bool {
+        self.active_doc_id()
+            .is_some_and(|id| self.editors.active().model.is_sticky(&id))
+    }
+
+    /// A middle click on a tab closes it, unless it is pinned and
+    /// `workbench.editor.preventPinnedEditorClose` keeps it from the mouse.
+    pub(crate) fn close_by_mouse(
+        &mut self,
+        id: DocId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prevent = matches!(
+            self.settings.editors.prevent_pinned_editor_close,
+            PreventPinnedClose::Mouse | PreventPinnedClose::KeyboardAndMouse
+        );
+        if prevent && self.editors.active().model.is_sticky(&id) {
+            return;
+        }
+        self.close_documents(vec![id], window, cx);
+    }
+
+    /// A double click beside the tabs: a new file at the end, as `tabBarDoubleClick`.
+    pub(crate) fn new_file_from_tab_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_file(window, cx);
     }
 
     /// Shows a file's tab, and gives its editor the keyboard with `focus`.
@@ -357,29 +440,55 @@ impl Shell {
         });
     }
 
-    /// `workbench.action.closeActiveEditor`
+    /// `workbench.action.closeActiveEditor`. A pinned tab stays when
+    /// `workbench.editor.preventPinnedEditorClose` keeps it from the keyboard: the file used last
+    /// that is not pinned shows instead.
     pub fn close_active_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.active_doc_id() {
-            self.close_documents(vec![id], window, cx);
+        let Some(id) = self.active_doc_id() else {
+            return;
+        };
+        let prevent = matches!(
+            self.settings.editors.prevent_pinned_editor_close,
+            PreventPinnedClose::Keyboard | PreventPinnedClose::KeyboardAndMouse
+        );
+        let model = &self.editors.active().model;
+        if prevent && model.is_sticky(&id) {
+            let next = model
+                .editors_by_mru()
+                .into_iter()
+                .find(|other| !model.is_sticky(other))
+                .copied();
+            if let Some(next) = next {
+                self.activate_editor(next, true, window, cx);
+            }
+            return;
         }
+        self.close_documents(vec![id], window, cx);
     }
 
-    /// `workbench.action.closeEditorsInGroup` and `workbench.action.closeAllEditors`, which are the
-    /// same with one group.
-    pub fn close_all_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ids = self.editors.active().model.editors().to_vec();
-        self.close_documents(ids, window, cx);
-    }
-
-    /// `workbench.action.closeUnmodifiedEditors`
-    pub fn close_saved_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ids: Vec<DocId> = self
-            .editors
-            .active()
-            .model
+    /// The tabs of the active group that are not pinned.
+    fn unpinned_editors(&self) -> Vec<DocId> {
+        let model = &self.editors.active().model;
+        model
             .editors()
             .iter()
             .copied()
+            .filter(|id| !model.is_sticky(id))
+            .collect()
+    }
+
+    /// `workbench.action.closeEditorsInGroup` and `workbench.action.closeAllEditors`, which are the
+    /// same with one group. Pinned tabs stay.
+    pub fn close_all_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids = self.unpinned_editors();
+        self.close_documents(ids, window, cx);
+    }
+
+    /// `workbench.action.closeUnmodifiedEditors`. Pinned tabs stay.
+    pub fn close_saved_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<DocId> = self
+            .unpinned_editors()
+            .into_iter()
             .filter(|id| self.doc(*id).is_some_and(|doc| !doc.is_dirty(cx)))
             .collect();
         for id in ids {

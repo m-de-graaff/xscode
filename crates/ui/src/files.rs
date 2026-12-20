@@ -277,6 +277,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if let Some(id) = self.doc_by_path(&path) {
+            // Enter keeps a preview, as a second click does not.
+            if focus_editor {
+                self.keep_editor_of(id, cx);
+            }
             self.activate_editor(id, focus_editor, window, cx);
             return;
         }
@@ -457,6 +461,7 @@ impl Shell {
             backup: None,
             _changes: cx.observe_in(&view, window, move |shell, _, window, cx| {
                 shell.refresh_untitled_name(id, cx);
+                shell.keep_if_dirty(id, cx);
                 shell.update_title(window, cx);
                 shell.text_changed(id, window, cx);
             }),
@@ -507,6 +512,9 @@ pub async fn open(
     let shown = shell.update_in(cx, |shell, window, cx| {
         let id = shell.doc_by_path(&path)?;
         let focus = std::mem::replace(&mut shell.editor_takes_focus, true);
+        if focus {
+            shell.keep_editor_of(id, cx);
+        }
         shell.activate_editor(id, focus, window, cx);
         Some(())
     });

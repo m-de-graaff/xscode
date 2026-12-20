@@ -327,6 +327,18 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::close_saved_editors),
     ),
     (
+        "workbench.action.keepEditor",
+        Command::Window(Shell::keep_editor),
+    ),
+    (
+        "workbench.action.pinEditor",
+        Command::Window(Shell::pin_editor),
+    ),
+    (
+        "workbench.action.unpinEditor",
+        Command::Window(Shell::unpin_editor),
+    ),
+    (
         "workbench.action.closeWindow",
         Command::Window(Shell::close_window),
     ),
