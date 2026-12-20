@@ -499,6 +499,21 @@ impl Explorer {
         cx.notify();
     }
 
+    /// `revealInExplorer`: the file is shown, selected and scrolled to, whatever
+    /// `explorer.autoReveal` says.
+    pub fn reveal_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some(tree) = &mut self.tree
+            && relative_to(tree.root(), path).is_some()
+        {
+            tree.reveal(path);
+            self.selection.set(path);
+            self.pending_reveal = Some(path.to_owned());
+        }
+        self.reveal_pending();
+        self.list_wanted(cx);
+        cx.notify();
+    }
+
     /// The view of the tree that the settings ask for.
     fn view(&self) -> View<'_> {
         View {

@@ -98,6 +98,7 @@ impl Explorer {
             command,
             keys: keymap::label_for(command, &context, cx).map(Into::into),
             enabled,
+            checked: false,
         };
         let mut navigation = Vec::new();
         let mut cut_copy_paste = Vec::new();

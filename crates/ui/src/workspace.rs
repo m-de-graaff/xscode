@@ -260,33 +260,54 @@ pub async fn open_folder(
     });
 }
 
+/// What a context menu belongs to: where its items run, and what has the keyboard after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuOwner {
+    Explorer,
+    /// A tab, or the actions beside the tabs: the items work on the editor or the group the
+    /// menu was opened on (`editors.menu_editor`), and the editor has the keyboard after them.
+    Editors,
+}
+
 impl Shell {
-    /// Opens a context menu; a picked item runs in the explorer, which has the keyboard again.
+    /// Opens a context menu; a picked item runs where the menu belongs, which has the keyboard
+    /// again.
     pub fn show_context_menu(
         &mut self,
         entries: Vec<MenuEntry>,
         position: Point<Pixels>,
+        owner: MenuOwner,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let menu = cx.new(|cx| ContextMenu::new(entries, position, window, cx));
-        let subscription = cx.subscribe_in(&menu, window, |shell, _, event, window, cx| {
+        let subscription = cx.subscribe_in(&menu, window, move |shell, _, event, window, cx| {
             shell.context_menu = None;
             let explorer = shell.explorer.clone();
-            match event {
-                MenuEvent::Picked(command) => {
+            match (owner, event) {
+                (MenuOwner::Explorer, MenuEvent::Picked(command)) => {
                     window.focus(&explorer.focus_handle(cx), cx);
                     let ran = explorer.update(cx, |explorer, cx| explorer.run(command, window, cx));
                     if !ran {
                         shell.run(command, window, cx);
                     }
                 }
-                MenuEvent::Dismissed { refocus } => {
+                (MenuOwner::Explorer, MenuEvent::Dismissed { refocus }) => {
                     if *refocus {
                         window.focus(&explorer.focus_handle(cx), cx);
                     }
                 }
+                (MenuOwner::Editors, MenuEvent::Picked(command)) => {
+                    shell.focus_active_editor(window, cx);
+                    shell.run(command, window, cx);
+                }
+                (MenuOwner::Editors, MenuEvent::Dismissed { refocus }) => {
+                    if *refocus {
+                        shell.focus_active_editor(window, cx);
+                    }
+                }
             }
+            shell.editors.menu_editor = None;
             explorer.update(cx, |explorer, _| explorer.menu_closed());
             cx.notify();
         });
@@ -296,7 +317,7 @@ impl Shell {
 
     /// `revealFileInOS` away from the explorer, and `revealActiveFileInWindows`: the open file.
     pub fn reveal_open_file(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(path) = self.active_doc().and_then(|doc| doc.path.clone()) {
+        if let Some(path) = self.command_doc().and_then(|doc| doc.path.clone()) {
             cx.reveal_path(&path);
         }
     }
@@ -312,7 +333,7 @@ impl Shell {
     }
 
     fn copy_open_path(&self, relative: bool, cx: &mut Context<Self>) {
-        let Some(path) = self.active_doc().and_then(|doc| doc.path.clone()) else {
+        let Some(path) = self.command_doc().and_then(|doc| doc.path.clone()) else {
             return;
         };
         let explorer = &self.settings.explorer;

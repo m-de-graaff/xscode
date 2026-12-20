@@ -7,10 +7,11 @@
 use gpui::{
     App, BoxShadow, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
     Pixels, Point, Render, SharedString, Window, anchored, deferred, div, point, prelude::*, px,
-    rgba,
+    rgba, svg,
 };
 
 use crate::active_theme;
+use crate::icons;
 
 const MIN_WIDTH: f32 = 160.0;
 const PADDING_Y: f32 = 4.0;
@@ -19,6 +20,8 @@ const ITEM_MARGIN: f32 = 4.0;
 /// `padding: 0 2em` at 13 px.
 const LABEL_PADDING: f32 = 26.0;
 const SEPARATOR_MARGIN: f32 = 5.0;
+/// The check of an item that is on.
+const CHECK_SIZE: f32 = 14.0;
 /// `--vscode-cornerRadius-large` and `-medium`.
 const RADIUS: f32 = 8.0;
 const ITEM_RADIUS: f32 = 6.0;
@@ -34,6 +37,8 @@ pub struct MenuItem {
     /// The keys that run it, as `Ctrl+C`.
     pub keys: Option<SharedString>,
     pub enabled: bool,
+    /// A setting that is on, with a check before the label (`.menu-item-check`).
+    pub checked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -115,6 +120,18 @@ impl ContextMenu {
         self.entries.iter().map(label).collect()
     }
 
+    /// The commands of the items with a check.
+    #[cfg(test)]
+    pub fn checked(&self) -> Vec<&'static str> {
+        self.entries
+            .iter()
+            .filter_map(|entry| match entry {
+                MenuEntry::Item(item) if item.checked => Some(item.command),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn enabled(&self, index: usize) -> bool {
         matches!(&self.entries[index], MenuEntry::Item(item) if item.enabled)
     }
@@ -188,6 +205,11 @@ impl Render for ContextMenu {
                     .into_any_element();
             };
             let active = self.active == Some(index);
+            let fg = if active {
+                colors.menu_selection_fg
+            } else {
+                colors.menu_fg
+            };
             let name: SharedString = format!("menu-item-{}", item.command).into();
             let keys = item.keys.clone().map(|keys| {
                 div()
@@ -223,9 +245,21 @@ impl Render for ContextMenu {
                 .on_click(cx.listener(move |menu, _, _, cx| menu.pick(index, cx)))
                 .child(
                     div()
+                        .relative()
                         .flex_1()
                         .px(px(LABEL_PADDING))
                         .whitespace_nowrap()
+                        .when(item.checked, |label| {
+                            label.child(
+                                svg()
+                                    .absolute()
+                                    .left(px((LABEL_PADDING - CHECK_SIZE) / 2.0))
+                                    .top(px((ITEM_HEIGHT - CHECK_SIZE) / 2.0 - 1.0))
+                                    .size(px(CHECK_SIZE))
+                                    .data(icons::CHECK.as_bytes())
+                                    .text_color(rgba(fg)),
+                            )
+                        })
                         .child(item.label.clone()),
                 )
                 .children(keys)
@@ -283,6 +317,7 @@ mod tests {
             command,
             keys: None,
             enabled,
+            checked: false,
         }
     }
 

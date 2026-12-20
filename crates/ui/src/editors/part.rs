@@ -57,6 +57,8 @@ pub struct EditorPart {
     pub tab_drop: Option<super::dnd::TabDrop>,
     /// Where something dragged over an editor would go.
     pub editor_drop: Option<super::dnd::EditorDrop>,
+    /// The group and the editor of the open tab menu, which its items work on.
+    pub menu_editor: Option<(GroupId, Option<DocId>)>,
 }
 
 impl EditorPart {
@@ -71,6 +73,7 @@ impl EditorPart {
             sash_drag: None,
             tab_drop: None,
             editor_drop: None,
+            menu_editor: None,
         }
     }
 
@@ -431,23 +434,27 @@ impl Shell {
 
     /// `workbench.action.keepEditor`
     pub fn keep_editor(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.active_doc_id() {
-            self.keep_editor_of(id, cx);
+        if let (group, Some(id)) = self.command_target()
+            && let Some(group) = self.editors.group_mut(group)
+        {
+            group.model.pin(&id);
+            cx.notify();
         }
     }
 
     /// `workbench.action.pinEditor`: the tab goes after the other pinned ones.
     pub fn pin_editor(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.active_doc_id() {
-            self.editors.active_mut().model.stick(&id);
+        if let (group, Some(id)) = self.command_target()
+            && let Some(group) = self.editors.group_mut(group)
+        {
+            group.model.stick(&id);
             cx.notify();
         }
     }
 
     /// `workbench.action.unpinEditor`
     pub fn unpin_editor(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.active_doc_id() {
-            let group = self.editors.active_group;
+        if let (group, Some(id)) = self.command_target() {
             self.unpin(group, id, cx);
         }
     }
@@ -736,14 +743,16 @@ impl Shell {
     /// `workbench.editor.preventPinnedEditorClose` keeps it from the keyboard: the file used last
     /// that is not pinned shows instead.
     pub fn close_active_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.active_doc_id() else {
+        let (group, Some(id)) = self.command_target() else {
             return;
         };
         let prevent = matches!(
             self.settings.editors.prevent_pinned_editor_close,
             PreventPinnedClose::Keyboard | PreventPinnedClose::KeyboardAndMouse
         );
-        let model = &self.editors.active().model;
+        let Some(model) = self.editors.group(group).map(|group| &group.model) else {
+            return;
+        };
         if prevent && model.is_sticky(&id) {
             let next = model
                 .editors_by_mru()
@@ -751,16 +760,15 @@ impl Shell {
                 .find(|other| !model.is_sticky(other))
                 .copied();
             if let Some(next) = next {
-                self.activate_editor(next, true, window, cx);
+                self.activate_editor_in(group, next, true, window, cx);
             }
             return;
         }
-        let group = self.editors.active_group;
         self.close_editors(group, vec![id], window, cx);
     }
 
     /// The tabs of a group that are not pinned.
-    fn unpinned_editors(&self, group: GroupId) -> Vec<DocId> {
+    pub(crate) fn unpinned_editors(&self, group: GroupId) -> Vec<DocId> {
         let Some(group) = self.editors.group(group) else {
             return Vec::new();
         };
@@ -775,7 +783,7 @@ impl Shell {
 
     /// `workbench.action.closeEditorsInGroup`. Pinned tabs stay.
     pub fn close_editors_in_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let group = self.editors.active_group;
+        let group = self.command_target().0;
         let ids = self.unpinned_editors(group);
         self.close_editors(group, ids, window, cx);
     }
@@ -819,7 +827,7 @@ impl Shell {
 
     /// `workbench.action.closeUnmodifiedEditors`. Pinned tabs stay.
     pub fn close_saved_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let group = self.editors.active_group;
+        let group = self.command_target().0;
         let ids: Vec<DocId> = self
             .unpinned_editors(group)
             .into_iter()

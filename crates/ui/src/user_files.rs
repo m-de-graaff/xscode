@@ -245,9 +245,7 @@ impl Shell {
             return;
         };
         let path = files.folder.join(SETTINGS);
-        let open = self
-            .active_doc()
-            .filter(|doc| doc.path.as_ref() == Some(&path));
+        let open = self.doc_by_path(&path).and_then(|id| self.doc(id));
         if open.is_some_and(|doc| doc.is_dirty(cx)) {
             let message = "Unable to write into user settings because the file has unsaved \
                            changes. Please save the user settings file first and then try again.";

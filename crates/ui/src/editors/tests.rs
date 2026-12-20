@@ -6,7 +6,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    Entity, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size,
+};
 use state::{Backups, StateStore, WorkspaceId};
 use tempfile::{TempDir, tempdir};
 
@@ -712,7 +714,9 @@ fn a_double_click_beside_the_tabs_opens_a_new_file(cx: &mut TestAppContext) {
     let setup = setup();
     let (shell, cx) = start(cx, &setup, &["a.txt"]);
     let bar = bounds(cx, "tab-bar");
-    double_click(cx, gpui::point(bar.right() - px(20.0), bar.center().y));
+    // Left of the actions at the end of the bar.
+    let actions = bounds(cx, "editor-actions-split");
+    double_click(cx, gpui::point(actions.origin.x - px(20.0), bar.center().y));
     assert_eq!(tabs(&shell, cx), ["a.txt", "Untitled-1"]);
     assert_eq!(preview(&shell, cx), None);
 }
@@ -1150,7 +1154,8 @@ fn a_tab_dragged_onto_another_tab_goes_before_or_after_it(cx: &mut TestAppContex
     drop_at(cx, to, Modifiers::none());
     assert_eq!(tabs(&shell, cx), ["a.txt", "b.txt", "c.rs"]);
     // The empty part of the bar: at the end.
-    let to = across(cx, "tab-bar", 0.95);
+    let actions = bounds(cx, "editor-actions-split");
+    let to = gpui::point(actions.origin.x - px(20.0), actions.center().y);
     drag_to(cx, "tab-a.txt", to, Modifiers::none());
     drop_at(cx, to, Modifiers::none());
     assert_eq!(tabs(&shell, cx), ["b.txt", "c.rs", "a.txt"]);
@@ -1281,4 +1286,150 @@ fn a_file_dragged_from_the_explorer_onto_an_editor_opens_there(cx: &mut TestAppC
     assert_eq!(group_tabs(&shell, cx, ids[1]), ["a.txt"]);
     assert_eq!(active_group(&shell, cx), ids[0]);
     assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+}
+
+fn right_click(cx: &mut VisualTestContext, name: &str) {
+    let at = bounds(cx, name).center();
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn menu(shell: &Entity<Shell>, cx: &VisualTestContext) -> Option<Vec<String>> {
+    shell.read_with(cx, |shell, cx| {
+        let (menu, _) = shell.context_menu.as_ref()?;
+        Some(menu.read(cx).labels())
+    })
+}
+
+fn pick(cx: &mut VisualTestContext, command: &str) {
+    click(cx, &format!("menu-item-{command}"));
+}
+
+#[gpui::test]
+fn right_click_on_a_tab_shows_vscodes_items_for_that_tab(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    right_click(cx, "tab-a.txt");
+    // The menu is the tab's; the tab shown stays.
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+    let reveal = if cfg!(windows) {
+        "Reveal in File Explorer"
+    } else {
+        "Reveal in Finder"
+    };
+    assert_eq!(
+        menu(&shell, cx).unwrap(),
+        [
+            "Close (Ctrl+F4)".to_owned(),
+            "Close Others".into(),
+            "Close to the Right".into(),
+            "Close Saved (Ctrl+K U)".into(),
+            "Close All (Ctrl+K W)".into(),
+            "-".into(),
+            "Copy Path (Shift+Alt+C)".into(),
+            "Copy Relative Path (Ctrl+K Ctrl+Shift+C)".into(),
+            "-".into(),
+            format!("{reveal} (Shift+Alt+R)"),
+            "Reveal in Explorer View".into(),
+            "-".into(),
+            "Keep Open (Ctrl+K Enter) (disabled)".into(),
+            "Pin (Ctrl+K Shift+Enter)".into(),
+            "-".into(),
+            "Split Right (Ctrl+\\)".into(),
+        ]
+    );
+    pick(cx, "copyRelativeFilePath");
+    assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "a.txt");
+    assert!(menu(&shell, cx).is_none());
+    // The last tab, unsaved: nothing to its right, and Save and Save As.
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    right_click(cx, "tab-b.txt");
+    let items = menu(&shell, cx).unwrap();
+    assert_eq!(items[2], "Close to the Right (disabled)");
+    assert_eq!(
+        items[5..9],
+        ["-", "Save (Ctrl+S)", "Save As... (Ctrl+Shift+S)", "-"]
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(menu(&shell, cx).is_none());
+}
+
+#[gpui::test]
+fn close_others_and_close_to_the_right_keep_the_tab_clicked(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt", "src/c.rs"]);
+    right_click(cx, "tab-b.txt");
+    pick(cx, "workbench.action.closeOtherEditors");
+    assert_eq!(tabs(&shell, cx), ["b.txt"]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+    open(&shell, cx, &setup.path("a.txt"));
+    open(&shell, cx, &setup.path("src/c.rs"));
+    right_click(cx, "tab-b.txt");
+    pick(cx, "workbench.action.closeEditorsToTheRight");
+    assert_eq!(tabs(&shell, cx), ["b.txt"]);
+    // Close on a tab behind closes that one, and the shown tab stays.
+    open(&shell, cx, &setup.path("a.txt"));
+    right_click(cx, "tab-b.txt");
+    pick(cx, "workbench.action.closeActiveEditor");
+    assert_eq!(tabs(&shell, cx), ["a.txt"]);
+}
+
+#[gpui::test]
+fn pin_and_reveal_from_the_menu_work_on_the_tab_clicked(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    right_click(cx, "tab-b.txt");
+    pick(cx, "workbench.action.pinEditor");
+    open(&shell, cx, &setup.path("a.txt"));
+    assert_eq!(pinned(&shell, cx), ["b.txt"]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.txt"));
+    right_click(cx, "tab-b.txt");
+    assert!(
+        menu(&shell, cx)
+            .unwrap()
+            .contains(&"Unpin (Ctrl+K Shift+Enter)".to_owned())
+    );
+    pick(cx, "revealInExplorer");
+    let explorer = shell.read_with(cx, |shell, _| shell.explorer.clone());
+    cx.update(|window, cx| assert!(explorer.read(cx).focus_handle(cx).is_focused(window)));
+    let selected = explorer.read_with(cx, |explorer, _| explorer.selected().to_vec());
+    assert_eq!(selected, [setup.path("b.txt")]);
+}
+
+#[gpui::test]
+fn the_actions_beside_the_tabs_split_and_show_more(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    // Split Editor Right, at the right end of the bar.
+    let bar = bounds(cx, "tab-bar");
+    let split = bounds(cx, "editor-actions-split");
+    assert!(split.right() <= bar.right() && split.right() > bar.right() - px(60.0));
+    click(cx, "editor-actions-split");
+    assert_eq!(groups(&shell, cx).len(), 2);
+    click(cx, "editor-actions-more-1");
+    assert_eq!(
+        menu(&shell, cx).unwrap(),
+        [
+            "Close All (Ctrl+K W)",
+            "Close Saved (Ctrl+K U)",
+            "-",
+            "Enable Preview Editors",
+            "-",
+            "Maximize Group (Ctrl+K Ctrl+M)",
+        ]
+    );
+    let checked = shell.read_with(cx, |shell, cx| {
+        let (menu, _) = shell.context_menu.as_ref().unwrap();
+        menu.read(cx).checked()
+    });
+    assert_eq!(checked, ["workbench.action.toggleKeepEditors"]);
+    pick(cx, "workbench.action.toggleKeepEditors");
+    let settings = fs::read_to_string(setup.user.path().join("User/settings.json")).unwrap();
+    assert!(
+        settings.contains(r#""workbench.editor.enablePreview": false"#),
+        "{settings}"
+    );
 }

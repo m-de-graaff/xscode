@@ -224,7 +224,7 @@ impl Shell {
 
     /// `workbench.action.files.save`
     pub fn save_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.active_doc_id() else {
+        let Some(id) = self.command_doc().map(|doc| doc.id) else {
             return;
         };
         self.start(window, cx, async move |shell, cx| {
@@ -234,7 +234,7 @@ impl Shell {
 
     /// `workbench.action.files.saveAs`
     pub fn save_file_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.active_doc_id() else {
+        let Some(id) = self.command_doc().map(|doc| doc.id) else {
             return;
         };
         self.start(window, cx, async move |shell, cx| {

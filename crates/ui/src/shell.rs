@@ -31,6 +31,7 @@ use crate::sashes::SashDrag;
 use crate::tab_bar::TabHover;
 use crate::title_bar;
 use crate::user_files::UserFiles;
+use crate::workspace::MenuOwner;
 use crate::workspace::Workspace;
 use crate::{WINDOW_TITLE, window_state};
 
@@ -151,9 +152,13 @@ impl Shell {
                 ExplorerEvent::Changed(changes) => shell.files_changed(changes, window, cx),
                 ExplorerEvent::Moved { from, to } => shell.file_moved(from, to, window, cx),
                 ExplorerEvent::Deleted(paths) => shell.files_deleted(paths, window, cx),
-                ExplorerEvent::ContextMenu { position, entries } => {
-                    shell.show_context_menu(entries.clone(), *position, window, cx)
-                }
+                ExplorerEvent::ContextMenu { position, entries } => shell.show_context_menu(
+                    entries.clone(),
+                    *position,
+                    MenuOwner::Explorer,
+                    window,
+                    cx,
+                ),
             },
         )
         .detach();
@@ -255,6 +260,21 @@ pub fn panel_location(position: PanelPosition) -> PanelLocation {
     }
 }
 
+impl Shell {
+    /// The window's context for keys: `editorIsOpen`, `activeEditorIsPinned`, and the groups'.
+    pub(crate) fn key_context(&self) -> gpui::KeyContext {
+        let mut context = gpui::KeyContext::default();
+        if self.active_doc().is_some() {
+            context.add("editorIsOpen");
+        }
+        if self.active_editor_is_pinned() {
+            context.add("activeEditorIsPinned");
+        }
+        self.add_group_context(&mut context);
+        context
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
@@ -342,16 +362,8 @@ impl Render for Shell {
         let sashes = self.render_sashes(&parts.sashes, &colors, cx);
         let quick_pick = self.render_quick_pick(cx);
 
-        let mut context = gpui::KeyContext::default();
-        if self.active_doc().is_some() {
-            context.add("editorIsOpen");
-        }
-        if self.active_editor_is_pinned() {
-            context.add("activeEditorIsPinned");
-        }
-        self.add_group_context(&mut context);
         div()
-            .key_context(context)
+            .key_context(self.key_context())
             .track_focus(&self.focus)
             .on_action(cx.listener(|shell, command: &RunCommand, window, cx| {
                 if shell.run(&command.id, window, cx) {

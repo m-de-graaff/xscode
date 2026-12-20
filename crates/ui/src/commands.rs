@@ -341,6 +341,22 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::unpin_editor),
     ),
     (
+        "workbench.action.closeOtherEditors",
+        Command::Window(Shell::close_other_editors),
+    ),
+    (
+        "workbench.action.closeEditorsToTheRight",
+        Command::Window(Shell::close_editors_to_the_right),
+    ),
+    (
+        "revealInExplorer",
+        Command::Window(Shell::reveal_in_explorer),
+    ),
+    (
+        "workbench.action.toggleKeepEditors",
+        Command::Window(Shell::toggle_keep_editors),
+    ),
+    (
         "workbench.action.closeGroup",
         Command::Window(Shell::close_group),
     ),

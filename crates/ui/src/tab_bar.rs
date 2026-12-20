@@ -46,6 +46,10 @@ const DESCRIPTION_GAP: f32 = 6.0;
 const DESCRIPTION_OPACITY: f32 = 0.7;
 /// The border over an unsaved tab with `highlightModifiedTabs`.
 const MODIFIED_BORDER: f32 = 2.0;
+/// `.editor-actions`: 8 px to the sides, actions of 16 px icons with 3 px around them.
+const EDITOR_ACTIONS_PADDING: f32 = 8.0;
+const EDITOR_ACTIONS_GAP: f32 = 4.0;
+const EDITOR_ACTION_PADDING: f32 = 3.0;
 /// The line where a dragged tab would go (`.drop-target-left::after`).
 const DROP_LINE: f32 = 2.0;
 
@@ -162,7 +166,6 @@ pub fn tab_bar(
         .id("tabs")
         .flex()
         .flex_row()
-        .w_full()
         .when(wrap, |row| row.flex_wrap())
         .when(!wrap, |row| {
             row.h(px(TAB_BAR_HEIGHT))
@@ -186,6 +189,69 @@ pub fn tab_bar(
             }),
         )
         .children(others);
+    // `.editor-actions`: Split Editor and More Actions, at the right of the last row.
+    let split_icon = match options.open_side_by_side_direction {
+        settings::SideBySide::Down => icons::ROWS_2,
+        settings::SideBySide::Right => icons::COLUMNS_2,
+    };
+    let hover_bg = colors.toolbar_hover;
+    let fg = colors.tab_active_fg;
+    let action = |id: &'static str, selector: String, icon: &'static str| {
+        div()
+            .id(id)
+            .debug_selector(move || selector)
+            .flex_none()
+            .p(px(EDITOR_ACTION_PADDING))
+            .rounded(px(5.0))
+            .hover(move |style| style.bg(rgba(hover_bg)))
+            // Not a press on the bar.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                svg()
+                    .data(icon.as_bytes())
+                    .size(px(ACTION_ICON))
+                    .text_color(rgba(fg)),
+            )
+    };
+    let editor_actions = div()
+        .flex_none()
+        .h(px(TAB_BAR_HEIGHT))
+        .px(px(EDITOR_ACTIONS_PADDING))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(EDITOR_ACTIONS_GAP))
+        .child(
+            action(
+                "editor-actions-split",
+                "editor-actions-split".into(),
+                split_icon,
+            )
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.editors.activate_group(group);
+                shell.split_editor(window, cx);
+            })),
+        )
+        .child(
+            action(
+                "editor-actions-more",
+                format!("editor-actions-more-{group}"),
+                icons::ELLIPSIS,
+            )
+            .on_click(cx.listener(
+                move |shell, event: &gpui::ClickEvent, window, cx| {
+                    let position = event.position();
+                    shell.open_title_menu(group, position, window, cx);
+                },
+            )),
+        );
+    let row = div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .w_full()
+        .child(row.flex_1().min_w(px(0.0)))
+        .child(editor_actions);
     let fixed_height = !wrap;
     Some(
         div()
@@ -362,6 +428,13 @@ fn tab(
             MouseButton::Middle,
             cx.listener(move |shell, _, window, cx| {
                 shell.close_by_mouse(group, id, window, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |shell, event: &gpui::MouseDownEvent, window, cx| {
+                shell.open_tab_menu(group, id, event.position, window, cx);
+                cx.stop_propagation();
             }),
         )
         // A double click keeps a preview.

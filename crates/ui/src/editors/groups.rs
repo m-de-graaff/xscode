@@ -23,7 +23,7 @@ pub enum Target {
 
 impl Shell {
     /// `workbench.editor.openSideBySideDirection`
-    fn side_by_side(&self) -> Direction {
+    pub(crate) fn side_by_side(&self) -> Direction {
         match self.settings.editors.open_side_by_side_direction {
             SideBySide::Right => Direction::Right,
             SideBySide::Down => Direction::Down,
@@ -46,11 +46,14 @@ impl Shell {
     }
 
     /// A new group beside the active one, with the active editor in it too.
+    /// From a tab's menu, that tab's editor goes into the new group.
     pub fn split(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
-        let source = self.editors.active_group;
+        let (source, editor) = self.command_target();
         let sizing = self.settings.editors.split_sizing;
         let new = self.editors.add_group(source, direction, sizing);
-        self.copy_active_editor(source, new, window, cx);
+        if let Some(id) = editor {
+            self.open_in_group(new, id, true, window, cx);
+        }
         self.focus_group(new, window, cx);
     }
 
