@@ -14,6 +14,7 @@ mod editor_shapes;
 mod editor_sticky;
 mod editor_syntax;
 mod editor_view;
+pub mod editors;
 mod explorer;
 mod file_icons;
 mod files;

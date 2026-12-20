@@ -39,7 +39,7 @@ pub fn tab_size_items(configured: usize, current: usize) -> Vec<QuickItem> {
 impl Shell {
     /// `workbench.action.editor.changeEOL`: LF or CRLF, the text's own first.
     pub fn change_eol(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.active_doc() else {
             return;
         };
         let active = match doc.view.read(cx).editor.buffer().eol() {
@@ -59,7 +59,7 @@ impl Shell {
 
     /// `changeEditorIndentation`: what to change about the indentation.
     pub fn change_indentation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.document.is_none() {
+        if self.active_doc().is_none() {
             return;
         }
         let items = INDENTATION_ACTIONS
@@ -84,10 +84,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(doc) = &self.document else {
+        let Some(view) = self.active_view() else {
             return;
         };
-        let editor = &doc.view.read(cx).editor;
+        let editor = &view.read(cx).editor;
         let (configured, current) = (editor.settings().tab_size, editor.options().tab_size);
         let pick = self.open_quick_pick(
             "Select Tab Size for Current File",
@@ -116,10 +116,9 @@ impl Shell {
             _ => return,
         };
         self.close_quick_pick(false, window, cx);
-        let Some(doc) = &self.document else {
+        let Some(view) = self.active_view() else {
             return;
         };
-        let view = doc.view.clone();
         match purpose {
             Purpose::Eol => {
                 let eol = if index == 0 { Eol::Lf } else { Eol::CrLf };
@@ -229,8 +228,7 @@ mod tests {
         assert_eq!(status(&shell, "status-eol", cx), "LF");
         let text = shell.read_with(cx, |shell, cx| {
             shell
-                .document
-                .as_ref()
+                .active_doc()
                 .unwrap()
                 .view
                 .read(cx)

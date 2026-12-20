@@ -16,7 +16,7 @@ use settings::{AutoSave, Settings, Value, set_setting, user_rules};
 
 use crate::active_theme;
 use crate::file_icons;
-use crate::files::{ask, open};
+use crate::files::{Document, ask, open};
 use crate::keymap;
 use crate::shell::Shell;
 
@@ -192,19 +192,21 @@ impl Shell {
                 ask(cx, &error, None, &["OK"]).await;
             });
         }
-        if let Some(doc) = &self.document {
+        for view in self.documents.iter().flat_map(Document::views) {
             let options = settings.editor.clone();
-            doc.view
-                .update(cx, |view, cx| view.set_options(options, cx));
+            view.update(cx, |view, cx| view.set_options(options, cx));
         }
+        self.editors
+            .set_options(crate::editors::part::model_options(&settings));
         self.explorer
             .update(cx, |explorer, cx| explorer.set_settings(&settings, cx));
         // Turning auto-save on saves what is unsaved, as in VS Code.
         let auto_save_on = self.settings.files.auto_save == AutoSave::Off
             && settings.files.auto_save != AutoSave::Off;
         self.settings = settings;
+        self.refresh_untitled_names(cx);
         if auto_save_on {
-            self.auto_save(window, cx);
+            self.auto_save_all(window, cx);
         }
         // The layout follows some of them.
         cx.notify();
@@ -214,8 +216,8 @@ impl Shell {
     /// A sticky line with the keyboard gives it back to the text.
     pub fn toggle_sticky_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let enabled = !self.settings.editor.sticky_scroll.enabled;
-        if let Some(doc) = &self.document {
-            let view = doc.view.read(cx);
+        if let Some(view) = self.active_view() {
+            let view = view.read(cx);
             if view.sticky.focused {
                 let focus = view.focus.clone();
                 window.focus(&focus, cx);
@@ -243,10 +245,7 @@ impl Shell {
             return;
         };
         let path = files.folder.join(SETTINGS);
-        let open = self
-            .document
-            .as_ref()
-            .filter(|doc| doc.path.as_ref() == Some(&path));
+        let open = self.doc_by_path(&path).and_then(|id| self.doc(id));
         if open.is_some_and(|doc| doc.is_dirty(cx)) {
             let message = "Unable to write into user settings because the file has unsaved \
                            changes. Please save the user settings file first and then try again.";

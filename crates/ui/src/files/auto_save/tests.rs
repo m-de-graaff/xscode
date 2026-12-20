@@ -61,7 +61,7 @@ fn wait(cx: &mut VisualTestContext, time: Duration) {
 fn shows(shell: &Entity<Shell>, cx: &VisualTestContext, title: &str, text: &str) {
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.title, format!("{title} - xscode"));
-        let doc = shell.document.as_ref().unwrap();
+        let doc = shell.active_doc().unwrap();
         assert_eq!(doc.view.read(cx).editor.buffer().text(), text);
     });
 }
@@ -92,7 +92,7 @@ fn untitled_text_is_not_saved_by_itself(cx: &mut TestAppContext) {
     cx.simulate_input("x");
     wait(cx, Duration::from_secs(5));
     assert!(!cx.has_pending_prompt());
-    shows(&shell, cx, &format!("{DIRTY}Untitled-1"), "x");
+    shows(&shell, cx, &format!("{DIRTY}x"), "x");
 }
 
 #[gpui::test]

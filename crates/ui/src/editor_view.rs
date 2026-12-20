@@ -5,7 +5,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use buffer::{Position, Range, Selection, TextBuffer};
+use buffer::{Position, Range, Selection};
 use editor::{
     Affinity, BracketGuides, Editor, EditorLayout, EditorOptions, GuideLine,
     HighlightActiveIndentation, LayoutInput, LineNumbers, MAX_LINE_CHARS, Scroll, ScrollSize,
@@ -185,9 +185,15 @@ struct Frame {
 }
 
 impl EditorView {
-    pub fn new(buffer: TextBuffer, options: EditorOptions, cx: &mut Context<Self>) -> Self {
+    #[cfg(test)]
+    pub fn new(buffer: buffer::TextBuffer, options: EditorOptions, cx: &mut Context<Self>) -> Self {
+        Self::from_editor(Editor::new(buffer, options), cx)
+    }
+
+    /// A view of an editor made elsewhere, such as the twin of another view.
+    pub fn from_editor(editor: Editor, cx: &mut Context<Self>) -> Self {
         Self {
-            editor: Editor::new(buffer, options),
+            editor,
             font: None,
             text_area: None,
             scroll: Scroll::default(),
@@ -1462,6 +1468,8 @@ pub mod tests {
     use gpui::{
         Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, size,
     };
+
+    use buffer::TextBuffer;
 
     use super::*;
 

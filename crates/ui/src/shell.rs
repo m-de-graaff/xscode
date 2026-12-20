@@ -7,7 +7,7 @@ use std::sync::Arc;
 use backend::Backend;
 use gpui::{
     Context, Entity, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*,
-    px, rgba,
+    rgba,
 };
 use settings::{ActivityBarLocation, PanelLocation, Settings, SideBarLocation};
 use state::{Backups, LayoutState, PanelPosition, StateStore};
@@ -15,6 +15,8 @@ use state::{Backups, LayoutState, PanelPosition, StateStore};
 use crate::active_theme;
 use crate::activity_bar::{self, ActivityItem};
 use crate::context_menu::ContextMenu;
+use crate::editors::group_model::ModelOptions;
+use crate::editors::part::{DocId, EditorPart};
 use crate::explorer::{Explorer, ExplorerEvent};
 use crate::files::Document;
 use crate::icons;
@@ -26,9 +28,10 @@ use crate::panel::{self, PanelAction};
 use crate::parts;
 use crate::quick_access::{Closing, QuickInput};
 use crate::sashes::SashDrag;
-use crate::tab_bar::{self, TabInfo};
+use crate::tab_bar::TabHover;
 use crate::title_bar;
 use crate::user_files::UserFiles;
+use crate::workspace::MenuOwner;
 use crate::workspace::Workspace;
 use crate::{WINDOW_TITLE, window_state};
 
@@ -47,8 +50,14 @@ pub struct Shell {
     pub user_files: Option<UserFiles>,
     /// Where the placement of the window is kept.
     pub store: Option<Rc<StateStore>>,
-    /// `None` when no file is open.
-    pub document: Option<Document>,
+    /// The files open in the window, in the order they were opened.
+    pub documents: Vec<Document>,
+    /// The groups of tabs that show them.
+    pub editors: EditorPart,
+    /// The id of the next file opened.
+    pub next_doc: DocId,
+    /// Where the mouse is over the tabs.
+    pub tab_hover: TabHover,
     pub title: SharedString,
     /// The work that was started last. It waits for what was started before it.
     pub last_work: Option<Task<()>>,
@@ -143,9 +152,31 @@ impl Shell {
                 ExplorerEvent::Changed(changes) => shell.files_changed(changes, window, cx),
                 ExplorerEvent::Moved { from, to } => shell.file_moved(from, to, window, cx),
                 ExplorerEvent::Deleted(paths) => shell.files_deleted(paths, window, cx),
-                ExplorerEvent::ContextMenu { position, entries } => {
-                    shell.show_context_menu(entries.clone(), *position, window, cx)
+                ExplorerEvent::OpenEditor {
+                    group,
+                    doc,
+                    focus_editor,
+                } => shell.open_editor_row(*group, *doc, *focus_editor, window, cx),
+                ExplorerEvent::CloseEditor { group, doc } => {
+                    shell.close_editors(*group, vec![*doc], window, cx)
                 }
+                ExplorerEvent::UnpinEditor { group, doc } => shell.unpin(*group, *doc, cx),
+                ExplorerEvent::CloseGroup(group) => shell.close_group_row(*group, window, cx),
+                ExplorerEvent::EditorMenu {
+                    group,
+                    doc,
+                    position,
+                } => shell.open_tab_menu(*group, *doc, *position, window, cx),
+                ExplorerEvent::Run(id) => {
+                    shell.run(id, window, cx);
+                }
+                ExplorerEvent::ContextMenu { position, entries } => shell.show_context_menu(
+                    entries.clone(),
+                    *position,
+                    MenuOwner::Explorer,
+                    window,
+                    cx,
+                ),
             },
         )
         .detach();
@@ -174,7 +205,10 @@ impl Shell {
             settings: Settings::default(),
             user_files: None,
             store,
-            document: None,
+            documents: Vec::new(),
+            editors: EditorPart::new(ModelOptions::default()),
+            next_doc: 0,
+            tab_hover: TabHover::default(),
             title: WINDOW_TITLE.into(),
             last_work: None,
             running: 0,
@@ -244,6 +278,27 @@ pub fn panel_location(position: PanelPosition) -> PanelLocation {
     }
 }
 
+impl Shell {
+    /// The window's context for keys: `editorIsOpen`, `activeEditorIsPinned`, and the groups'.
+    pub(crate) fn key_context(&self) -> gpui::KeyContext {
+        let mut context = gpui::KeyContext::default();
+        if self.active_doc().is_some() {
+            context.add("editorIsOpen");
+        }
+        if self.active_editor_is_pinned() {
+            context.add("activeEditorIsPinned");
+        }
+        self.add_group_context(&mut context);
+        if self.editors.history.can_go_back() {
+            context.add("canNavigateBack");
+        }
+        if self.editors.history.can_go_forward() {
+            context.add("canNavigateForward");
+        }
+        context
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
@@ -303,35 +358,9 @@ impl Render for Shell {
             )
         });
         let editor = parts.editor.map(|part| {
-            let tab_bar = self.document.as_ref().map(|doc| {
-                let path = doc.path_or_name();
-                let tab = TabInfo {
-                    path: &path,
-                    dirty: doc.is_dirty(cx),
-                    language_id: doc.language_id,
-                    deleted: doc.deleted,
-                };
-                tab_bar::tab_bar(tab, &colors, window, cx)
-            });
-            let view = self.document.as_ref().map(|doc| {
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .child(doc.view.clone())
-            });
-            parts::part(
-                &part,
-                "editor-area",
-                colors.editor_bg,
-                0,
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .children(tab_bar)
-                    .children(view),
-            )
+            let (width, height) = (part.bounds.width, part.bounds.height);
+            let area = self.render_editor_area(width, height, &colors, window, cx);
+            parts::part(&part, "editor-area", colors.editor_bg, 0, area)
         });
         let panel = parts.panel.map(|part| {
             let maximized = self.panel_maximized;
@@ -357,12 +386,8 @@ impl Render for Shell {
         let sashes = self.render_sashes(&parts.sashes, &colors, cx);
         let quick_pick = self.render_quick_pick(cx);
 
-        let mut context = gpui::KeyContext::default();
-        if self.document.is_some() {
-            context.add("editorIsOpen");
-        }
         div()
-            .key_context(context)
+            .key_context(self.key_context())
             .track_focus(&self.focus)
             .on_action(cx.listener(|shell, command: &RunCommand, window, cx| {
                 if shell.run(&command.id, window, cx) {
@@ -373,10 +398,9 @@ impl Render for Shell {
                 if !OPEN_EDITOR_COMMANDS.contains(&command.id.as_str()) {
                     return;
                 }
-                if let Some(doc) = &shell.document {
+                if let Some(view) = shell.active_view() {
                     let (id, args) = (&command.id, &command.args);
-                    doc.view
-                        .update(cx, |view, cx| view.run(id, args, window, cx));
+                    view.update(cx, |view, cx| view.run(id, args, window, cx));
                 }
             }))
             .relative()
@@ -503,8 +527,8 @@ mod tests {
 
         let area = bounds(cx, "editor-area");
         assert_eq!(bounds(cx, "tab-bar"), rect(348.0, 35.0, 852.0, 35.0));
-        assert_eq!(bounds(cx, "tab").origin, area.origin);
-        assert_eq!(bounds(cx, "tab").size.height, px(35.0));
+        assert_eq!(bounds(cx, "tab-Untitled-1").origin, area.origin);
+        assert_eq!(bounds(cx, "tab-Untitled-1").size.height, px(35.0));
         assert_eq!(bounds(cx, "editor"), rect(348.0, 70.0, 852.0, 708.0));
     }
 
@@ -518,19 +542,22 @@ mod tests {
         cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.run_until_parked();
         // Untitled text is plain text, which has an icon of its own.
-        let icon = bounds(cx, "tab-icon");
-        assert_eq!(icon.origin.x - bounds(cx, "tab").origin.x, px(10.0));
+        let icon = bounds(cx, "tab-icon-Untitled-1");
+        assert_eq!(
+            icon.origin.x - bounds(cx, "tab-Untitled-1").origin.x,
+            px(10.0)
+        );
         assert_eq!(icon.size, size(px(16.0), px(16.0)));
-        assert!(cx.debug_bounds("tab-dirty").is_none());
+        assert!(cx.debug_bounds("tab-dirty-Untitled-1").is_none());
 
         cx.simulate_input("x");
         cx.run_until_parked();
-        assert!(cx.debug_bounds("tab-dirty").is_some());
+        assert!(cx.debug_bounds("tab-dirty-x").is_some());
 
         // Without file icons, the name starts where the icon was.
         cx.update(|_, cx| crate::file_icons::use_icon_theme(None, None, cx).unwrap());
         cx.run_until_parked();
-        assert!(cx.debug_bounds("tab-icon").is_none());
+        assert!(cx.debug_bounds("tab-icon-x").is_none());
         drop(shell);
     }
 
@@ -553,7 +580,7 @@ mod tests {
         });
         cx.simulate_keystrokes("ctrl-f");
         let revealed = cx.update(|_, cx| {
-            let view = &shell.read(cx).document.as_ref().unwrap().view;
+            let view = &shell.read(cx).active_doc().unwrap().view;
             view.read(cx).editor.find_state().is_revealed
         });
         assert!(revealed);
@@ -571,7 +598,7 @@ mod tests {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("pasted".into()));
         cx.simulate_keystrokes("ctrl-a ctrl-v ctrl-x");
         let text = cx.update(|_, cx| {
-            let view = &shell.read(cx).document.as_ref().unwrap().view;
+            let view = &shell.read(cx).active_doc().unwrap().view;
             view.read(cx).editor.buffer().text()
         });
         assert_eq!(text, "hello");

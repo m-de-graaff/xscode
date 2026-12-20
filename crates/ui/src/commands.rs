@@ -6,6 +6,8 @@ use gpui::{App, ClipboardItem, Context, Window};
 use settings::Value;
 
 use crate::editor_view::{EditorView, Reveal};
+use crate::editors::grid::Direction;
+use crate::editors::groups::Target;
 use crate::shell::Shell;
 
 /// What a command does.
@@ -311,6 +313,294 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::save_file_as),
     ),
     (
+        "workbench.action.closeActiveEditor",
+        Command::Window(Shell::close_active_editor),
+    ),
+    (
+        "workbench.action.closeAllEditors",
+        Command::Window(Shell::close_all_editors),
+    ),
+    (
+        "workbench.action.closeEditorsInGroup",
+        Command::Window(Shell::close_editors_in_group),
+    ),
+    (
+        "workbench.action.closeUnmodifiedEditors",
+        Command::Window(Shell::close_saved_editors),
+    ),
+    (
+        "workbench.action.keepEditor",
+        Command::Window(Shell::keep_editor),
+    ),
+    (
+        "workbench.action.pinEditor",
+        Command::Window(Shell::pin_editor),
+    ),
+    (
+        "workbench.action.unpinEditor",
+        Command::Window(Shell::unpin_editor),
+    ),
+    (
+        "workbench.action.closeOtherEditors",
+        Command::Window(Shell::close_other_editors),
+    ),
+    (
+        "workbench.action.closeEditorsToTheRight",
+        Command::Window(Shell::close_editors_to_the_right),
+    ),
+    (
+        "revealInExplorer",
+        Command::Window(Shell::reveal_in_explorer),
+    ),
+    (
+        "workbench.action.toggleKeepEditors",
+        Command::Window(Shell::toggle_keep_editors),
+    ),
+    (
+        "workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup",
+        Command::Window(Shell::quick_open_previous_editor),
+    ),
+    (
+        "workbench.action.quickOpenLeastRecentlyUsedEditorInGroup",
+        Command::Window(Shell::quick_open_least_recent_editor),
+    ),
+    (
+        "workbench.action.showAllEditors",
+        Command::Window(Shell::show_all_editors),
+    ),
+    (
+        "workbench.action.nextEditor",
+        Command::Window(Shell::next_editor),
+    ),
+    (
+        "workbench.action.previousEditor",
+        Command::Window(Shell::previous_editor),
+    ),
+    (
+        "workbench.action.nextEditorInGroup",
+        Command::Window(Shell::next_editor_in_group),
+    ),
+    (
+        "workbench.action.previousEditorInGroup",
+        Command::Window(Shell::previous_editor_in_group),
+    ),
+    (
+        "workbench.action.lastEditorInGroup",
+        Command::Window(Shell::last_editor_in_group),
+    ),
+    (
+        "workbench.action.moveEditorLeftInGroup",
+        Command::Window(|shell, window, cx| shell.move_editor_in_group(false, window, cx)),
+    ),
+    (
+        "workbench.action.moveEditorRightInGroup",
+        Command::Window(|shell, window, cx| shell.move_editor_in_group(true, window, cx)),
+    ),
+    (
+        "workbench.action.navigateBack",
+        Command::Window(Shell::navigate_back),
+    ),
+    (
+        "workbench.action.navigateForward",
+        Command::Window(Shell::navigate_forward),
+    ),
+    (
+        "workbench.action.reopenClosedEditor",
+        Command::Window(Shell::reopen_closed_editor),
+    ),
+    (
+        "workbench.action.openEditorAtIndex1",
+        Command::Window(|shell, window, cx| shell.open_editor_at(0, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex2",
+        Command::Window(|shell, window, cx| shell.open_editor_at(1, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex3",
+        Command::Window(|shell, window, cx| shell.open_editor_at(2, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex4",
+        Command::Window(|shell, window, cx| shell.open_editor_at(3, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex5",
+        Command::Window(|shell, window, cx| shell.open_editor_at(4, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex6",
+        Command::Window(|shell, window, cx| shell.open_editor_at(5, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex7",
+        Command::Window(|shell, window, cx| shell.open_editor_at(6, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex8",
+        Command::Window(|shell, window, cx| shell.open_editor_at(7, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex9",
+        Command::Window(|shell, window, cx| shell.open_editor_at(8, window, cx)),
+    ),
+    (
+        "workbench.action.closeGroup",
+        Command::Window(Shell::close_group),
+    ),
+    (
+        "workbench.action.closeAllGroups",
+        Command::Window(Shell::close_all_groups),
+    ),
+    (
+        "workbench.action.splitEditor",
+        Command::Window(Shell::split_editor),
+    ),
+    (
+        "workbench.action.splitEditorOrthogonal",
+        Command::Window(Shell::split_editor_orthogonal),
+    ),
+    (
+        "workbench.action.splitEditorLeft",
+        Command::Window(|shell, window, cx| shell.split(Direction::Left, window, cx)),
+    ),
+    (
+        "workbench.action.splitEditorRight",
+        Command::Window(|shell, window, cx| shell.split(Direction::Right, window, cx)),
+    ),
+    (
+        "workbench.action.splitEditorUp",
+        Command::Window(|shell, window, cx| shell.split(Direction::Up, window, cx)),
+    ),
+    (
+        "workbench.action.splitEditorDown",
+        Command::Window(|shell, window, cx| shell.split(Direction::Down, window, cx)),
+    ),
+    (
+        "workbench.action.focusFirstEditorGroup",
+        Command::Window(|shell, window, cx| shell.focus_group_at(0, window, cx)),
+    ),
+    (
+        "workbench.action.focusSecondEditorGroup",
+        Command::Window(|shell, window, cx| shell.focus_group_at(1, window, cx)),
+    ),
+    (
+        "workbench.action.focusThirdEditorGroup",
+        Command::Window(|shell, window, cx| shell.focus_group_at(2, window, cx)),
+    ),
+    (
+        "workbench.action.focusFourthEditorGroup",
+        Command::Window(|shell, window, cx| shell.focus_group_at(3, window, cx)),
+    ),
+    (
+        "workbench.action.focusFifthEditorGroup",
+        Command::Window(|shell, window, cx| shell.focus_group_at(4, window, cx)),
+    ),
+    (
+        "workbench.action.focusSixthEditorGroup",
+        Command::Window(|shell, window, cx| shell.focus_group_at(5, window, cx)),
+    ),
+    (
+        "workbench.action.focusSeventhEditorGroup",
+        Command::Window(|shell, window, cx| shell.focus_group_at(6, window, cx)),
+    ),
+    (
+        "workbench.action.focusEighthEditorGroup",
+        Command::Window(|shell, window, cx| shell.focus_group_at(7, window, cx)),
+    ),
+    (
+        "workbench.action.focusLeftGroup",
+        Command::Window(|shell, window, cx| shell.focus_group_beside(Direction::Left, window, cx)),
+    ),
+    (
+        "workbench.action.focusRightGroup",
+        Command::Window(|shell, window, cx| shell.focus_group_beside(Direction::Right, window, cx)),
+    ),
+    (
+        "workbench.action.focusAboveGroup",
+        Command::Window(|shell, window, cx| shell.focus_group_beside(Direction::Up, window, cx)),
+    ),
+    (
+        "workbench.action.focusBelowGroup",
+        Command::Window(|shell, window, cx| shell.focus_group_beside(Direction::Down, window, cx)),
+    ),
+    (
+        "workbench.action.moveEditorToNextGroup",
+        Command::Window(|shell, window, cx| shell.move_editor_to(Target::Next, window, cx)),
+    ),
+    (
+        "workbench.action.moveEditorToPreviousGroup",
+        Command::Window(|shell, window, cx| shell.move_editor_to(Target::Previous, window, cx)),
+    ),
+    (
+        "workbench.action.moveEditorToFirstGroup",
+        Command::Window(|shell, window, cx| shell.move_editor_to(Target::First, window, cx)),
+    ),
+    (
+        "workbench.action.moveEditorToLastGroup",
+        Command::Window(|shell, window, cx| shell.move_editor_to(Target::Last, window, cx)),
+    ),
+    (
+        "workbench.action.moveEditorToLeftGroup",
+        Command::Window(|shell, window, cx| {
+            shell.move_editor_to(Target::Side(Direction::Left), window, cx)
+        }),
+    ),
+    (
+        "workbench.action.moveEditorToRightGroup",
+        Command::Window(|shell, window, cx| {
+            shell.move_editor_to(Target::Side(Direction::Right), window, cx)
+        }),
+    ),
+    (
+        "workbench.action.moveEditorToAboveGroup",
+        Command::Window(|shell, window, cx| {
+            shell.move_editor_to(Target::Side(Direction::Up), window, cx)
+        }),
+    ),
+    (
+        "workbench.action.moveEditorToBelowGroup",
+        Command::Window(|shell, window, cx| {
+            shell.move_editor_to(Target::Side(Direction::Down), window, cx)
+        }),
+    ),
+    (
+        "workbench.action.moveActiveEditorGroupLeft",
+        Command::Window(|shell, window, cx| shell.move_active_group(Direction::Left, window, cx)),
+    ),
+    (
+        "workbench.action.moveActiveEditorGroupRight",
+        Command::Window(|shell, window, cx| shell.move_active_group(Direction::Right, window, cx)),
+    ),
+    (
+        "workbench.action.moveActiveEditorGroupUp",
+        Command::Window(|shell, window, cx| shell.move_active_group(Direction::Up, window, cx)),
+    ),
+    (
+        "workbench.action.moveActiveEditorGroupDown",
+        Command::Window(|shell, window, cx| shell.move_active_group(Direction::Down, window, cx)),
+    ),
+    (
+        "workbench.action.joinTwoGroups",
+        Command::Window(Shell::join_two_groups),
+    ),
+    (
+        "workbench.action.joinAllGroups",
+        Command::Window(Shell::join_all_groups),
+    ),
+    (
+        "workbench.action.evenEditorWidths",
+        Command::Window(Shell::even_editor_widths),
+    ),
+    (
+        "workbench.action.toggleEditorGroupLayout",
+        Command::Window(Shell::toggle_editor_group_layout),
+    ),
+    (
+        "workbench.action.toggleMaximizeEditorGroup",
+        Command::Window(Shell::toggle_maximize_editor_group),
+    ),
+    (
         "workbench.action.closeWindow",
         Command::Window(Shell::close_window),
     ),
@@ -335,6 +625,10 @@ const COMMANDS: &[(&str, Command)] = &[
     (
         "workbench.action.toggleSidebarVisibility",
         Command::Window(Shell::toggle_side_bar),
+    ),
+    (
+        "workbench.files.action.focusOpenEditorsView",
+        Command::Window(Shell::focus_open_editors_view),
     ),
     (
         "workbench.view.explorer",

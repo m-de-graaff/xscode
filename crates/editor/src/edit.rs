@@ -3,9 +3,10 @@
 //! `src/vs/editor/common/model/intervalTree.ts` and `pushEditOperations` in
 //! `src/vs/editor/common/model/textModel.ts`.
 
-use buffer::{Edit, Eol, Position, Range, Selection, TextBuffer};
+use buffer::{AppliedEdit, Edit, Eol, Position, Range, Selection, TextBuffer};
 
 use crate::Editor;
+use crate::shared::ModelOp;
 
 /// The kind of the last edit. Another kind starts a new undo step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,11 +94,11 @@ impl Editor {
     /// step ends before and after it.
     pub(crate) fn execute(&mut self, kind: EditKind, stops: (bool, bool), changes: Vec<Change>) {
         if stops.0 {
-            self.model.push_undo_stop();
+            self.undo_stop();
         }
         self.apply_changes(changes);
         if stops.1 {
-            self.model.push_undo_stop();
+            self.undo_stop();
         }
         self.last_edit = kind;
     }
@@ -186,16 +187,73 @@ impl Editor {
         let old = self.buffer().clone();
         let pushed = self
             .model
-            .push_edits(Some(before), edits, |_| Some(after.to_vec()));
+            .push_edits(Some(before.clone()), edits, |_| Some(after.to_vec()));
         if let Ok(pushed) = pushed {
+            self.record(ModelOp::Edits {
+                before: Some(before),
+                edits: edits.to_vec(),
+                after: Some(after.to_vec()),
+            });
             self.auto_whitespace.clear();
             self.set_cursors_after_edit(after);
-            self.view.text_changed(self.model.buffer(), &pushed.edits);
-            self.folds_text_changed(&old, &pushed.edits);
-            self.sticky_text_changed();
-            self.syntax_edited(&pushed.edits);
-            self.find_text_changed(&old, &pushed.edits);
-            self.reveal_folded_cursors();
+            self.text_changed(&old, &pushed.edits);
+        }
+    }
+
+    /// The rows, folds, scopes, syntax and find follow a change of the text.
+    fn text_changed(&mut self, old: &TextBuffer, edits: &[AppliedEdit]) {
+        self.view.text_changed(self.model.buffer(), edits);
+        self.folds_text_changed(old, edits);
+        self.sticky_text_changed();
+        self.syntax_edited(edits);
+        self.find_text_changed(old, edits);
+        self.reveal_folded_cursors();
+    }
+
+    /// Makes a change a twin made. The cursors stay with their text.
+    pub(crate) fn replay(&mut self, op: ModelOp) {
+        match op {
+            ModelOp::Edits {
+                before,
+                edits,
+                after,
+            } => {
+                let old = self.buffer().clone();
+                let mut next = old.clone();
+                let Ok(applied) = next.apply_edits(&edits) else {
+                    return;
+                };
+                let moved = Moved::new(&old, &next, &edits, &applied);
+                let mine: Vec<Selection> = self
+                    .selections()
+                    .iter()
+                    .map(|selection| moved.follow(*selection))
+                    .collect();
+                if let Ok(pushed) = self.model.push_edits(before, &edits, |_| after) {
+                    self.auto_whitespace.clear();
+                    self.last_edit = EditKind::Other;
+                    self.set_cursors_after_edit(&mine);
+                    self.text_changed(&old, &pushed.edits);
+                }
+            }
+            ModelOp::Eol(eol) => {
+                let old = self.buffer().clone();
+                if self.model.push_eol(eol) {
+                    self.syntax_reset();
+                    self.find_text_changed(&old, &[]);
+                }
+            }
+            ModelOp::UndoStop => self.model.push_undo_stop(),
+            ModelOp::Undo => {
+                let old = self.buffer().clone();
+                let outcome = self.model.undo();
+                self.after_undo(&old, outcome, false);
+            }
+            ModelOp::Redo => {
+                let old = self.buffer().clone();
+                let outcome = self.model.redo();
+                self.after_undo(&old, outcome, false);
+            }
         }
     }
 
@@ -233,11 +291,11 @@ impl Editor {
                 _ => moved.keep(*selection, After::Keep),
             })
             .collect();
-        self.model.push_undo_stop();
+        self.undo_stop();
         self.find_quiet = true;
         self.push(before, &edits, &after);
         self.find_quiet = false;
-        self.model.push_undo_stop();
+        self.undo_stop();
         self.last_edit = EditKind::Other;
     }
 
@@ -245,6 +303,7 @@ impl Editor {
     pub fn set_eol(&mut self, eol: Eol) {
         let old = self.buffer().clone();
         if self.model.push_eol(eol) {
+            self.record(ModelOp::Eol(eol));
             self.syntax_reset();
             self.find_text_changed(&old, &[]);
         }
@@ -254,22 +313,44 @@ impl Editor {
     pub fn undo(&mut self) {
         let old = self.buffer().clone();
         let outcome = self.model.undo();
-        self.after_undo(&old, outcome);
+        if outcome.is_some() {
+            self.record(ModelOp::Undo);
+        }
+        self.after_undo(&old, outcome, true);
     }
 
     /// `redo`
     pub fn redo(&mut self) {
         let old = self.buffer().clone();
         let outcome = self.model.redo();
-        self.after_undo(&old, outcome);
+        if outcome.is_some() {
+            self.record(ModelOp::Redo);
+        }
+        self.after_undo(&old, outcome, true);
     }
 
-    fn after_undo(&mut self, old: &TextBuffer, outcome: Option<buffer::UndoOutcome>) {
+    /// `own`: this editor undid, and its cursors go where the step says. A twin's cursors stay
+    /// with their text, as VS Code gives the undone selections only to the editor with the focus.
+    fn after_undo(&mut self, old: &TextBuffer, outcome: Option<buffer::UndoOutcome>, own: bool) {
         let Some(outcome) = outcome else { return };
         self.auto_whitespace.clear();
         self.last_edit = EditKind::Other;
-        // Only a change of the line endings has no cursors.
-        let selections = outcome.selections.unwrap_or_else(|| self.selections());
+        let selections = match outcome.selections.clone() {
+            Some(selections) if own => selections,
+            // Only a change of the line endings has no cursors.
+            _ if own || outcome.eol_changed => self.selections(),
+            _ => self.followed(old, &outcome.edits),
+        };
+        let selections: Vec<Selection> = selections
+            .iter()
+            .map(|selection| {
+                let buffer = self.model.buffer();
+                Selection::new(
+                    buffer.clamp_position(selection.anchor),
+                    buffer.clamp_position(selection.head),
+                )
+            })
+            .collect();
         self.set_cursors_after_edit(&selections);
         if outcome.eol_changed {
             // The step's edits may count other line endings than the text has now.
@@ -285,6 +366,24 @@ impl Editor {
             self.find_text_changed(old, &outcome.edits);
         }
         self.reveal_folded_cursors();
+    }
+
+    /// The cursors moved with the text of edits that were made.
+    fn followed(&self, old: &TextBuffer, applied: &[AppliedEdit]) -> Vec<Selection> {
+        let mut pairs: Vec<(Edit, AppliedEdit)> = applied
+            .iter()
+            .map(|edit| {
+                let plain = Edit::new(edit.old_range, edit.change.new_text.as_str());
+                (plain, edit.clone())
+            })
+            .collect();
+        pairs.sort_by_key(|(edit, _)| (edit.range.end, edit.range.start));
+        let (edits, applied): (Vec<Edit>, Vec<AppliedEdit>) = pairs.into_iter().unzip();
+        let moved = Moved::new(old, self.buffer(), &edits, &applied);
+        self.selections()
+            .iter()
+            .map(|selection| moved.follow(*selection))
+            .collect()
     }
 
     /// Removes indentation that Enter or Tab added, where nothing was typed after it and all

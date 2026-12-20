@@ -20,16 +20,17 @@
 //! over the explorer or it has the keyboard: 16 px icons with 2 px around them, 4 px apart, 8 px
 //! from the right (`paneview.css`).
 
-mod dnd;
+pub(crate) mod dnd;
 mod edit;
 mod exclude;
 mod find;
 mod menu;
 mod names;
 mod nesting;
-mod operations;
+pub(crate) mod open_editors;
+pub(crate) mod operations;
 mod selection;
-mod sort;
+pub(crate) mod sort;
 mod tree;
 mod undo;
 
@@ -155,6 +156,32 @@ pub enum ExplorerEvent {
     Moved { from: PathBuf, to: PathBuf },
     /// The explorer deleted these files and folders.
     Deleted(Vec<PathBuf>),
+    /// A row of the Open Editors view was clicked, or chosen with the keyboard.
+    OpenEditor {
+        group: crate::editors::part::GroupId,
+        doc: crate::editors::part::DocId,
+        focus_editor: bool,
+    },
+    /// The close action of a row of the Open Editors view, or a middle-click on it.
+    CloseEditor {
+        group: crate::editors::part::GroupId,
+        doc: crate::editors::part::DocId,
+    },
+    /// The unpin action of a pinned row of the Open Editors view.
+    UnpinEditor {
+        group: crate::editors::part::GroupId,
+        doc: crate::editors::part::DocId,
+    },
+    /// The close action of a group's row of the Open Editors view.
+    CloseGroup(crate::editors::part::GroupId),
+    /// A right-click on a row of the Open Editors view: the tab's menu.
+    EditorMenu {
+        group: crate::editors::part::GroupId,
+        doc: crate::editors::part::DocId,
+        position: gpui::Point<gpui::Pixels>,
+    },
+    /// An action of the Open Editors view's header runs this command.
+    Run(&'static str),
     /// A right-click asks for this menu where the mouse is.
     ContextMenu {
         position: gpui::Point<gpui::Pixels>,
@@ -225,6 +252,8 @@ impl Options {
 
 pub struct Explorer {
     backend: Arc<dyn Backend>,
+    /// The Open Editors view above the folder.
+    open_editors: open_editors::OpenEditors,
     /// The workspace folder; `None` without one.
     tree: Option<Tree>,
     options: Options,
@@ -254,8 +283,8 @@ pub struct Explorer {
     edit: Option<edit::NameEdit>,
     /// What Cut or Copy took.
     clipboard: Option<operations::Clipboard>,
-    /// The open file, when it has unsaved changes.
-    unsaved: Option<PathBuf>,
+    /// The open files that have unsaved changes.
+    unsaved: Vec<PathBuf>,
     /// What the open context menu's commands work on.
     menu_target: Option<Vec<PathBuf>>,
     /// The folder dragged rows would go into, and the wait before it opens.
@@ -284,6 +313,7 @@ impl Explorer {
     pub fn new(backend: Arc<dyn Backend>, cx: &mut Context<Self>) -> Explorer {
         Explorer {
             backend,
+            open_editors: open_editors::OpenEditors::new(cx.focus_handle()),
             tree: None,
             options: Options::new(&Settings::default()),
             listing: HashSet::new(),
@@ -299,7 +329,7 @@ impl Explorer {
             drag: None,
             edit: None,
             clipboard: None,
-            unsaved: None,
+            unsaved: Vec::new(),
             menu_target: None,
             drop_target: None,
             auto_expand: None,
@@ -331,6 +361,8 @@ impl Explorer {
 
     /// Follows the settings: the order, what is hidden, nesting and compact folders.
     pub fn set_settings(&mut self, settings: &Settings, cx: &mut Context<Self>) {
+        self.open_editors.visible = settings.explorer.open_editors_visible;
+        self.open_editors.min_visible = settings.explorer.open_editors_min_visible;
         let git_ignore_on = settings.explorer.exclude_git_ignore && !self.options.git_ignore;
         let options = Options::new(settings);
         let watch_again = options.watcher_exclude != self.options.watcher_exclude;
@@ -467,9 +499,9 @@ impl Explorer {
             .unwrap_or_default()
     }
 
-    /// The open file has unsaved changes, or not: deleting it asks about them.
-    pub fn set_unsaved(&mut self, path: Option<&Path>) {
-        self.unsaved = path.map(Path::to_owned);
+    /// The open files that have unsaved changes: deleting them asks about them.
+    pub fn set_unsaved(&mut self, paths: Vec<PathBuf>) {
+        self.unsaved = paths;
     }
 
     /// The file in the editor is shown, selected and scrolled to, as `explorer.autoReveal` says.
@@ -493,6 +525,21 @@ impl Explorer {
             if self.options.reveal_scrolls {
                 self.pending_reveal = Some(path.to_owned());
             }
+        }
+        self.reveal_pending();
+        self.list_wanted(cx);
+        cx.notify();
+    }
+
+    /// `revealInExplorer`: the file is shown, selected and scrolled to, whatever
+    /// `explorer.autoReveal` says.
+    pub fn reveal_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some(tree) = &mut self.tree
+            && relative_to(tree.root(), path).is_some()
+        {
+            tree.reveal(path);
+            self.selection.set(path);
+            self.pending_reveal = Some(path.to_owned());
         }
         self.reveal_pending();
         self.list_wanted(cx);
@@ -623,8 +670,9 @@ impl Explorer {
         .detach();
     }
 
-    /// A click: Ctrl adds the row to the selection or takes it away, Shift selects from the
-    /// anchor; a plain click selects the row and opens it, keeping the keyboard here.
+    /// A press: Ctrl adds the row to the selection or takes it away, Shift selects from the
+    /// anchor; a plain press selects the row. It opens on the click, when the button comes up
+    /// over it again, as VS Code's list (`onMouseClick`): a row dragged away opens nothing.
     fn click(
         &mut self,
         row: &Row,
@@ -642,7 +690,6 @@ impl Explorer {
             self.selection.select_range(&self.paths(), &row.path);
         } else {
             self.selection.set(&row.path);
-            self.open(row, false, cx);
         }
         cx.notify();
     }
@@ -1096,6 +1143,7 @@ impl Render for Explorer {
             .text_color(rgba(colors.side_bar_section_fg))
             .child(SharedString::from(name.to_uppercase()))
             .children(actions);
+        let open_editors = self.render_open_editors(window, cx);
         let welcome = self.tree.is_none().then(|| {
             let button = div()
                 .id("explorer-open-folder")
@@ -1310,10 +1358,19 @@ impl Render for Explorer {
                         explorer.open_menu(Some(menu_path.clone()), event.position, window, cx);
                     }),
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
+                .on_mouse_down(MouseButton::Left, {
+                    let row = row.clone();
                     cx.listener(move |explorer, event: &gpui::MouseDownEvent, window, cx| {
                         explorer.click(&row, event.modifiers, window, cx);
+                    })
+                })
+                .on_click(
+                    cx.listener(move |explorer, event: &gpui::ClickEvent, _, cx| {
+                        let modifiers = event.modifiers();
+                        let plain = !modifiers.control && !modifiers.shift;
+                        if plain && !explorer.editing(&row) {
+                            explorer.open(&row, false, cx);
+                        }
                     }),
                 )
         });
@@ -1473,6 +1530,7 @@ impl Render for Explorer {
                 }),
             )
             .child(title)
+            .children(open_editors)
             .child(header)
             .children(welcome)
             .children(list)

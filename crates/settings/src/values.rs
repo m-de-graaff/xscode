@@ -10,6 +10,7 @@ use editor::{
 };
 use serde_json::{Map, Value};
 
+use crate::editors::EditorPartOptions;
 use crate::explorer::{self, ExplorerOptions, GlobMap};
 use crate::json;
 use crate::workbench::WorkbenchOptions;
@@ -31,6 +32,8 @@ pub struct Settings {
     /// `workbench.sideBar.location`, `workbench.panel.*`, `workbench.activityBar.location` and
     /// `workbench.statusBar.visible`.
     pub workbench: WorkbenchOptions,
+    /// `workbench.editor.*`: the editor groups and their tabs.
+    pub editors: EditorPartOptions,
     /// `explorer.*`.
     pub explorer: ExplorerOptions,
     /// `files.exclude`: what the explorer hides.
@@ -48,6 +51,7 @@ impl Default for Settings {
             color_theme: "XSCode".to_owned(),
             icon_theme: Some("xscode-lucide".to_owned()),
             workbench: WorkbenchOptions::default(),
+            editors: EditorPartOptions::default(),
             explorer: ExplorerOptions::default(),
             files_exclude: explorer::default_files_exclude(),
             watcher_exclude: explorer::default_watcher_exclude(),
@@ -143,7 +147,10 @@ impl Settings {
             }
             return;
         }
-        if self.workbench.set(name, value) || self.explorer.set(name, value) {
+        if self.workbench.set(name, value)
+            || self.editors.set(name, value)
+            || self.explorer.set(name, value)
+        {
             return;
         }
         let editor = &mut self.editor;

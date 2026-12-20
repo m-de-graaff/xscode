@@ -8,7 +8,7 @@ use crate::text_buffer::TextBuffer;
 use crate::text_change::TextChange;
 
 /// A change of the line ending of every line.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct EolChange {
     pub(crate) before: Eol,
     pub(crate) after: Eol,
@@ -17,7 +17,7 @@ pub(crate) struct EolChange {
 }
 
 /// Everything one undo takes back: one or more edits, and possibly a change of line ending.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct UndoStep {
     /// The edits merged into one, in text order. They come before `eol`.
     pub(crate) changes: Vec<TextChange>,
@@ -30,7 +30,7 @@ pub(crate) struct UndoStep {
     pub(crate) open: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct UndoStack {
     past: Vec<UndoStep>,
     future: Vec<UndoStep>,

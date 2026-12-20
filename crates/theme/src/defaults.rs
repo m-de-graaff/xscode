@@ -602,6 +602,69 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         ],
     ),
     ("tab.activeBorder", [Unset; 4]),
+    ("tab.hoverBackground", [Unset; 4]),
+    (
+        "tab.activeModifiedBorder",
+        [
+            Hex(0x3399ccff),
+            Hex(0x33aaeeff),
+            Unset,
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
+        "badge.background",
+        [
+            Hex(0x4d4d4dff),
+            Hex(0xc4c4c4ff),
+            Hex(0x000000ff),
+            Hex(0x0f4a85ff),
+        ],
+    ),
+    (
+        "badge.foreground",
+        [
+            Hex(0xffffffff),
+            Hex(0x333333ff),
+            Hex(0xffffffff),
+            Hex(0xffffffff),
+        ],
+    ),
+    (
+        "tab.dragAndDropBorder",
+        [
+            Ref("tab.activeForeground"),
+            Ref("tab.activeForeground"),
+            Ref("contrastActiveBorder"),
+            Ref("contrastActiveBorder"),
+        ],
+    ),
+    (
+        "editorGroup.dropBackground",
+        [Hex(0x53595d80), Hex(0x2677cb2e), Unset, Hex(0x0f4a8580)],
+    ),
+    (
+        "tab.inactiveModifiedBorder",
+        [
+            Transparent("tab.activeModifiedBorder", 0.5),
+            Transparent("tab.activeModifiedBorder", 0.5),
+            Hex(0xffffffff),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
+        "tab.inactiveBackground",
+        [Hex(0x2d2d2dff), Hex(0xecececff), Unset, Unset],
+    ),
+    (
+        "tab.inactiveForeground",
+        [
+            Transparent("tab.activeForeground", 0.5),
+            Transparent("tab.activeForeground", 0.7),
+            Hex(0xffffffff),
+            Hex(0x292929ff),
+        ],
+    ),
     (
         "tab.activeBorderTop",
         [Unset, Unset, Unset, Hex(0xb5200dff)],

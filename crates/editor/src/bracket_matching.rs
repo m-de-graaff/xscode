@@ -109,9 +109,9 @@ impl Editor {
         if edits.is_empty() {
             return;
         }
-        self.model.push_undo_stop();
+        self.undo_stop();
         self.edit(&edits);
-        self.model.push_undo_stop();
+        self.undo_stop();
     }
 
     /// The pairs to highlight, with `editor.matchBrackets`: the pair at each cursor, or with

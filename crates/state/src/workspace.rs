@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 
+use crate::editors::{EditorsState, Resource};
+
 /// The id of a folder opened as the workspace: 32 hex digits.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WorkspaceId(String);
@@ -86,7 +88,8 @@ pub struct FindState {
 
 /// What is kept for a workspace: the explorer's open folders, relative to the workspace folder
 /// with `/` between their parts, and how far it was scrolled (VS Code's
-/// `workbench.explorer.treeViewState`); find's options; the file that was open.
+/// `workbench.explorer.treeViewState`); find's options; the editor groups and their tabs. Before
+/// tabs, only the file that was open was kept.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkspaceState {
@@ -94,6 +97,17 @@ pub struct WorkspaceState {
     pub scroll_top: f32,
     pub open_file: Option<PathBuf>,
     pub find: FindState,
+    pub editors: Option<EditorsState>,
+}
+
+impl WorkspaceState {
+    /// The editors, or one with the file that was open when only that was kept.
+    pub fn editors_or_open_file(&self) -> Option<EditorsState> {
+        self.editors.clone().or_else(|| {
+            let file = self.open_file.clone()?;
+            Some(EditorsState::single(Resource::File(file)))
+        })
+    }
 }
 
 #[cfg(test)]
@@ -158,6 +172,7 @@ mod tests {
                 regex: true,
                 preserve_case: true,
             },
+            editors: None,
         };
         store.save_workspace(&a, &state).unwrap();
         assert_eq!(store.load_workspace(&a).unwrap(), state);

@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use crate::editors::OpenEditorsSortOrder;
+
 /// What a glob pattern of `files.exclude` and the like does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExcludeRule {
@@ -218,6 +220,12 @@ pub struct ExplorerOptions {
     /// Hides what the `.gitignore` files ignore.
     pub exclude_git_ignore: bool,
     pub file_nesting: FileNesting,
+    /// `explorer.openEditors.visible`: the most rows the Open Editors view shows before it
+    /// scrolls. At least 1.
+    pub open_editors_visible: usize,
+    /// `explorer.openEditors.minVisible`: the rows it has at least.
+    pub open_editors_min_visible: usize,
+    pub open_editors_sort_order: OpenEditorsSortOrder,
 }
 
 impl Default for ExplorerOptions {
@@ -239,6 +247,9 @@ impl Default for ExplorerOptions {
             copy_path_separator: PathSeparator::Auto,
             exclude_git_ignore: false,
             file_nesting: FileNesting::default(),
+            open_editors_visible: 9,
+            open_editors_min_visible: 0,
+            open_editors_sort_order: OpenEditorsSortOrder::EditorOrder,
         }
     }
 }
@@ -256,6 +267,21 @@ impl ExplorerOptions {
                 _ => {}
             },
             "explorer.autoRevealExclude" => self.auto_reveal_exclude.merge(value),
+            "explorer.openEditors.visible" => {
+                let rows = value.as_u64().filter(|rows| *rows >= 1);
+                set(
+                    &mut self.open_editors_visible,
+                    rows.map(|rows| rows as usize),
+                );
+            }
+            "explorer.openEditors.minVisible" => {
+                let rows = value.as_u64().map(|rows| rows as usize);
+                set(&mut self.open_editors_min_visible, rows);
+            }
+            "explorer.openEditors.sortOrder" => set(
+                &mut self.open_editors_sort_order,
+                text.and_then(OpenEditorsSortOrder::parse),
+            ),
             "explorer.enableDragAndDrop" => set(&mut self.enable_drag_and_drop, flag),
             "explorer.confirmDragAndDrop" => set(&mut self.confirm_drag_and_drop, flag),
             "explorer.confirmDelete" => set(&mut self.confirm_delete, flag),

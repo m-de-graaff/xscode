@@ -2,6 +2,7 @@
 //! Reads text, not files: the caller finds and reads those.
 
 mod chord;
+mod editors;
 mod explorer;
 mod json;
 mod keybindings;
@@ -11,6 +12,11 @@ mod when;
 mod workbench;
 
 pub use chord::{Chord, parse_chords};
+pub use editors::{
+    DoubleClickTab, EditorPartOptions, LabelFormat, NavigationScope, OpenEditorsSortOrder,
+    OpenPositioning, PinnedTabSizing, PreventPinnedClose, ScrollbarSizing, ShowTabs, SideBySide,
+    SplitSizing, TabActionLocation, TabSizing, UntitledLabelFormat,
+};
 pub use explorer::{
     AutoReveal, ExcludeRule, ExplorerOptions, FileNesting, GlobMap, IncrementalNaming,
     Lexicographic, PathSeparator, SortOrder, UndoConfirm,

@@ -13,10 +13,11 @@ use gpui::{
     Point, WeakEntity, Window,
 };
 use settings::HotExit;
-use state::{Backups, FindState, WorkspaceId, WorkspaceState};
+use state::{Backups, EditorsState, FindState, WorkspaceId, WorkspaceState};
 
 use crate::context_menu::{ContextMenu, MenuEntry, MenuEvent};
 use crate::editor_view::EditorView;
+use crate::editors::part::DocId;
 use crate::explorer::path_label;
 use crate::files::{auto_save, may_discard};
 use crate::shell::Shell;
@@ -72,8 +73,8 @@ impl Shell {
     }
 
     /// At the start: the folder from the command line, or else, without a file either, the folder
-    /// that was open last. Then the file, the newest backup of the folder, or the file that was
-    /// open in it.
+    /// that was open last. Then the file, or the editors and backups of the folder, or of the
+    /// window without a folder.
     pub fn start_up(
         &mut self,
         folder: Option<PathBuf>,
@@ -87,24 +88,24 @@ impl Shell {
             folder.is_dir().then_some(folder)
         };
         let folder = folder.or_else(|| if file.is_none() { last() } else { None });
-        let reopen = match folder {
+        let kept = match folder {
             Some(folder) => self.use_folder(Some(folder), window, cx),
-            None => None,
+            None => self.empty_window_editors(),
         };
-        self.open_or_restore(file, reopen, window, cx);
+        self.open_or_restore(file, kept, window, cx);
     }
 
     /// Makes `folder` the workspace, or none, now: what was kept of the folder before is saved,
     /// the editor is closed, and the folder's settings, backups, explorer and find options take
-    /// over. Returns the file that was open in the new folder.
+    /// over. Returns the editors that were open in the new folder.
     pub fn use_folder(
         &mut self,
         folder: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<PathBuf> {
+    ) -> Option<EditorsState> {
         self.save_workspace_state(cx);
-        self.document = None;
+        self.forget_editors();
         self.workspace = folder.and_then(|folder| {
             let id = WorkspaceId::for_folder(&folder)?;
             Some(Workspace {
@@ -145,21 +146,42 @@ impl Shell {
         self.update_title(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
-        kept.open_file
+        match &self.workspace {
+            Some(_) => kept.editors_or_open_file(),
+            None => self.empty_window_editors(),
+        }
     }
 
-    /// Keeps what is kept of the workspace: the explorer's open folders, the open file and find's
-    /// options. Done when the folder changes, the window closes and the app quits.
+    /// The editors kept of the window without a folder.
+    fn empty_window_editors(&self) -> Option<EditorsState> {
+        let store = self.store.as_ref()?;
+        store.load_empty_window().unwrap_or_else(|err| {
+            eprintln!("could not read the editors of the window: {err}");
+            None
+        })
+    }
+
+    /// Keeps what is kept of the workspace: the explorer's open folders, the editors and find's
+    /// options. Done when the folder changes, the window closes and the app quits. Without a
+    /// folder, the editors are kept for the window.
     pub fn save_workspace_state(&mut self, cx: &mut Context<Self>) {
         self.keep_find_options(cx);
-        let (Some(workspace), Some(store)) = (&self.workspace, &self.store) else {
+        let editors = self.editors_state(cx);
+        let Some(store) = &self.store else {
+            return;
+        };
+        let Some(workspace) = &self.workspace else {
+            if let Err(err) = store.save_empty_window(editors.as_ref()) {
+                eprintln!("could not keep the editors of the window: {err}");
+            }
             return;
         };
         let state = WorkspaceState {
             expanded: self.explorer.read(cx).expanded_relative(),
             scroll_top: self.explorer.read(cx).scroll_top(),
-            open_file: self.document.as_ref().and_then(|doc| doc.path.clone()),
+            open_file: self.active_doc().and_then(|doc| doc.path.clone()),
             find: workspace.find,
+            editors,
         };
         if let Err(err) = store.save_workspace(&workspace.id, &state) {
             eprintln!("could not keep what is open in the folder: {err}");
@@ -168,10 +190,13 @@ impl Shell {
 
     /// Takes find's options from the editor, to keep them for the folder.
     pub fn keep_find_options(&mut self, cx: &Context<Self>) {
-        let (Some(workspace), Some(doc)) = (&mut self.workspace, &self.document) else {
+        let Some(view) = self.active_view() else {
             return;
         };
-        let find = doc.view.read(cx).editor.find_state();
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let find = view.read(cx).editor.find_state();
         workspace.find = FindState {
             match_case: find.match_case,
             whole_word: find.whole_word,
@@ -234,52 +259,75 @@ pub async fn open_folder(
     cx: &mut AsyncWindowContext,
 ) {
     let back_up = shell.read_with(cx, |shell, _| {
-        shell.workspace.is_some()
+        let back_up = shell.workspace.is_some()
             && shell.backups.is_some()
-            && shell.settings.files.hot_exit == HotExit::OnExitAndWindowClose
+            && shell.settings.files.hot_exit == HotExit::OnExitAndWindowClose;
+        let all: Vec<DocId> = shell.documents.iter().map(|doc| doc.id).collect();
+        (back_up, all)
     });
-    let Ok(back_up) = back_up else { return };
+    let Ok((back_up, all)) = back_up else { return };
     let go_on = if back_up {
         auto_save::back_up_for_exit(shell, cx).await
     } else {
-        may_discard(shell, cx).await
+        may_discard(shell, &all, cx).await
     };
     if !go_on {
         return;
     }
     let _ = shell.update_in(cx, |shell, window, cx| {
-        let reopen = shell.use_folder(folder, window, cx);
-        shell.open_or_restore(None, reopen, window, cx);
+        let kept = shell.use_folder(folder, window, cx);
+        shell.open_or_restore(None, kept, window, cx);
     });
 }
 
+/// What a context menu belongs to: where its items run, and what has the keyboard after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuOwner {
+    Explorer,
+    /// A tab, or the actions beside the tabs: the items work on the editor or the group the
+    /// menu was opened on (`editors.menu_editor`), and the editor has the keyboard after them.
+    Editors,
+}
+
 impl Shell {
-    /// Opens a context menu; a picked item runs in the explorer, which has the keyboard again.
+    /// Opens a context menu; a picked item runs where the menu belongs, which has the keyboard
+    /// again.
     pub fn show_context_menu(
         &mut self,
         entries: Vec<MenuEntry>,
         position: Point<Pixels>,
+        owner: MenuOwner,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let menu = cx.new(|cx| ContextMenu::new(entries, position, window, cx));
-        let subscription = cx.subscribe_in(&menu, window, |shell, _, event, window, cx| {
+        let subscription = cx.subscribe_in(&menu, window, move |shell, _, event, window, cx| {
             shell.context_menu = None;
             let explorer = shell.explorer.clone();
-            match event {
-                MenuEvent::Picked(command) => {
+            match (owner, event) {
+                (MenuOwner::Explorer, MenuEvent::Picked(command)) => {
                     window.focus(&explorer.focus_handle(cx), cx);
                     let ran = explorer.update(cx, |explorer, cx| explorer.run(command, window, cx));
                     if !ran {
                         shell.run(command, window, cx);
                     }
                 }
-                MenuEvent::Dismissed { refocus } => {
+                (MenuOwner::Explorer, MenuEvent::Dismissed { refocus }) => {
                     if *refocus {
                         window.focus(&explorer.focus_handle(cx), cx);
                     }
                 }
+                (MenuOwner::Editors, MenuEvent::Picked(command)) => {
+                    shell.focus_active_editor(window, cx);
+                    shell.run(command, window, cx);
+                }
+                (MenuOwner::Editors, MenuEvent::Dismissed { refocus }) => {
+                    if *refocus {
+                        shell.focus_active_editor(window, cx);
+                    }
+                }
             }
+            shell.editors.menu_editor = None;
             explorer.update(cx, |explorer, _| explorer.menu_closed());
             cx.notify();
         });
@@ -289,7 +337,7 @@ impl Shell {
 
     /// `revealFileInOS` away from the explorer, and `revealActiveFileInWindows`: the open file.
     pub fn reveal_open_file(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(path) = self.document.as_ref().and_then(|doc| doc.path.clone()) {
+        if let Some(path) = self.command_doc().and_then(|doc| doc.path.clone()) {
             cx.reveal_path(&path);
         }
     }
@@ -305,7 +353,7 @@ impl Shell {
     }
 
     fn copy_open_path(&self, relative: bool, cx: &mut Context<Self>) {
-        let Some(path) = self.document.as_ref().and_then(|doc| doc.path.clone()) else {
+        let Some(path) = self.command_doc().and_then(|doc| doc.path.clone()) else {
             return;
         };
         let explorer = &self.settings.explorer;
@@ -420,7 +468,7 @@ mod tests {
         let (shell, cx) = start(cx, &setup, None, None);
         shell.read_with(cx, |shell, _| {
             assert_eq!(shell.workspace.as_ref().unwrap().folder, folder);
-            assert_eq!(shell.document.as_ref().unwrap().path, Some(readme.clone()));
+            assert_eq!(shell.active_doc().unwrap().path, Some(readme.clone()));
         });
         // The folders that were open, open again.
         assert!(cx.debug_bounds("explorer-row-lib.rs").is_some());
@@ -436,7 +484,7 @@ mod tests {
         cx.run_until_parked();
         shell.read_with(cx, |shell, _| {
             assert!(shell.workspace.is_none());
-            assert!(shell.document.is_none());
+            assert!(shell.active_doc().is_none());
             let store = shell.store.as_ref().unwrap();
             assert_eq!(store.load_last_folder().unwrap(), None);
         });
@@ -493,7 +541,7 @@ mod tests {
         });
         cx.run_until_parked();
         shell.read_with(cx, |shell, cx| {
-            let doc = shell.document.as_ref().unwrap();
+            let doc = shell.active_doc().unwrap();
             assert_eq!(doc.view.read(cx).editor.buffer().text(), "xreadme");
         });
     }
@@ -558,7 +606,7 @@ mod tests {
             format!("\u{25cf} notes.txt - {name} - xscode")
         );
         shell.read_with(cx, |shell, _| {
-            let doc = shell.document.as_ref().unwrap();
+            let doc = shell.active_doc().unwrap();
             assert_eq!(doc.path, Some(folder.join("notes.txt")));
             assert_eq!(doc.language_id, "plaintext");
         });
@@ -586,7 +634,7 @@ mod tests {
 
     fn text(shell: &Entity<Shell>, cx: &VisualTestContext) -> String {
         shell.read_with(cx, |shell, cx| {
-            let doc = shell.document.as_ref().unwrap();
+            let doc = shell.active_doc().unwrap();
             doc.view.read(cx).editor.buffer().text()
         })
     }
@@ -624,16 +672,14 @@ mod tests {
         let (shell, readme, cx) = watching(cx, &setup);
         fs::remove_file(&readme).unwrap();
         crate::explorer::tests::until(cx, |cx| {
-            shell.read_with(cx, |shell, _| shell.document.as_ref().unwrap().deleted)
+            shell.read_with(cx, |shell, _| shell.active_doc().unwrap().deleted)
         });
         assert_eq!(text(&shell, cx), "readme");
-        assert!(cx.debug_bounds("tab-name").is_some());
+        assert!(cx.debug_bounds("tab-name-README.md").is_some());
         cx.update(|window, cx| shell.update(cx, |shell, cx| shell.save_file(window, cx)));
         cx.run_until_parked();
         assert_eq!(fs::read_to_string(&readme).unwrap(), "readme");
-        shell.read_with(cx, |shell, _| {
-            assert!(!shell.document.as_ref().unwrap().deleted)
-        });
+        shell.read_with(cx, |shell, _| assert!(!shell.active_doc().unwrap().deleted));
     }
 
     #[gpui::test]
@@ -644,9 +690,7 @@ mod tests {
         fs::remove_file(&readme).unwrap();
         fs::write(&readme, "saved").unwrap();
         crate::explorer::tests::until(cx, |cx| text(&shell, cx) == "saved");
-        shell.read_with(cx, |shell, _| {
-            assert!(!shell.document.as_ref().unwrap().deleted)
-        });
+        shell.read_with(cx, |shell, _| assert!(!shell.active_doc().unwrap().deleted));
     }
 
     #[gpui::test]
@@ -669,7 +713,7 @@ mod tests {
         cx.run_until_parked();
         assert!(!cx.has_pending_prompt());
         assert!(!readme.exists());
-        shell.read_with(cx, |shell, _| assert!(shell.document.is_none()));
+        shell.read_with(cx, |shell, _| assert!(shell.active_doc().is_none()));
         assert!(!title(&shell, cx).contains("README"));
     }
 
@@ -837,7 +881,7 @@ mod tests {
         });
         cx.run_until_parked();
         shell.read_with(cx, |shell, cx| {
-            let doc = shell.document.as_ref().unwrap();
+            let doc = shell.active_doc().unwrap();
             assert!(doc.view.read(cx).editor.find_state().match_case);
         });
     }
@@ -869,8 +913,8 @@ mod tests {
             });
         });
         cx.run_until_parked();
-        cx.simulate_prompt_answer("Don't Save");
-        cx.run_until_parked();
+        // The file outside keeps its changes in its tab.
+        assert!(!cx.has_pending_prompt());
         cx.simulate_input("y");
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(2));
@@ -879,5 +923,6 @@ mod tests {
             fs::read_to_string(folder.join("README.md")).unwrap(),
             "yreadme"
         );
+        assert_eq!(fs::read_to_string(&file).unwrap(), "notes");
     }
 }

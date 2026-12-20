@@ -42,14 +42,14 @@ fn write(dir: &TempDir, name: &str, text: &str) {
 
 fn options(shell: &Entity<Shell>, cx: &VisualTestContext) -> EditorOptions {
     shell.read_with(cx, |shell, cx| {
-        let doc = shell.document.as_ref().unwrap();
+        let doc = shell.active_doc().unwrap();
         doc.view.read(cx).editor.options().clone()
     })
 }
 
 fn text(shell: &Entity<Shell>, cx: &VisualTestContext) -> String {
     shell.read_with(cx, |shell, cx| {
-        let doc = shell.document.as_ref().unwrap();
+        let doc = shell.active_doc().unwrap();
         doc.view.read(cx).editor.buffer().text()
     })
 }
@@ -88,7 +88,7 @@ fn a_saved_settings_file_works_at_once(cx: &mut TestAppContext) {
     let line_height = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
         shell.read_with(cx, |shell, cx| {
-            let view = shell.document.as_ref().unwrap().view.read(cx);
+            let view = shell.active_doc().unwrap().view.read(cx);
             view.font.as_ref().unwrap().line_height
         })
     };
@@ -290,7 +290,7 @@ fn settings_with_a_mistake_or_unsaved_changes_are_not_written(cx: &mut TestAppCo
         r#"{ "editor.tabSize": 2 }"#
     );
     write(&dir, SETTINGS, "{ \"a\": ");
-    shell.update(cx, |shell, _| shell.document = None);
+    shell.update(cx, |shell, _| shell.forget_editors());
     run(&shell, "editor.action.toggleStickyScroll", cx);
     let (message, _) = cx.pending_prompt().unwrap();
     assert!(
@@ -311,8 +311,6 @@ fn toggling_with_the_settings_file_open_changes_it_there(cx: &mut TestAppContext
     let expected = "{\n    \"editor.tabSize\": 2,\n    \"editor.stickyScroll.enabled\": false\n}";
     assert_eq!(text(&shell, cx), expected);
     assert_eq!(fs::read_to_string(path(&dir, SETTINGS)).unwrap(), expected);
-    assert!(!shell.read_with(cx, |shell, cx| {
-        shell.document.as_ref().unwrap().is_dirty(cx)
-    }));
+    assert!(!shell.read_with(cx, |shell, cx| { shell.active_doc().unwrap().is_dirty(cx) }));
     assert!(!options(&shell, cx).sticky_scroll.enabled);
 }
