@@ -160,6 +160,7 @@ impl Shell {
             scroll_top: self.explorer.read(cx).scroll_top(),
             open_file: self.document.as_ref().and_then(|doc| doc.path.clone()),
             find: workspace.find,
+            editors: None,
         };
         if let Err(err) = store.save_workspace(&workspace.id, &state) {
             eprintln!("could not keep what is open in the folder: {err}");

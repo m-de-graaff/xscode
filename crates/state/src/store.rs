@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableError};
 
+use crate::editors::EditorsState;
 use crate::layout::LayoutState;
 use crate::window::WindowState;
 use crate::workspace::{WorkspaceId, WorkspaceState};
@@ -21,6 +22,8 @@ const MAIN_WINDOW: &str = "window.main";
 const LAYOUT: &str = "workbench.layout";
 /// The folder that was open when the app last closed.
 const LAST_FOLDER: &str = "workspace.last";
+/// The editors of the window without a folder.
+const EMPTY_WINDOW: &str = "editors.emptyWindow";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
@@ -108,6 +111,19 @@ impl StateStore {
     pub fn save_last_folder(&self, folder: Option<&Path>) -> Result<(), StateError> {
         let bytes = serde_json::to_vec(&folder)?;
         self.put(LAST_FOLDER, &bytes).map_err(StateError::from)
+    }
+
+    /// The editors of the window without a folder, as they were when it last closed.
+    pub fn load_empty_window(&self) -> Result<Option<EditorsState>, StateError> {
+        Ok(self
+            .get(EMPTY_WINDOW)?
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .flatten())
+    }
+
+    pub fn save_empty_window(&self, editors: Option<&EditorsState>) -> Result<(), StateError> {
+        let bytes = serde_json::to_vec(&editors)?;
+        self.put(EMPTY_WINDOW, &bytes).map_err(StateError::from)
     }
 
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, redb::Error> {

@@ -3,12 +3,16 @@
 //! tested on Linux.
 
 pub mod backup;
+pub mod editors;
 pub mod layout;
 pub mod store;
 pub mod window;
 pub mod workspace;
 
 pub use backup::{BACKUPS_DIR, Backup, Backups, Meta, Resource};
+pub use editors::{
+    EditorState, EditorsState, GroupState, Orientation, SerializedGrid, SerializedNode, ViewState,
+};
 pub use layout::{LayoutState, PanelPosition};
 pub use store::{STATE_FILE, StateError, StateStore, default_user_data_dir};
 pub use window::{
