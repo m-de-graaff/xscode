@@ -9,6 +9,7 @@ pub mod labels;
 pub mod menu;
 pub mod navigation;
 pub mod part;
+pub mod restore;
 
 #[cfg(test)]
 pub(crate) mod tests;

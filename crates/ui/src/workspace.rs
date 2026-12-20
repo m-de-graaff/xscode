@@ -13,7 +13,7 @@ use gpui::{
     Point, WeakEntity, Window,
 };
 use settings::HotExit;
-use state::{Backups, FindState, WorkspaceId, WorkspaceState};
+use state::{Backups, EditorsState, FindState, WorkspaceId, WorkspaceState};
 
 use crate::context_menu::{ContextMenu, MenuEntry, MenuEvent};
 use crate::editor_view::EditorView;
@@ -73,8 +73,8 @@ impl Shell {
     }
 
     /// At the start: the folder from the command line, or else, without a file either, the folder
-    /// that was open last. Then the file, the newest backup of the folder, or the file that was
-    /// open in it.
+    /// that was open last. Then the file, or the editors and backups of the folder, or of the
+    /// window without a folder.
     pub fn start_up(
         &mut self,
         folder: Option<PathBuf>,
@@ -88,22 +88,22 @@ impl Shell {
             folder.is_dir().then_some(folder)
         };
         let folder = folder.or_else(|| if file.is_none() { last() } else { None });
-        let reopen = match folder {
+        let kept = match folder {
             Some(folder) => self.use_folder(Some(folder), window, cx),
-            None => None,
+            None => self.empty_window_editors(),
         };
-        self.open_or_restore(file, reopen, window, cx);
+        self.open_or_restore(file, kept, window, cx);
     }
 
     /// Makes `folder` the workspace, or none, now: what was kept of the folder before is saved,
     /// the editor is closed, and the folder's settings, backups, explorer and find options take
-    /// over. Returns the file that was open in the new folder.
+    /// over. Returns the editors that were open in the new folder.
     pub fn use_folder(
         &mut self,
         folder: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<PathBuf> {
+    ) -> Option<EditorsState> {
         self.save_workspace_state(cx);
         self.forget_editors();
         self.workspace = folder.and_then(|folder| {
@@ -146,14 +146,34 @@ impl Shell {
         self.update_title(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
-        kept.open_file
+        match &self.workspace {
+            Some(_) => kept.editors_or_open_file(),
+            None => self.empty_window_editors(),
+        }
     }
 
-    /// Keeps what is kept of the workspace: the explorer's open folders, the open file and find's
-    /// options. Done when the folder changes, the window closes and the app quits.
+    /// The editors kept of the window without a folder.
+    fn empty_window_editors(&self) -> Option<EditorsState> {
+        let store = self.store.as_ref()?;
+        store.load_empty_window().unwrap_or_else(|err| {
+            eprintln!("could not read the editors of the window: {err}");
+            None
+        })
+    }
+
+    /// Keeps what is kept of the workspace: the explorer's open folders, the editors and find's
+    /// options. Done when the folder changes, the window closes and the app quits. Without a
+    /// folder, the editors are kept for the window.
     pub fn save_workspace_state(&mut self, cx: &mut Context<Self>) {
         self.keep_find_options(cx);
-        let (Some(workspace), Some(store)) = (&self.workspace, &self.store) else {
+        let editors = self.editors_state(cx);
+        let Some(store) = &self.store else {
+            return;
+        };
+        let Some(workspace) = &self.workspace else {
+            if let Err(err) = store.save_empty_window(editors.as_ref()) {
+                eprintln!("could not keep the editors of the window: {err}");
+            }
             return;
         };
         let state = WorkspaceState {
@@ -161,7 +181,7 @@ impl Shell {
             scroll_top: self.explorer.read(cx).scroll_top(),
             open_file: self.active_doc().and_then(|doc| doc.path.clone()),
             find: workspace.find,
-            editors: None,
+            editors,
         };
         if let Err(err) = store.save_workspace(&workspace.id, &state) {
             eprintln!("could not keep what is open in the folder: {err}");
@@ -255,8 +275,8 @@ pub async fn open_folder(
         return;
     }
     let _ = shell.update_in(cx, |shell, window, cx| {
-        let reopen = shell.use_folder(folder, window, cx);
-        shell.open_or_restore(None, reopen, window, cx);
+        let kept = shell.use_folder(folder, window, cx);
+        shell.open_or_restore(None, kept, window, cx);
     });
 }
 

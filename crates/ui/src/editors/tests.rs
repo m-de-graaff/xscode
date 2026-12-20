@@ -1587,3 +1587,141 @@ fn ctrl_shift_t_opens_the_last_closed_editor_where_it_was(cx: &mut TestAppContex
     assert_eq!(tabs(&shell, cx), ["a.txt", "b.txt", "c.rs"]);
     assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
 }
+
+/// The project open again in a new window, without the keymap installed a second time.
+fn start_again<'a>(
+    cx: &'a mut TestAppContext,
+    setup: &Setup,
+) -> (Entity<Shell>, &'a mut VisualTestContext) {
+    // Effects run: the window before is gone, with its hold on the state.
+    cx.update(|_| {});
+    let user = setup.user.path().to_owned();
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let store = Rc::new(StateStore::open(&user).unwrap());
+        let mut shell = Shell::new(Arc::new(backend::LocalBackend), Some(store), window, cx);
+        shell.use_files_in(&user, window, cx);
+        shell.keep_backups_in(&user);
+        shell.start_up(None, None, window, cx);
+        shell
+    });
+    cx.simulate_resize(size(px(1200.0), px(800.0)));
+    cx.run_until_parked();
+    (shell, cx)
+}
+
+fn close_window(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.close_window(window, cx)));
+    cx.run_until_parked();
+}
+
+/// The text of a file, whether it has unsaved changes, and the cursor of its view in a group.
+fn doc_in(
+    shell: &Entity<Shell>,
+    cx: &VisualTestContext,
+    name: &str,
+    group: u32,
+) -> (String, bool, (u32, u32)) {
+    shell.read_with(cx, |shell, cx| {
+        let doc = shell
+            .documents
+            .iter()
+            .find(|doc| doc.name() == name)
+            .unwrap();
+        let view = doc.view_in(group).unwrap().read(cx);
+        let cursor = view.editor.selections()[0].head;
+        (
+            view.editor.buffer().text(),
+            doc.is_dirty(cx),
+            (cursor.line as u32, cursor.column as u32),
+        )
+    })
+}
+
+#[gpui::test]
+fn groups_tabs_and_unsaved_text_come_back_after_a_restart(cx: &mut TestAppContext) {
+    let setup = setup();
+    {
+        let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("ctrl-\\ ctrl-n");
+        cx.simulate_input("hello");
+        cx.simulate_keystrokes("ctrl-1 alt-1");
+        cx.run_until_parked();
+        close_window(&shell, cx);
+        drop(shell);
+    }
+    cx.run_until_parked();
+    let (shell, cx) = start_again(cx, &setup);
+    let ids = groups(&shell, cx);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(group_tabs(&shell, cx, ids[0]), ["a.txt", "b.txt"]);
+    assert_eq!(group_tabs(&shell, cx, ids[1]), ["b.txt", "hello"]);
+    assert_eq!(active_group(&shell, cx), ids[0]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.txt"));
+    // The unsaved text, in both views of b.txt, and the new file with its name.
+    assert_eq!(doc_in(&shell, cx, "b.txt", ids[0]).0, "xbbb");
+    assert!(doc_in(&shell, cx, "b.txt", ids[1]).1);
+    let (text, dirty, _) = doc_in(&shell, cx, "hello", ids[1]);
+    assert_eq!((text.as_str(), dirty), ("hello", true));
+    let untitled = shell.read_with(cx, |shell, _| {
+        let doc = shell
+            .documents
+            .iter()
+            .find(|doc| doc.path.is_none())
+            .unwrap();
+        doc.untitled.clone()
+    });
+    assert_eq!(untitled, "Untitled-1");
+    // One text in two views still.
+    assert_eq!(shell.read_with(cx, |shell, _| shell.documents.len()), 3);
+    let left = bounds(cx, &format!("editor-group-{}", ids[0]));
+    let right = bounds(cx, &format!("editor-group-{}", ids[1]));
+    assert!((left.size.width - right.size.width).abs() <= px(1.0));
+}
+
+#[gpui::test]
+fn cursors_previews_and_pins_come_back(cx: &mut TestAppContext) {
+    let setup = setup();
+    {
+        let (shell, cx) = start(cx, &setup, &["a.txt", "src/c.rs"]);
+        // Pinned, c.rs is the first tab and a.txt the second.
+        cx.simulate_keystrokes("ctrl-k shift-enter alt-2 end");
+        cx.run_until_parked();
+        from_explorer(&shell, cx, setup.path("b.txt"), false);
+        close_window(&shell, cx);
+        drop(shell);
+    }
+    cx.run_until_parked();
+    let (shell, cx) = start_again(cx, &setup);
+    assert_eq!(tabs(&shell, cx), ["c.rs", "a.txt", "b.txt"]);
+    assert_eq!(pinned(&shell, cx), ["c.rs"]);
+    assert_eq!(preview(&shell, cx).as_deref(), Some("b.txt"));
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+    let group = active_group(&shell, cx);
+    assert_eq!(doc_in(&shell, cx, "a.txt", group).2, (1, 4));
+}
+
+#[gpui::test]
+fn every_backup_opens_even_without_the_tabs_kept(cx: &mut TestAppContext) {
+    let setup = setup();
+    {
+        let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+        cx.simulate_input("x");
+        click(cx, "tab-a.txt");
+        cx.simulate_input("y");
+        cx.executor().advance_clock(Duration::from_secs(3));
+        cx.run_until_parked();
+        // The window goes without keeping anything, as when the app crashes.
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        drop(shell);
+    }
+    cx.run_until_parked();
+    let (shell, cx) = start_again(cx, &setup);
+    let mut open = tabs(&shell, cx);
+    open.sort();
+    assert_eq!(open, ["a.txt", "b.txt"]);
+    let group = active_group(&shell, cx);
+    assert_eq!(doc_in(&shell, cx, "a.txt", group).0, "yaaa");
+    assert_eq!(doc_in(&shell, cx, "b.txt", group).0, "xbbb");
+}

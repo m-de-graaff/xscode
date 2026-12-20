@@ -11,7 +11,7 @@ use buffer::TextBuffer;
 use encoding::Encoding;
 use gpui::{AsyncWindowContext, Context, WeakEntity, Window, prelude::*};
 use settings::{AutoSave, HotExit};
-use state::{Backup, Backups, Meta, Resource};
+use state::{Backup, Backups, EditorsState, Meta, Resource};
 
 use super::{Document, Loaded, ask, name, open, write};
 use crate::editors::part::DocId;
@@ -27,7 +27,7 @@ pub const BACKUP_DELAY_LONG: Duration = Duration::from_millis(2000);
 
 impl Document {
     /// What the backup of this text is of.
-    pub(super) fn resource(&self) -> Resource {
+    pub(crate) fn resource(&self) -> Resource {
         match &self.path {
             Some(path) => Resource::File(path.clone()),
             None => Resource::Untitled(self.untitled.clone()),
@@ -78,38 +78,33 @@ impl Shell {
     }
 
     /// Whether unsaved text is kept when the window closes, without asking.
-    pub(super) fn hot_exit(&self) -> bool {
+    pub(crate) fn hot_exit(&self) -> bool {
         self.settings.files.hot_exit != HotExit::Off && self.backups.is_some()
     }
 
-    /// Shows the newest backup, or the one of `file`. Without one, opens `file`, or else
-    /// `reopen`, the file that was open in the folder, if it is still there.
+    /// Opens `file`, with the text of its backup if it has one. Without a file, restores the
+    /// editors that were `kept`, and every backup.
     pub fn open_or_restore(
         &mut self,
         file: Option<PathBuf>,
-        reopen: Option<PathBuf>,
+        kept: Option<EditorsState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(file) = file else {
+            self.start(window, cx, async move |shell, cx| {
+                crate::editors::restore::restore(&shell, kept, cx).await;
+            });
+            return;
+        };
         let Some(backups) = self.backups.clone() else {
-            if let Some(file) = file {
-                self.open(file, window, cx);
-            } else if let Some(file) = reopen {
-                self.start(window, cx, async move |shell, cx| {
-                    reopen_if_there(&shell, file, cx).await;
-                });
-            }
+            self.open(file, window, cx);
             return;
         };
         self.start(window, cx, async move |shell, cx| {
-            let wanted = file.clone().map(Resource::File);
+            let wanted = Resource::File(file.clone());
             let found = cx
-                .background_spawn(async move {
-                    match wanted {
-                        Some(resource) => backups.read_of(&resource),
-                        None => backups.list().into_iter().next(),
-                    }
-                })
+                .background_spawn(async move { backups.read_of(&wanted) })
                 .await;
             match found {
                 Some(backup) => {
@@ -118,13 +113,7 @@ impl Shell {
                         shell.show_backup(backup, window, cx);
                     });
                 }
-                None => {
-                    if let Some(file) = file {
-                        open(&shell, file, true, cx).await;
-                    } else if let Some(file) = reopen {
-                        reopen_if_there(&shell, file, cx).await;
-                    }
-                }
+                None => open(&shell, file, true, cx).await,
             }
         });
     }
@@ -132,6 +121,20 @@ impl Shell {
     /// Shows the text of a backup, unsaved. A file is not read: if it changed since, saving says
     /// so, as in VS Code.
     fn show_backup(&mut self, backup: Backup, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_find_options(cx);
+        let id = self.backup_document(backup, window, cx);
+        let focus_editor = std::mem::replace(&mut self.editor_takes_focus, true);
+        self.add_editor(id, focus_editor, window, cx);
+        self.update_title(window, cx);
+    }
+
+    /// A file open in the window with the text of a backup, in no tab yet.
+    pub(crate) fn backup_document(
+        &mut self,
+        backup: Backup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> DocId {
         let Backup {
             resource,
             meta,
@@ -166,9 +169,9 @@ impl Shell {
             Resource::Untitled(name) => Some(name.clone()),
             Resource::File(_) => None,
         };
-        let view = self.show(path, loaded, window, cx);
-        let version = view.read(cx).editor.alternative_version();
-        if let Some(doc) = self.documents.last_mut() {
+        let id = self.new_document(path, loaded, window, cx);
+        if let Some(doc) = self.doc_mut(id) {
+            let version = doc.view.read(cx).editor.alternative_version();
             if let Some(name) = untitled {
                 doc.untitled = name;
             }
@@ -177,7 +180,7 @@ impl Shell {
             doc.seen_version = version;
             doc.backed_up = Some((resource, version));
         }
-        self.update_title(window, cx);
+        id
     }
 
     /// The editor changed: maybe its text. Starts the timers of auto-save and of the backup
@@ -415,20 +418,6 @@ async fn save_quietly(shell: &WeakEntity<Shell>, id: DocId, cx: &mut AsyncWindow
             }
             cx.notify();
         });
-    }
-}
-
-/// Opens the file that was open in the folder, unless it is gone.
-async fn reopen_if_there(shell: &WeakEntity<Shell>, file: PathBuf, cx: &mut AsyncWindowContext) {
-    let Ok(stat) = shell.read_with(cx, |shell, _| shell.backend.stat(&file)) else {
-        return;
-    };
-    if cx
-        .background_spawn(stat)
-        .await
-        .is_ok_and(|stat| !stat.is_folder)
-    {
-        open(shell, file, false, cx).await;
     }
 }
 

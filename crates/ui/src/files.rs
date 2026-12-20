@@ -88,7 +88,7 @@ pub(crate) struct ViewSubscriptions {
 }
 
 /// The text of a file, ready to show.
-struct Loaded {
+pub(crate) struct Loaded {
     buffer: TextBuffer,
     encoding: Encoding,
     exact: bool,
@@ -430,6 +430,21 @@ impl Shell {
     ) -> Entity<EditorView> {
         // The options of the editor that goes stay with the folder.
         self.keep_find_options(cx);
+        let id = self.new_document(path, loaded, window, cx);
+        let view = self.documents[self.documents.len() - 1].view.clone();
+        let focus_editor = std::mem::replace(&mut self.editor_takes_focus, true);
+        self.add_editor(id, focus_editor, window, cx);
+        view
+    }
+
+    /// A file open in the window, in no tab yet.
+    pub(crate) fn new_document(
+        &mut self,
+        path: Option<PathBuf>,
+        loaded: Loaded,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> DocId {
         let id = self.next_doc;
         self.next_doc += 1;
         let untitled = if path.is_none() {
@@ -438,11 +453,8 @@ impl Shell {
             String::new()
         };
         let doc = self.document(id, path, untitled, loaded, window, cx);
-        let view = doc.view.clone();
         self.documents.push(doc);
-        let focus_editor = std::mem::replace(&mut self.editor_takes_focus, true);
-        self.add_editor(id, focus_editor, window, cx);
-        view
+        id
     }
 
     /// Shows the file again in its tab, as it was read now.
@@ -631,7 +643,7 @@ pub async fn open(
 }
 
 /// Reads and decodes a file in the background. The error is for the user.
-async fn load(
+pub(crate) async fn load(
     shell: &WeakEntity<Shell>,
     path: &Path,
     create: bool,

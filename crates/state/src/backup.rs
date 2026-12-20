@@ -24,7 +24,7 @@ const MAIN_WINDOW: &str = "main";
 const PREAMBLE_MAX_LENGTH: usize = 10_000;
 
 /// What a backup is of.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Resource {
     /// A file, by its absolute path.
     File(PathBuf),

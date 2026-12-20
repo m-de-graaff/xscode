@@ -32,7 +32,7 @@ pub struct EditorGroup {
 }
 
 impl EditorGroup {
-    fn new(id: GroupId, options: ModelOptions) -> Self {
+    pub(crate) fn new(id: GroupId, options: ModelOptions) -> Self {
         Self {
             id,
             model: GroupModel::new(options),
@@ -78,6 +78,40 @@ impl EditorPart {
             menu_editor: None,
             history: super::navigation::History::default(),
         }
+    }
+
+    /// The options every group's tabs follow.
+    pub(crate) fn model_options(&self) -> ModelOptions {
+        self.options
+    }
+
+    /// The groups as they were kept: the grid, the groups in it, the active one and the order
+    /// of use. A group the grid lacks is left out.
+    pub(crate) fn set_groups(
+        &mut self,
+        grid: Grid,
+        groups: Vec<EditorGroup>,
+        active: GroupId,
+        mru: &[GroupId],
+    ) {
+        let ids = grid.groups();
+        self.groups = groups
+            .into_iter()
+            .filter(|group| ids.contains(&group.id))
+            .collect();
+        self.grid = grid;
+        self.next_group = ids.iter().max().map_or(0, |max| max + 1);
+        self.mru = mru.iter().copied().filter(|id| ids.contains(id)).collect();
+        for id in &ids {
+            if !self.mru.contains(id) {
+                self.mru.push(*id);
+            }
+        }
+        self.active_group = if ids.contains(&active) {
+            active
+        } else {
+            self.mru[0]
+        };
     }
 
     pub fn active(&self) -> &EditorGroup {
@@ -581,22 +615,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(doc) = self.doc(id) else {
+        if self.doc(id).is_none() {
             return;
-        };
-        if doc.view_in(group).is_none() {
-            let (editor, language) = doc
-                .view
-                .update(cx, |view, _| (view.editor.twin(), view.editor.language()));
-            let (view, subscriptions) = self.new_view(id, editor, language, window, cx);
-            if let Some(doc) = self.doc_mut(id) {
-                doc.twins.push(Twin {
-                    group,
-                    view,
-                    subscriptions,
-                });
-            }
         }
+        self.add_twin(group, id, window, cx);
         if let Some(group) = self.editors.group_mut(group) {
             let options = OpenOptions {
                 pinned,
@@ -604,6 +626,33 @@ impl Shell {
                 ..OpenOptions::default()
             };
             group.model.open(id, options);
+        }
+    }
+
+    /// A view of its own of a file's text in a group, unless the group has one.
+    pub(crate) fn add_twin(
+        &mut self,
+        group: GroupId,
+        id: DocId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.doc(id) else {
+            return;
+        };
+        if doc.view_in(group).is_some() {
+            return;
+        }
+        let (editor, language) = doc
+            .view
+            .update(cx, |view, _| (view.editor.twin(), view.editor.language()));
+        let (view, subscriptions) = self.new_view(id, editor, language, window, cx);
+        if let Some(doc) = self.doc_mut(id) {
+            doc.twins.push(Twin {
+                group,
+                view,
+                subscriptions,
+            });
         }
     }
 
