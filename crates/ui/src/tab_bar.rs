@@ -1,35 +1,53 @@
-//! The tab bar above the editor: a tab per file of the group, each with its icon, its name and a dot
-//! while it has unsaved changes; a click shows the file. Sizes from VS Code 1.150.0's
+//! The tab bar above the editor: a tab per file of the group, each with its icon, its name, where
+//! the file is when another tab has the same name, and a close button that is a dot while the
+//! file has unsaved changes. A press shows the file, a middle click closes it. Tabs that do not fit
+//! scroll, or wrap with `workbench.editor.wrapTabs`. Sizes from VS Code 1.150.0's
 //! `src/vs/workbench/browser/parts/editor/media/multieditortabscontrol.css` (`.tab` 35 px high,
-//! 10 px before the icon, at least 120 px wide; `.tab-actions` 28 px) and
-//! `src/vs/base/browser/ui/iconLabel/iconlabel.css` (16 px icons, 6 px after them).
+//! 10 px before the icon, 120 px wide at least when it fits its label, 80 px when it shrinks,
+//! `tabSizingFixedMinWidth` to `tabSizingFixedMaxWidth` when fixed; `.tab-actions` 28 px with a
+//! 16 px icon) and `src/vs/base/browser/ui/iconLabel/iconlabel.css` (16 px icons, 6 px after
+//! them; the description 0.7 opaque, 0.9 em, 6 px after the name).
 
 use std::path::Path;
 
-use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgba};
+use gpui::{
+    Context, IntoElement, MouseButton, ScrollHandle, Window, div, prelude::*, px, rgba, svg,
+};
+use settings::{EditorPartOptions, ShowTabs, TabActionLocation, TabSizing};
 use theme::ItemKind;
 
 use crate::colors::Colors;
+use crate::editors::labels::TabLabel;
 use crate::editors::part::DocId;
 use crate::file_icons;
+use crate::icons;
 use crate::shell::Shell;
 
 pub const TAB_BAR_HEIGHT: f32 = 35.0;
 const TAB_PADDING_LEFT: f32 = 10.0;
-const TAB_MIN_WIDTH: f32 = 120.0;
+/// With the close button on the left, or with tabs that shrink or are fixed.
+const TAB_PADDING_SMALL: f32 = 5.0;
+const TAB_FIT_MIN_WIDTH: f32 = 120.0;
+const TAB_SHRINK_MIN_WIDTH: f32 = 80.0;
 const ICON_GAP: f32 = 6.0;
 const ACTIONS_WIDTH: f32 = 28.0;
+const ACTION_ICON: f32 = 16.0;
+const ACTION_PADDING: f32 = 2.0;
 /// The dot of codicon `close-dirty`.
 const DIRTY_DOT: f32 = 8.0;
 const FONT_SIZE: f32 = 13.0;
+const DESCRIPTION_FONT_SIZE: f32 = FONT_SIZE * 0.9;
+const DESCRIPTION_GAP: f32 = 6.0;
+const DESCRIPTION_OPACITY: f32 = 0.7;
+/// The border over an unsaved tab with `highlightModifiedTabs`.
+const MODIFIED_BORDER: f32 = 2.0;
 
 /// What a tab shows of its file.
 pub struct TabInfo<'a> {
     pub id: DocId,
     /// The path, or only the name of a file that was never saved.
     pub path: &'a Path,
-    /// What the tab reads.
-    pub label: String,
+    pub label: TabLabel,
     pub active: bool,
     pub dirty: bool,
     /// VS Code's language id of the file.
@@ -39,79 +57,172 @@ pub struct TabInfo<'a> {
     pub deleted: bool,
 }
 
+impl TabInfo<'_> {
+    /// What tests find the tab by: its name, and its description when it has one.
+    fn key(&self) -> String {
+        if self.label.description.is_empty() {
+            self.label.name.clone()
+        } else {
+            format!("{}-{}", self.label.name, self.label.description)
+        }
+    }
+}
+
+/// Where the mouse is over the tabs.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TabHover {
+    pub tab: Option<DocId>,
+    /// Over the tab's close button.
+    pub action: Option<DocId>,
+}
+
+pub struct TabBar<'a> {
+    pub tabs: Vec<TabInfo<'a>>,
+    pub options: &'a EditorPartOptions,
+    pub hover: TabHover,
+    pub scroll: &'a ScrollHandle,
+}
+
 pub fn tab_bar(
-    tabs: Vec<TabInfo>,
+    bar: TabBar,
     colors: &Colors,
     window: &Window,
     cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
+) -> Option<impl IntoElement + use<>> {
+    let options = bar.options;
+    let tabs: Vec<TabInfo> = match options.show_tabs {
+        ShowTabs::None => return None,
+        ShowTabs::Single => bar.tabs.into_iter().filter(|tab| tab.active).collect(),
+        ShowTabs::Multiple => bar.tabs,
+    };
+    if tabs.is_empty() {
+        return None;
+    }
+    let wrap = options.wrap_tabs && options.show_tabs == ShowTabs::Multiple;
     let tabs: Vec<_> = tabs
         .into_iter()
-        .map(|info| tab(info, colors, window, cx))
+        .map(|info| tab(info, options, bar.hover, colors, window, cx))
         .collect();
-    div()
-        .debug_selector(|| "tab-bar".into())
-        .relative()
-        .flex_none()
-        .w_full()
-        .h(px(TAB_BAR_HEIGHT))
+    let row = div()
+        .id("tabs")
         .flex()
         .flex_row()
-        .bg(rgba(colors.tabs_bg))
-        // Under the tabs: the active tab joins the editor.
-        .child(line(colors.tabs_border).bottom_0())
-        .children(tabs)
+        .w_full()
+        .when(wrap, |row| row.flex_wrap())
+        .when(!wrap, |row| {
+            row.h(px(TAB_BAR_HEIGHT))
+                .overflow_x_scroll()
+                .track_scroll(bar.scroll)
+        })
+        .children(tabs);
+    Some(
+        div()
+            .debug_selector(|| "tab-bar".into())
+            .relative()
+            .flex_none()
+            .w_full()
+            .when(!wrap, |bar| bar.h(px(TAB_BAR_HEIGHT)))
+            .bg(rgba(colors.tabs_bg))
+            // Under the tabs: the active tab joins the editor.
+            .child(line(colors.tabs_border).bottom_0())
+            .child(row),
+    )
 }
 
 fn tab(
     tab: TabInfo,
+    options: &EditorPartOptions,
+    hover: TabHover,
     colors: &Colors,
     window: &Window,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let label = tab.label.clone();
-    let item = file_icons::describe(tab.path, ItemKind::File, false, Some(tab.language_id));
-    let icon_name = format!("tab-icon-{label}");
-    let icon = file_icons::icon(&item, window, cx).map(|icon| {
-        div()
-            .debug_selector(move || icon_name)
-            .flex_none()
-            .mr(px(ICON_GAP))
-            .child(icon)
-    });
+    let key = tab.key();
+    let id = tab.id;
+    let hovered = hover.tab == Some(id);
     let (bg, fg) = if tab.active {
         (colors.tab_active_bg, colors.tab_active_fg)
+    } else if hovered && colors.tab_hover_bg & 0xff != 0 {
+        (colors.tab_hover_bg, colors.tab_inactive_fg)
     } else {
         (colors.tab_inactive_bg, colors.tab_inactive_fg)
     };
-    let dirty_name = format!("tab-dirty-{label}");
-    let actions = div()
-        .flex_none()
-        .w(px(ACTIONS_WIDTH))
-        .h_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(tab.dirty, |actions| {
-            actions.child(
-                div()
-                    .debug_selector(move || dirty_name)
-                    .size(px(DIRTY_DOT))
-                    .rounded_full()
-                    .bg(rgba(fg)),
-            )
+    let icon = options
+        .show_icons
+        .then(|| {
+            let item = file_icons::describe(tab.path, ItemKind::File, false, Some(tab.language_id));
+            file_icons::icon(&item, window, cx)
+        })
+        .flatten()
+        .map(|icon| {
+            let name = format!("tab-icon-{key}");
+            div()
+                .debug_selector(move || name)
+                .flex_none()
+                .mr(px(ICON_GAP))
+                .child(icon)
         });
-    let id = tab.id;
-    let tab_name = format!("tab-{label}");
-    let name_name = format!("tab-name-{label}");
-    div()
-        .id(gpui::ElementId::Integer(id))
+    let close_left = options.tab_action_location == TabActionLocation::Left;
+    let actions = actions(&tab, &key, options, hover, fg, colors, cx);
+    let description = (!tab.label.description.is_empty()).then(|| {
+        let name = format!("tab-description-{key}");
+        div()
+            .debug_selector(move || name)
+            .flex_none()
+            .ml(px(DESCRIPTION_GAP))
+            .text_size(px(DESCRIPTION_FONT_SIZE))
+            .opacity(DESCRIPTION_OPACITY)
+            .child(tab.label.description.clone())
+    });
+    let name_name = format!("tab-name-{key}");
+    let name = div()
+        .debug_selector(move || name_name)
+        .flex_none()
+        .when(tab.deleted, |name| {
+            name.line_through()
+                .when(colors.list_error_fg & 0xff != 0, |name| {
+                    name.text_color(rgba(colors.list_error_fg))
+                })
+        })
+        .child(tab.label.name.clone());
+    let label = div()
+        .flex()
+        .flex_row()
+        .items_baseline()
+        .flex_1()
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(name)
+        .children(description);
+    let padding_left = if close_left || options.tab_sizing != TabSizing::Fit {
+        TAB_PADDING_SMALL
+    } else {
+        TAB_PADDING_LEFT
+    };
+    let modified = (tab.dirty && options.highlight_modified_tabs).then(|| {
+        let name = format!("tab-modified-{key}");
+        let color = if tab.active {
+            colors.tab_active_modified_border
+        } else {
+            colors.tab_inactive_modified_border
+        };
+        div()
+            .debug_selector(move || name)
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h(px(MODIFIED_BORDER))
+            .when(color & 0xff != 0, |line| line.bg(rgba(color)))
+    });
+    let tab_name = format!("tab-{key}");
+    let element = div()
+        .id(gpui::ElementId::Integer(id << 1))
         .debug_selector(move || tab_name)
         .relative()
-        .flex_none()
-        .min_w(px(TAB_MIN_WIDTH))
-        .h_full()
-        .pl(px(TAB_PADDING_LEFT))
+        .h(px(TAB_BAR_HEIGHT))
+        .pl(px(padding_left))
         .flex()
         .flex_row()
         .items_center()
@@ -120,29 +231,122 @@ fn tab(
         .text_size(px(FONT_SIZE))
         .border_r_1()
         .border_color(rgba(colors.tab_border))
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.activate_editor(id, true, window, cx);
+        .on_hover(cx.listener(move |shell, hovered: &bool, _, cx| {
+            shell.hover_tab(id, *hovered, cx);
         }))
-        .children(icon)
-        .child(
-            div()
-                .debug_selector(move || name_name)
-                .flex_1()
-                .whitespace_nowrap()
-                .when(tab.deleted, |name| {
-                    name.line_through()
-                        .when(colors.list_error_fg & 0xff != 0, |name| {
-                            name.text_color(rgba(colors.list_error_fg))
-                        })
-                })
-                .child(label),
+        // VS Code shows the file when the button goes down, and closes it on a middle click.
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |shell, _, window, cx| {
+                shell.activate_editor(id, true, window, cx);
+                // The window would take the keyboard back.
+                cx.stop_propagation();
+            }),
         )
-        .child(actions)
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |shell, _, window, cx| {
+                shell.close_documents(vec![id], window, cx);
+            }),
+        );
+    let element = match options.tab_sizing {
+        TabSizing::Fit => element.flex_none().min_w(px(TAB_FIT_MIN_WIDTH)),
+        TabSizing::Shrink => element
+            .flex_shrink(1.0)
+            .flex_basis(gpui::Length::Auto)
+            .min_w(px(TAB_SHRINK_MIN_WIDTH)),
+        TabSizing::Fixed => element
+            .flex_grow(1.0)
+            .flex_shrink(1.0)
+            .flex_basis(px(0.0))
+            .min_w(px(options.tab_sizing_fixed_min_width))
+            .max_w(px(options.tab_sizing_fixed_max_width)),
+    };
+    let element = if close_left {
+        element
+            .children(actions)
+            .children(icon)
+            .child(label)
+            .pr(px(TAB_PADDING_LEFT))
+    } else {
+        element.children(icon).child(label).children(actions)
+    };
+    element
+        .children(modified)
         // Over the active tab, as VS Code draws them: a line at the top and at the bottom.
         .when(tab.active, |tab| {
             tab.child(line(colors.tab_active_border_top).top_0())
                 .child(line(colors.tab_active_border).bottom_0())
         })
+}
+
+/// The close button, or the dot of unsaved changes, in its 28 px. `None` when the tab has none.
+fn actions(
+    tab: &TabInfo,
+    key: &str,
+    options: &EditorPartOptions,
+    hover: TabHover,
+    fg: u32,
+    colors: &Colors,
+    cx: &mut Context<Shell>,
+) -> Option<impl IntoElement + use<>> {
+    let close_visible = options.tab_action_close_visibility;
+    if !close_visible && !tab.dirty {
+        return None;
+    }
+    let id = tab.id;
+    let over_action = hover.action == Some(id);
+    let shown = tab.active || hover.tab == Some(id) || tab.dirty;
+    let hover_bg = colors.toolbar_hover;
+    let content = if tab.dirty && !(over_action && close_visible) {
+        let name = format!("tab-dirty-{key}");
+        Some(
+            div()
+                .debug_selector(move || name)
+                .size(px(DIRTY_DOT))
+                .rounded_full()
+                .bg(rgba(fg))
+                .into_any_element(),
+        )
+    } else if shown {
+        let name = format!("tab-close-{key}");
+        Some(
+            div()
+                .id("tab-close")
+                .debug_selector(move || name)
+                .p(px(ACTION_PADDING))
+                .rounded(px(3.0))
+                .hover(move |style| style.bg(rgba(hover_bg)))
+                // Not a press on the tab.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.close_documents(vec![id], window, cx);
+                }))
+                .child(
+                    svg()
+                        .data(icons::CLOSE.as_bytes())
+                        .size(px(ACTION_ICON))
+                        .text_color(rgba(fg)),
+                )
+                .into_any_element(),
+        )
+    } else {
+        None
+    };
+    Some(
+        div()
+            .id(gpui::ElementId::Integer(id << 1 | 1))
+            .flex_none()
+            .w(px(ACTIONS_WIDTH))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_hover(cx.listener(move |shell, hovered: &bool, _, cx| {
+                shell.hover_tab_action(id, *hovered, cx);
+            }))
+            .children(content),
+    )
 }
 
 /// A line of 1 px across an element, or nothing for a color of 0.

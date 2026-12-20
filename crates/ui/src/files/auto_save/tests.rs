@@ -92,7 +92,7 @@ fn untitled_text_is_not_saved_by_itself(cx: &mut TestAppContext) {
     cx.simulate_input("x");
     wait(cx, Duration::from_secs(5));
     assert!(!cx.has_pending_prompt());
-    shows(&shell, cx, &format!("{DIRTY}Untitled-1"), "x");
+    shows(&shell, cx, &format!("{DIRTY}x"), "x");
 }
 
 #[gpui::test]

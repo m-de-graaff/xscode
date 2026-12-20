@@ -97,7 +97,7 @@ fn a_new_file_asks_for_a_name(cx: &mut TestAppContext) {
     let (dir, _, shell, cx) = open(cx, Some(b"one"));
     cx.simulate_keystrokes("ctrl-n");
     cx.simulate_input("x");
-    shows(&shell, cx, "\u{25cf} Untitled-1", "x");
+    shows(&shell, cx, "\u{25cf} x", "x");
     cx.simulate_keystrokes("ctrl-s");
     let path = dir.path().join("b.txt");
     cx.simulate_new_path_selection(|_| Some(path.clone()));

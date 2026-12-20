@@ -321,3 +321,269 @@ fn close_saved_and_close_all_in_the_group(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(tabs(&shell, cx).is_empty());
 }
+
+/// The user's `settings.json`, before the window starts.
+fn user_settings(setup: &Setup, json: &str) {
+    fs::create_dir_all(setup.user.path().join("User")).unwrap();
+    fs::write(setup.user.path().join("User/settings.json"), json).unwrap();
+}
+
+/// Files `f01.txt` to `fNN.txt`, with names long enough to fill the tab bar.
+fn many_files(setup: &Setup, count: usize) -> Vec<String> {
+    (1..=count)
+        .map(|n| {
+            let name = format!("a-file-with-a-long-name-{n:02}.txt");
+            fs::write(setup.path(&name), "x").unwrap();
+            name
+        })
+        .collect()
+}
+
+fn bounds(cx: &mut VisualTestContext, name: &str) -> gpui::Bounds<gpui::Pixels> {
+    let name: &'static str = Box::leak(name.to_owned().into_boxed_str());
+    cx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("no element {name}"))
+}
+
+fn exists(cx: &mut VisualTestContext, name: &str) -> bool {
+    let name: &'static str = Box::leak(name.to_owned().into_boxed_str());
+    cx.debug_bounds(name).is_some()
+}
+
+#[gpui::test]
+fn the_same_name_in_two_folders_shows_where_each_file_is(cx: &mut TestAppContext) {
+    let setup = setup();
+    for folder in ["src/x", "src/y"] {
+        fs::create_dir_all(setup.path(folder)).unwrap();
+        fs::write(setup.path(&format!("{folder}/mod.rs")), "").unwrap();
+    }
+    let (shell, cx) = start(cx, &setup, &["a.txt", "src/x/mod.rs", "src/y/mod.rs"]);
+    let labels = shell.read_with(cx, |shell, _| shell.tab_descriptions());
+    let expected = [("a.txt", ""), ("mod.rs", "…\\x"), ("mod.rs", "…\\y")];
+    let expected: Vec<(String, String)> = expected
+        .iter()
+        .map(|(name, description)| ((*name).into(), (*description).into()))
+        .collect();
+    assert_eq!(labels, expected);
+    let x = bounds(cx, "tab-description-mod.rs-…\\x");
+    assert!(x.origin.x > bounds(cx, "tab-name-mod.rs-…\\x").origin.x);
+    // A name no other tab has has none.
+    assert!(!exists(cx, "tab-description-a.txt-"));
+}
+
+#[gpui::test]
+fn an_untitled_tab_reads_the_first_words_of_its_text(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &[]);
+    cx.simulate_keystrokes("ctrl-n");
+    cx.run_until_parked();
+    cx.simulate_input("  hello   world");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("more");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["hello world"]);
+    assert!(title(&shell, cx).starts_with("\u{25cf} hello world"));
+    // Its backup keeps the name it was given.
+    let untitled = shell.read_with(cx, |shell, _| shell.active_doc().unwrap().untitled.clone());
+    assert_eq!(untitled, "Untitled-1");
+    // Once the text is gone, so is that name.
+    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["Untitled-1"]);
+}
+
+#[gpui::test]
+fn untitled_label_format_name_keeps_the_number(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(
+        &setup,
+        r#"{ "workbench.editor.untitled.labelFormat": "name" }"#,
+    );
+    let (shell, cx) = start(cx, &setup, &[]);
+    cx.simulate_keystrokes("ctrl-n");
+    cx.simulate_input("hello");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["Untitled-1"]);
+}
+
+#[gpui::test]
+fn the_close_button_closes_its_own_tab(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    // On the active tab it shows; on another one when the mouse is over it.
+    assert!(exists(cx, "tab-close-b.txt"));
+    let a = bounds(cx, "tab-a.txt");
+    cx.simulate_mouse_move(a.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    click(cx, "tab-close-a.txt");
+    assert_eq!(tabs(&shell, cx), ["b.txt"]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+}
+
+#[gpui::test]
+fn a_middle_click_closes_the_tab(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    let a = bounds(cx, "tab-a.txt").center();
+    cx.simulate_mouse_down(a, gpui::MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_up(a, gpui::MouseButton::Middle, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["b.txt"]);
+}
+
+#[gpui::test]
+fn an_unsaved_tab_shows_a_dot_that_turns_into_the_close_button(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (_shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert!(exists(cx, "tab-dirty-b.txt"));
+    assert!(!exists(cx, "tab-close-b.txt"));
+    let dot = bounds(cx, "tab-dirty-b.txt");
+    cx.simulate_mouse_move(dot.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    assert!(exists(cx, "tab-close-b.txt"));
+    assert!(!exists(cx, "tab-dirty-b.txt"));
+}
+
+#[gpui::test]
+fn the_close_button_can_be_left_of_the_name_or_off(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(
+        &setup,
+        r#"{ "workbench.editor.tabActionLocation": "left" }"#,
+    );
+    let (_shell, cx) = start(cx, &setup, &["a.txt"]);
+    assert!(bounds(cx, "tab-close-a.txt").origin.x < bounds(cx, "tab-name-a.txt").origin.x);
+
+    let setup = self::setup();
+    user_settings(
+        &setup,
+        r#"{ "workbench.editor.tabActionCloseVisibility": false }"#,
+    );
+    let mut app = cx.cx.clone();
+    let (_shell, cx) = start(&mut app, &setup, &["a.txt"]);
+    assert!(!exists(cx, "tab-close-a.txt"));
+    // An unsaved file still shows its dot.
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert!(exists(cx, "tab-dirty-a.txt"));
+}
+
+#[gpui::test]
+fn tabs_that_do_not_fit_scroll_to_show_the_active_one(cx: &mut TestAppContext) {
+    let setup = setup();
+    let files = many_files(&setup, 15);
+    let names: Vec<&str> = files.iter().map(String::as_str).collect();
+    let (shell, cx) = start(cx, &setup, &names);
+    let bar = bounds(cx, "tab-bar");
+    let last = bounds(cx, &format!("tab-{}", files[14]));
+    assert!(last.right() <= bar.right() && last.origin.x >= bar.origin.x);
+    assert!(bounds(cx, &format!("tab-{}", files[0])).origin.x < bar.origin.x);
+    // Showing the first file brings its tab back.
+    let first = shell.read_with(cx, |shell, _| {
+        shell.doc_by_path(&setup.path(&files[0])).unwrap()
+    });
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.activate_editor(first, true, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        bounds(cx, &format!("tab-{}", files[0])).origin.x,
+        bar.origin.x
+    );
+    // The wheel scrolls the tabs sideways.
+    let before = bounds(cx, &format!("tab-{}", files[0])).origin.x;
+    cx.simulate_event(gpui::ScrollEvent {
+        position: bar.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-200.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(bounds(cx, &format!("tab-{}", files[0])).origin.x < before);
+}
+
+#[gpui::test]
+fn wrapped_tabs_take_as_many_rows_as_they_need(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(&setup, r#"{ "workbench.editor.wrapTabs": true }"#);
+    let files = many_files(&setup, 15);
+    let names: Vec<&str> = files.iter().map(String::as_str).collect();
+    let (_shell, cx) = start(cx, &setup, &names);
+    let bar = bounds(cx, "tab-bar");
+    assert!(bar.size.height >= px(70.0));
+    assert_eq!(bar.size.height % px(35.0), px(0.0));
+    for file in &files {
+        let tab = bounds(cx, &format!("tab-{file}"));
+        assert!(
+            tab.origin.x >= bar.origin.x && tab.right() <= bar.right(),
+            "{file}"
+        );
+    }
+    assert_eq!(bounds(cx, "editor").origin.y, bar.bottom());
+}
+
+#[gpui::test]
+fn shrinking_tabs_fit_the_bar_and_fixed_ones_are_all_as_wide(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(&setup, r#"{ "workbench.editor.tabSizing": "shrink" }"#);
+    let files = many_files(&setup, 8);
+    let names: Vec<&str> = files.iter().map(String::as_str).collect();
+    let (_shell, cx) = start(cx, &setup, &names);
+    let bar = bounds(cx, "tab-bar");
+    for file in &files {
+        let tab = bounds(cx, &format!("tab-{file}"));
+        assert!(tab.right() <= bar.right(), "{file}");
+        assert!(tab.size.width >= px(80.0), "{file}");
+    }
+
+    let setup = self::setup();
+    user_settings(&setup, r#"{ "workbench.editor.tabSizing": "fixed" }"#);
+    let files = many_files(&setup, 3);
+    let names: Vec<&str> = files.iter().map(String::as_str).collect();
+    let mut app = cx.cx.clone();
+    let (_shell, cx) = start(&mut app, &setup, &names);
+    let widths: Vec<_> = files
+        .iter()
+        .map(|file| bounds(cx, &format!("tab-{file}")).size.width)
+        .collect();
+    assert!(widths.iter().all(|width| *width == widths[0]));
+    assert!(widths[0] >= px(50.0) && widths[0] <= px(160.0));
+}
+
+#[gpui::test]
+fn show_tabs_single_shows_only_the_active_file_and_none_no_bar(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(&setup, r#"{ "workbench.editor.showTabs": "single" }"#);
+    let (_shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    assert!(exists(cx, "tab-bar"));
+    assert!(exists(cx, "tab-b.txt"));
+    assert!(!exists(cx, "tab-a.txt"));
+
+    let setup = self::setup();
+    user_settings(&setup, r#"{ "workbench.editor.showTabs": "none" }"#);
+    let mut app = cx.cx.clone();
+    let (_shell, cx) = start(&mut app, &setup, &["a.txt", "b.txt"]);
+    assert!(!exists(cx, "tab-bar"));
+    assert_eq!(
+        bounds(cx, "editor").origin.y,
+        bounds(cx, "editor-area").origin.y
+    );
+}
+
+#[gpui::test]
+fn highlight_modified_tabs_marks_the_unsaved_ones(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(
+        &setup,
+        r#"{ "workbench.editor.highlightModifiedTabs": true }"#,
+    );
+    let (_shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    assert!(!exists(cx, "tab-modified-b.txt"));
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert!(exists(cx, "tab-modified-b.txt"));
+    assert!(!exists(cx, "tab-modified-a.txt"));
+}

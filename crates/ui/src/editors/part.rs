@@ -4,12 +4,14 @@
 
 use std::path::Path;
 
-use gpui::{Context, Focusable, Window};
-use settings::Settings;
+use gpui::{App, Context, Focusable, Window};
+use settings::{Settings, UntitledLabelFormat};
 
 use super::group_model::{GroupModel, ModelOptions, OpenOptions};
+use super::labels::{LabelInput, TabLabel, first_line_name, tab_labels};
 use crate::files::{Document, may_discard};
 use crate::shell::Shell;
+use crate::tab_bar::TabHover;
 
 /// The id of a file open in the window. A file is open once, whatever shows it.
 pub type DocId = u64;
@@ -75,6 +77,43 @@ impl EditorPart {
     }
 }
 
+/// A tab's file, for its label: the folder it is in, relative to the open folder when it is in it.
+fn label_input(doc: &Document, folder: Option<&Path>) -> LabelInput {
+    let Some(path) = &doc.path else {
+        return LabelInput {
+            name: doc.name(),
+            short: None,
+            medium: None,
+            long: None,
+        };
+    };
+    let parent = path.parent().unwrap_or(path);
+    let long = display(parent);
+    let medium = folder
+        .and_then(|folder| backend::relative(folder, parent))
+        .map_or_else(|| long.clone(), |relative| display(&relative));
+    LabelInput {
+        name: doc.name(),
+        short: Some(
+            parent
+                .file_name()
+                .map_or_else(|| long.clone(), |name| name.to_string_lossy().into_owned()),
+        ),
+        medium: Some(medium),
+        long: Some(long),
+    }
+}
+
+/// A path with the separators of this system, as VS Code's label service shows it.
+fn display(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) {
+        text.replace('/', "\\")
+    } else {
+        text.into_owned()
+    }
+}
+
 /// What the group models take from the settings.
 pub fn model_options(settings: &Settings) -> ModelOptions {
     ModelOptions {
@@ -112,6 +151,86 @@ impl Shell {
             .iter()
             .find(|doc| doc.path.as_deref() == Some(path))
             .map(|doc| doc.id)
+    }
+
+    /// What the active group's tabs read, in order.
+    pub fn group_labels(&self) -> Vec<(DocId, TabLabel)> {
+        let folder = self
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.folder.as_path());
+        let docs: Vec<&Document> = self
+            .editors
+            .active()
+            .model
+            .editors()
+            .iter()
+            .filter_map(|id| self.doc(*id))
+            .collect();
+        let inputs: Vec<LabelInput> = docs.iter().map(|doc| label_input(doc, folder)).collect();
+        let labels = tab_labels(&inputs, self.settings.editors.label_format);
+        docs.iter().map(|doc| doc.id).zip(labels).collect()
+    }
+
+    /// The names and descriptions on the active group's tabs.
+    #[cfg(test)]
+    pub fn tab_descriptions(&self) -> Vec<(String, String)> {
+        self.group_labels()
+            .into_iter()
+            .map(|(_, label)| (label.name, label.description))
+            .collect()
+    }
+
+    /// The mouse came over a tab or left it.
+    pub(crate) fn hover_tab(&mut self, id: DocId, hovered: bool, cx: &mut Context<Self>) {
+        let hover = &mut self.tab_hover;
+        let before = *hover;
+        if hovered {
+            hover.tab = Some(id);
+        } else if hover.tab == Some(id) {
+            *hover = TabHover::default();
+        }
+        if *hover != before {
+            cx.notify();
+        }
+    }
+
+    /// The mouse came over a tab's close button or left it.
+    pub(crate) fn hover_tab_action(&mut self, id: DocId, hovered: bool, cx: &mut Context<Self>) {
+        let hover = &mut self.tab_hover;
+        let before = *hover;
+        if hovered {
+            hover.tab = Some(id);
+            hover.action = Some(id);
+        } else if hover.action == Some(id) {
+            hover.action = None;
+        }
+        if *hover != before {
+            cx.notify();
+        }
+    }
+
+    /// An untitled file is named after the first words of its text, with
+    /// `workbench.editor.untitled.labelFormat` `content`.
+    pub(crate) fn refresh_untitled_name(&mut self, id: DocId, cx: &App) {
+        let by_content =
+            self.settings.editors.untitled_label_format == UntitledLabelFormat::Content;
+        let Some(doc) = self.doc_mut(id) else {
+            return;
+        };
+        doc.content_name = if by_content && doc.path.is_none() {
+            first_line_name(&doc.view.read(cx).editor.buffer().line(1))
+        } else {
+            None
+        };
+    }
+
+    /// The names of all untitled files again, after the settings changed.
+    pub(crate) fn refresh_untitled_names(&mut self, cx: &App) {
+        let ids: Vec<DocId> = self.documents.iter().map(|doc| doc.id).collect();
+        for id in ids {
+            self.refresh_untitled_name(id, cx);
+        }
     }
 
     /// The names on the active group's tabs, in order.

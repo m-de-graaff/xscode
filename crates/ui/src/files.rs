@@ -42,6 +42,8 @@ pub struct Document {
     pub path: Option<PathBuf>,
     /// The name of a file that was never saved, such as `Untitled-1`.
     pub untitled: String,
+    /// What a file that was never saved is called after its first line, when it is.
+    pub content_name: Option<String>,
     /// The language VS Code gives it for icons, from its name and first line when it was shown.
     pub language_id: &'static str,
     encoding: Encoding,
@@ -118,9 +120,13 @@ impl Document {
     }
 
     pub fn name(&self) -> String {
-        self.path
-            .as_deref()
-            .map_or_else(|| self.untitled.clone(), name)
+        match &self.path {
+            Some(path) => name(path),
+            None => self
+                .content_name
+                .clone()
+                .unwrap_or_else(|| self.untitled.clone()),
+        }
     }
 
     /// The path, or for a file that was never saved its name.
@@ -437,6 +443,7 @@ impl Shell {
             id,
             path,
             untitled,
+            content_name: None,
             language_id,
             encoding: loaded.encoding,
             exact: loaded.exact,
@@ -449,6 +456,7 @@ impl Shell {
             auto_save: None,
             backup: None,
             _changes: cx.observe_in(&view, window, move |shell, _, window, cx| {
+                shell.refresh_untitled_name(id, cx);
                 shell.update_title(window, cx);
                 shell.text_changed(id, window, cx);
             }),

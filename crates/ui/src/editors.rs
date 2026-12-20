@@ -2,6 +2,7 @@
 
 pub mod grid;
 pub mod group_model;
+pub mod labels;
 pub mod part;
 
 #[cfg(test)]

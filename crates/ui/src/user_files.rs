@@ -205,6 +205,7 @@ impl Shell {
         let auto_save_on = self.settings.files.auto_save == AutoSave::Off
             && settings.files.auto_save != AutoSave::Off;
         self.settings = settings;
+        self.refresh_untitled_names(cx);
         if auto_save_on {
             self.auto_save_all(window, cx);
         }

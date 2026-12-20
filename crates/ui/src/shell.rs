@@ -28,7 +28,7 @@ use crate::panel::{self, PanelAction};
 use crate::parts;
 use crate::quick_access::{Closing, QuickInput};
 use crate::sashes::SashDrag;
-use crate::tab_bar::{self, TabInfo};
+use crate::tab_bar::{self, TabHover, TabInfo};
 use crate::title_bar;
 use crate::user_files::UserFiles;
 use crate::workspace::Workspace;
@@ -55,6 +55,12 @@ pub struct Shell {
     pub editors: EditorPart,
     /// The id of the next file opened.
     pub next_doc: DocId,
+    /// Where the mouse is over the tabs.
+    pub tab_hover: TabHover,
+    /// The tabs that do not fit, scrolled.
+    pub tabs_scroll: gpui::ScrollHandle,
+    /// The tab the tabs were last scrolled to.
+    tabs_scrolled_to: Option<DocId>,
     pub title: SharedString,
     /// The work that was started last. It waits for what was started before it.
     pub last_work: Option<Task<()>>,
@@ -183,6 +189,9 @@ impl Shell {
             documents: Vec::new(),
             editors: EditorPart::new(ModelOptions::default()),
             next_doc: 0,
+            tab_hover: TabHover::default(),
+            tabs_scroll: gpui::ScrollHandle::new(),
+            tabs_scrolled_to: None,
             title: WINDOW_TITLE.into(),
             last_work: None,
             running: 0,
@@ -312,31 +321,45 @@ impl Render for Shell {
         });
         let editor = parts.editor.map(|part| {
             let active = self.active_doc_id();
-            let paths: Vec<(DocId, std::path::PathBuf)> = self
-                .editors
-                .active()
-                .model
-                .editors()
+            let labels = self.group_labels();
+            if active != self.tabs_scrolled_to {
+                // The active tab comes into view.
+                if let Some(index) = labels.iter().position(|(id, _)| Some(*id) == active) {
+                    self.tabs_scroll.scroll_to_item(index);
+                }
+                self.tabs_scrolled_to = active;
+            }
+            let paths: Vec<std::path::PathBuf> = labels
                 .iter()
-                .filter_map(|id| self.doc(*id))
-                .map(|doc| (doc.id, doc.path_or_name()))
+                .map(|(id, _)| {
+                    self.doc(*id)
+                        .map(Document::path_or_name)
+                        .unwrap_or_default()
+                })
                 .collect();
-            let tabs: Vec<TabInfo> = paths
-                .iter()
-                .filter_map(|(id, path)| {
-                    let doc = self.doc(*id)?;
+            let tabs: Vec<TabInfo> = labels
+                .into_iter()
+                .zip(&paths)
+                .filter_map(|((id, label), path)| {
+                    let doc = self.doc(id)?;
                     Some(TabInfo {
-                        id: *id,
+                        id,
                         path,
-                        label: doc.name(),
-                        active: active == Some(*id),
+                        label,
+                        active: active == Some(id),
                         dirty: doc.is_dirty(cx),
                         language_id: doc.language_id,
                         deleted: doc.deleted,
                     })
                 })
                 .collect();
-            let tab_bar = (!tabs.is_empty()).then(|| tab_bar::tab_bar(tabs, &colors, window, cx));
+            let bar = tab_bar::TabBar {
+                tabs,
+                options: &self.settings.editors,
+                hover: self.tab_hover,
+                scroll: &self.tabs_scroll,
+            };
+            let tab_bar = tab_bar::tab_bar(bar, &colors, window, cx);
             let view = self.active_doc().map(|doc| {
                 div()
                     .flex_1()
@@ -552,12 +575,12 @@ mod tests {
 
         cx.simulate_input("x");
         cx.run_until_parked();
-        assert!(cx.debug_bounds("tab-dirty-Untitled-1").is_some());
+        assert!(cx.debug_bounds("tab-dirty-x").is_some());
 
         // Without file icons, the name starts where the icon was.
         cx.update(|_, cx| crate::file_icons::use_icon_theme(None, None, cx).unwrap());
         cx.run_until_parked();
-        assert!(cx.debug_bounds("tab-icon-Untitled-1").is_none());
+        assert!(cx.debug_bounds("tab-icon-x").is_none());
         drop(shell);
     }
 

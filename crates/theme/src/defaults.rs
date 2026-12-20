@@ -602,6 +602,25 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         ],
     ),
     ("tab.activeBorder", [Unset; 4]),
+    ("tab.hoverBackground", [Unset; 4]),
+    (
+        "tab.activeModifiedBorder",
+        [
+            Hex(0x3399ccff),
+            Hex(0x33aaeeff),
+            Unset,
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
+        "tab.inactiveModifiedBorder",
+        [
+            Transparent("tab.activeModifiedBorder", 0.5),
+            Transparent("tab.activeModifiedBorder", 0.5),
+            Hex(0xffffffff),
+            Ref("contrastBorder"),
+        ],
+    ),
     (
         "tab.inactiveBackground",
         [Hex(0x2d2d2dff), Hex(0xecececff), Unset, Unset],
