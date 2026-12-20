@@ -62,7 +62,7 @@ impl Direction {
     }
 
     /// The way a branch lays out the siblings this way of each other.
-    fn orientation(self) -> Orientation {
+    pub fn orientation(self) -> Orientation {
         match self {
             Direction::Up | Direction::Down => Orientation::Vertical,
             Direction::Left | Direction::Right => Orientation::Horizontal,

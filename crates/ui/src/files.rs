@@ -24,9 +24,10 @@ use syntax::Language;
 
 use crate::WINDOW_TITLE;
 use crate::editor_view::EditorView;
-use crate::editors::part::DocId;
+use crate::editors::part::{DocId, GroupId};
 use crate::file_icons;
 use crate::shell::Shell;
+use editor::Editor;
 
 /// VS Code's names for files that were never saved: `Untitled-1`, `Untitled-2` and so on.
 const UNTITLED: &str = "Untitled-";
@@ -65,8 +66,25 @@ pub struct Document {
     seen_version: u64,
     auto_save: Option<Task<()>>,
     backup: Option<Task<()>>,
-    _changes: Subscription,
-    _focus_out: Subscription,
+    /// The group `view` is in.
+    pub group: GroupId,
+    /// Its views in other groups: the same text, with cursors of their own.
+    pub twins: Vec<Twin>,
+    pub(crate) subscriptions: ViewSubscriptions,
+}
+
+/// A view of an open file in a group other than its first view's.
+pub struct Twin {
+    pub group: GroupId,
+    pub view: Entity<EditorView>,
+    pub(crate) subscriptions: ViewSubscriptions,
+}
+
+/// What the window follows of a view: its changes and its focus.
+pub(crate) struct ViewSubscriptions {
+    pub _changes: Subscription,
+    pub _focus_in: Subscription,
+    pub _focus_out: Subscription,
 }
 
 /// The text of a file, ready to show.
@@ -117,6 +135,33 @@ impl Document {
     pub fn is_dirty(&self, cx: &App) -> bool {
         self.on_disk == Expected::Anything
             || self.view.read(cx).editor.alternative_version() != self.saved_version
+    }
+
+    /// Every view of the file: the first one, then those in other groups.
+    pub fn views(&self) -> impl Iterator<Item = &Entity<EditorView>> {
+        std::iter::once(&self.view).chain(self.twins.iter().map(|twin| &twin.view))
+    }
+
+    /// The file's view in a group.
+    pub fn view_in(&self, group: GroupId) -> Option<&Entity<EditorView>> {
+        if self.group == group {
+            return Some(&self.view);
+        }
+        self.twins
+            .iter()
+            .find(|twin| twin.group == group)
+            .map(|twin| &twin.view)
+    }
+
+    /// The group a view is in.
+    pub fn group_of(&self, view: gpui::EntityId) -> Option<GroupId> {
+        if self.view.entity_id() == view {
+            return Some(self.group);
+        }
+        self.twins
+            .iter()
+            .find(|twin| twin.view.entity_id() == view)
+            .map(|twin| twin.group)
     }
 
     pub fn name(&self) -> String {
@@ -260,8 +305,9 @@ impl Shell {
             let language = Language::for_path(&path);
             doc.language_id = language_id(Some(&path), doc.view.read(cx).editor.buffer());
             doc.path = Some(path);
-            doc.view
-                .update(cx, |view, cx| view.set_language(language, cx));
+            for view in doc.views() {
+                view.update(cx, |view, cx| view.set_language(language, cx));
+            }
             self.back_up_moved(id, window, cx);
         }
         self.editor_changed(window, cx);
@@ -432,16 +478,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Document {
-        let options = self.settings.editor.clone();
         let language = path.as_deref().and_then(Language::for_path);
         let language_id = language_id(path.as_deref(), &loaded.buffer);
-        let view = cx.new(|cx| {
-            let mut view = EditorView::new(loaded.buffer, options, cx);
-            view.set_language(language, cx);
-            view
-        });
-        self.apply_find_options(&view, cx);
-        let focus = view.focus_handle(cx);
+        let editor = Editor::new(loaded.buffer, self.settings.editor.clone());
+        let (view, subscriptions) = self.new_view(id, editor, language, window, cx);
         let version = view.read(cx).editor.alternative_version();
         Document {
             id,
@@ -459,17 +499,67 @@ impl Shell {
             seen_version: version,
             auto_save: None,
             backup: None,
+            group: self.editors.active_group,
+            twins: Vec::new(),
+            subscriptions,
+            view,
+        }
+    }
+
+    /// A view of a file's editor, followed by the window.
+    pub(crate) fn new_view(
+        &mut self,
+        id: DocId,
+        editor: Editor,
+        language: Option<Language>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<EditorView>, ViewSubscriptions) {
+        let view = cx.new(|cx| {
+            let mut view = EditorView::from_editor(editor, cx);
+            view.set_language(language, cx);
+            view
+        });
+        self.apply_find_options(&view, cx);
+        let focus = view.focus_handle(cx);
+        let id_of_view = view.entity_id();
+        let subscriptions = ViewSubscriptions {
             _changes: cx.observe_in(&view, window, move |shell, _, window, cx| {
-                shell.refresh_untitled_name(id, cx);
-                shell.keep_if_dirty(id, cx);
-                shell.update_title(window, cx);
-                shell.text_changed(id, window, cx);
+                shell.view_changed(id, id_of_view, window, cx);
+            }),
+            _focus_in: cx.on_focus_in(&focus, window, move |shell, window, cx| {
+                shell.view_focused(id, id_of_view, window, cx);
             }),
             _focus_out: cx.on_focus_out(&focus, window, move |shell, _, window, cx| {
                 shell.focus_left_editor(id, window, cx);
             }),
-            view,
+        };
+        (view, subscriptions)
+    }
+
+    /// A view changed: the file's other views take its edits, and the window follows.
+    pub(crate) fn view_changed(
+        &mut self,
+        id: DocId,
+        changed: gpui::EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(doc) = self.doc(id) {
+            for view in doc.views() {
+                if view.entity_id() != changed {
+                    view.update(cx, |view, cx| {
+                        if view.editor.sync() {
+                            view.changed(crate::editor_view::Reveal::Nothing, cx);
+                        }
+                    });
+                }
+            }
         }
+        self.refresh_untitled_name(id, cx);
+        self.keep_if_dirty(id, cx);
+        self.update_title(window, cx);
+        self.text_changed(id, window, cx);
     }
 
     /// The editor calls this for every change, and for every blink of the cursor. VS Code's

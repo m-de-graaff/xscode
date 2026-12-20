@@ -27,8 +27,8 @@ impl Shell {
 
     /// Puts the keyboard in the open editor, or in the window when there is none.
     pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = match self.active_doc() {
-            Some(doc) => doc.view.read(cx).focus.clone(),
+        let focus = match self.active_view() {
+            Some(view) => view.read(cx).focus.clone(),
             None => self.focus.clone(),
         };
         window.focus(&focus, cx);

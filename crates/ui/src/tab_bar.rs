@@ -18,7 +18,7 @@ use theme::ItemKind;
 
 use crate::colors::Colors;
 use crate::editors::labels::TabLabel;
-use crate::editors::part::DocId;
+use crate::editors::part::{DocId, GroupId};
 use crate::file_icons;
 use crate::icons;
 use crate::shell::Shell;
@@ -85,6 +85,7 @@ pub struct TabHover {
 }
 
 pub struct TabBar<'a> {
+    pub group: GroupId,
     pub tabs: Vec<TabInfo<'a>>,
     pub options: &'a EditorPartOptions,
     pub hover: TabHover,
@@ -117,9 +118,10 @@ pub fn tab_bar(
     } else {
         (Vec::new(), tabs)
     };
+    let group = bar.group;
     let mut render = |tabs: Vec<TabInfo>| -> Vec<_> {
         tabs.into_iter()
-            .map(|info| tab(info, options, bar.hover, colors, window, cx))
+            .map(|info| tab(group, info, options, bar.hover, colors, window, cx))
             .collect()
     };
     let pinned_row = (!pinned.is_empty()).then(|| {
@@ -143,11 +145,13 @@ pub fn tab_bar(
                 .track_scroll(bar.scroll)
         })
         // A double click beside the tabs opens a new file.
-        .on_click(cx.listener(|shell, event: &gpui::ClickEvent, window, cx| {
-            if event.click_count() == 2 {
-                shell.new_file_from_tab_bar(window, cx);
-            }
-        }))
+        .on_click(
+            cx.listener(move |shell, event: &gpui::ClickEvent, window, cx| {
+                if event.click_count() == 2 {
+                    shell.new_file_from_tab_bar(group, window, cx);
+                }
+            }),
+        )
         .children(others);
     let fixed_height = !wrap;
     Some(
@@ -171,6 +175,7 @@ pub fn tab_bar(
 }
 
 fn tab(
+    group: GroupId,
     tab: TabInfo,
     options: &EditorPartOptions,
     hover: TabHover,
@@ -204,7 +209,7 @@ fn tab(
                 .child(icon)
         });
     let close_left = options.tab_action_location == TabActionLocation::Left;
-    let actions = actions(&tab, &key, options, hover, fg, colors, cx);
+    let actions = actions(group, &tab, &key, options, hover, fg, colors, cx);
     let description = (!tab.label.description.is_empty()).then(|| {
         let name = format!("tab-description-{key}");
         div()
@@ -283,7 +288,7 @@ fn tab(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |shell, _, window, cx| {
-                shell.activate_editor(id, true, window, cx);
+                shell.activate_editor_in(group, id, true, window, cx);
                 // The window would take the keyboard back.
                 cx.stop_propagation();
             }),
@@ -291,7 +296,7 @@ fn tab(
         .on_mouse_down(
             MouseButton::Middle,
             cx.listener(move |shell, _, window, cx| {
-                shell.close_by_mouse(id, window, cx);
+                shell.close_by_mouse(group, id, window, cx);
             }),
         )
         // A double click keeps a preview.
@@ -350,7 +355,9 @@ fn tab(
 }
 
 /// The close button, or the dot of unsaved changes, in its 28 px. `None` when the tab has none.
+#[allow(clippy::too_many_arguments)]
 fn actions(
+    group: GroupId,
     tab: &TabInfo,
     key: &str,
     options: &EditorPartOptions,
@@ -389,7 +396,7 @@ fn actions(
                 .hover(move |style| style.bg(rgba(hover_bg)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.unpin(id, cx);
+                    shell.unpin(group, id, cx);
                     cx.stop_propagation();
                 }))
                 .child(
@@ -412,7 +419,7 @@ fn actions(
                 // Not a press on the tab.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.close_documents(vec![id], window, cx);
+                    shell.close_editors(group, vec![id], window, cx);
                     cx.stop_propagation();
                 }))
                 .child(

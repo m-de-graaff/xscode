@@ -1,15 +1,17 @@
-//! The editor area: the files open in it, and the groups of tabs that show them. Follows VS Code
-//! 1.150.0's `src/vs/workbench/browser/parts/editor/editorPart.ts` and the close commands of
-//! `editorCommands.ts` (MIT, Copyright (c) Microsoft Corporation). One group for now.
+//! The editor area: the files open in it, and the groups of tabs that show them, laid out in a
+//! grid. Follows VS Code 1.150.0's `src/vs/workbench/browser/parts/editor/editorPart.ts` and the
+//! close commands of `editorCommands.ts` (MIT, Copyright (c) Microsoft Corporation).
 
 use std::path::Path;
 
-use gpui::{App, Context, Focusable, Window};
-use settings::{PreventPinnedClose, Settings, UntitledLabelFormat};
+use gpui::{App, Context, Focusable, ScrollHandle, Window};
+use settings::{PreventPinnedClose, Settings, SplitSizing, UntitledLabelFormat};
 
+use super::grid::{Direction, Grid};
 use super::group_model::{GroupModel, ModelOptions, OpenOptions};
 use super::labels::{LabelInput, TabLabel, first_line_name, tab_labels};
-use crate::files::{Document, may_discard};
+use crate::editor_view::EditorView;
+use crate::files::{Document, Twin, may_discard};
 use crate::shell::Shell;
 use crate::tab_bar::TabHover;
 
@@ -23,22 +25,46 @@ pub type GroupId = u32;
 pub struct EditorGroup {
     pub id: GroupId,
     pub model: GroupModel<DocId>,
+    /// Its tabs that do not fit, scrolled.
+    pub scroll: ScrollHandle,
+    /// The tab they were last scrolled to.
+    pub scrolled_to: Option<DocId>,
 }
 
-/// The groups of the editor area, and which has the keyboard.
+impl EditorGroup {
+    fn new(id: GroupId, options: ModelOptions) -> Self {
+        Self {
+            id,
+            model: GroupModel::new(options),
+            scroll: ScrollHandle::new(),
+            scrolled_to: None,
+        }
+    }
+}
+
+/// The groups of the editor area, where they are, and which has the keyboard.
 pub struct EditorPart {
     pub groups: Vec<EditorGroup>,
     pub active_group: GroupId,
+    pub grid: Grid,
+    /// The groups, the one used last first.
+    pub mru: Vec<GroupId>,
+    next_group: GroupId,
+    options: ModelOptions,
+    /// A sash between groups being dragged.
+    pub sash_drag: Option<super::area::GroupSashDrag>,
 }
 
 impl EditorPart {
     pub fn new(options: ModelOptions) -> Self {
         Self {
-            groups: vec![EditorGroup {
-                id: 0,
-                model: GroupModel::new(options),
-            }],
+            groups: vec![EditorGroup::new(0, options)],
             active_group: 0,
+            grid: Grid::new(0),
+            mru: vec![0],
+            next_group: 1,
+            options,
+            sash_drag: None,
         }
     }
 
@@ -48,16 +74,26 @@ impl EditorPart {
     }
 
     pub fn active_mut(&mut self) -> &mut EditorGroup {
+        let active = self.active_group;
         let at = self
             .groups
             .iter()
-            .position(|group| group.id == self.active_group)
+            .position(|group| group.id == active)
             .unwrap_or(0);
         &mut self.groups[at]
     }
 
     pub fn group(&self, id: GroupId) -> Option<&EditorGroup> {
         self.groups.iter().find(|group| group.id == id)
+    }
+
+    pub fn group_mut(&mut self, id: GroupId) -> Option<&mut EditorGroup> {
+        self.groups.iter_mut().find(|group| group.id == id)
+    }
+
+    /// The groups in the grid's order: left to right, top to bottom.
+    pub fn ids(&self) -> Vec<GroupId> {
+        self.grid.groups()
     }
 
     /// The file of the active group's active tab.
@@ -70,10 +106,64 @@ impl EditorPart {
         self.groups.iter().any(|group| group.model.contains(&doc))
     }
 
+    /// Whether a group other than this one shows the file.
+    pub fn shows_elsewhere(&self, doc: DocId, group: GroupId) -> bool {
+        self.groups
+            .iter()
+            .any(|other| other.id != group && other.model.contains(&doc))
+    }
+
     pub fn set_options(&mut self, options: ModelOptions) {
+        self.options = options;
         for group in &mut self.groups {
             group.model.set_options(options);
         }
+    }
+
+    /// A new empty group beside `reference`.
+    pub fn add_group(
+        &mut self,
+        reference: GroupId,
+        direction: Direction,
+        sizing: SplitSizing,
+    ) -> GroupId {
+        let id = self.next_group;
+        self.next_group += 1;
+        let expanded = self.groups.len() > 1 && self.grid.is_expanded(reference);
+        // A single group turns the grid the way of the split first, laid out again, so that the
+        // split halves the whole area.
+        if self.grid.count() == 1 && self.grid.orientation() != direction.orientation() {
+            let (width, height) = self.grid.size();
+            self.grid.set_orientation(direction.orientation());
+            self.grid.layout(width, height);
+        }
+        self.grid.add(id, reference, direction, sizing);
+        if expanded {
+            self.grid.expand(id);
+        }
+        self.groups.push(EditorGroup::new(id, self.options));
+        self.mru.push(id);
+        id
+    }
+
+    /// Takes a group out; the one used before it becomes the active one.
+    pub fn remove_group(&mut self, id: GroupId, sizing: SplitSizing) {
+        if self.groups.len() < 2 {
+            return;
+        }
+        self.grid.remove_with(id, sizing);
+        self.groups.retain(|group| group.id != id);
+        self.mru.retain(|group| *group != id);
+        if self.active_group == id {
+            self.active_group = self.mru[0];
+        }
+    }
+
+    /// The group becomes the active one, and the first used.
+    pub fn activate_group(&mut self, id: GroupId) {
+        self.active_group = id;
+        self.mru.retain(|group| *group != id);
+        self.mru.insert(0, id);
     }
 }
 
@@ -154,14 +244,21 @@ impl Shell {
     }
 
     /// What the active group's tabs read, in order.
+    #[cfg(test)]
     pub fn group_labels(&self) -> Vec<(DocId, TabLabel)> {
+        self.group_labels_of(self.editors.active_group)
+    }
+
+    /// What a group's tabs read, in order.
+    pub fn group_labels_of(&self, group: GroupId) -> Vec<(DocId, TabLabel)> {
         let folder = self
             .workspace
             .as_ref()
             .map(|workspace| workspace.folder.as_path());
-        let docs: Vec<&Document> = self
-            .editors
-            .active()
+        let Some(group) = self.editors.group(group) else {
+            return Vec::new();
+        };
+        let docs: Vec<&Document> = group
             .model
             .editors()
             .iter()
@@ -170,6 +267,37 @@ impl Shell {
         let inputs: Vec<LabelInput> = docs.iter().map(|doc| label_input(doc, folder)).collect();
         let labels = tab_labels(&inputs, self.settings.editors.label_format);
         docs.iter().map(|doc| doc.id).zip(labels).collect()
+    }
+
+    /// The groups in the grid's order.
+    #[cfg(test)]
+    pub fn group_ids(&self) -> Vec<GroupId> {
+        self.editors.ids()
+    }
+
+    /// The names on a group's tabs, in order.
+    #[cfg(test)]
+    pub fn group_tab_labels(&self, group: GroupId) -> Vec<String> {
+        self.editors.group(group).map_or_else(Vec::new, |group| {
+            group
+                .model
+                .editors()
+                .iter()
+                .filter_map(|id| self.doc(*id))
+                .map(Document::name)
+                .collect()
+        })
+    }
+
+    /// The view of a group's active editor.
+    pub fn group_view(&self, group: GroupId) -> Option<gpui::Entity<EditorView>> {
+        let id = *self.editors.group(group)?.model.active()?;
+        self.doc(id)?.view_in(group).cloned()
+    }
+
+    /// The view of the active editor, in the active group.
+    pub fn active_view(&self) -> Option<gpui::Entity<EditorView>> {
+        self.group_view(self.editors.active_group)
     }
 
     /// The names and descriptions on the active group's tabs.
@@ -262,12 +390,15 @@ impl Shell {
             ..OpenOptions::default()
         };
         let opened = self.editors.active_mut().model.open(id, options);
-        if let Some(replaced) = opened.replaced
-            && !self.editors.shows(replaced)
-        {
-            // A preview is never unsaved: typing keeps it.
-            self.throw_away_backup(replaced, cx);
-            self.documents.retain(|doc| doc.id != replaced);
+        if let Some(replaced) = opened.replaced {
+            if self.editors.shows(replaced) {
+                let group = self.editors.active_group;
+                self.drop_view(replaced, group);
+            } else {
+                // A preview is never unsaved: typing keeps it.
+                self.throw_away_backup(replaced, cx);
+                self.documents.retain(|doc| doc.id != replaced);
+            }
         }
         self.editor_changed(window, cx);
         if focus {
@@ -310,13 +441,16 @@ impl Shell {
     /// `workbench.action.unpinEditor`
     pub fn unpin_editor(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.active_doc_id() {
-            self.unpin(id, cx);
+            let group = self.editors.active_group;
+            self.unpin(group, id, cx);
         }
     }
 
     /// The pin of a tab was clicked.
-    pub(crate) fn unpin(&mut self, id: DocId, cx: &mut Context<Self>) {
-        self.editors.active_mut().model.unstick(&id);
+    pub(crate) fn unpin(&mut self, group: GroupId, id: DocId, cx: &mut Context<Self>) {
+        if let Some(group) = self.editors.group_mut(group) {
+            group.model.unstick(&id);
+        }
         cx.notify();
     }
 
@@ -330,6 +464,7 @@ impl Shell {
     /// `workbench.editor.preventPinnedEditorClose` keeps it from the mouse.
     pub(crate) fn close_by_mouse(
         &mut self,
+        group: GroupId,
         id: DocId,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -338,18 +473,28 @@ impl Shell {
             self.settings.editors.prevent_pinned_editor_close,
             PreventPinnedClose::Mouse | PreventPinnedClose::KeyboardAndMouse
         );
-        if prevent && self.editors.active().model.is_sticky(&id) {
+        let sticky = self
+            .editors
+            .group(group)
+            .is_some_and(|group| group.model.is_sticky(&id));
+        if prevent && sticky {
             return;
         }
-        self.close_documents(vec![id], window, cx);
+        self.close_editors(group, vec![id], window, cx);
     }
 
-    /// A double click beside the tabs: a new file at the end, as `tabBarDoubleClick`.
-    pub(crate) fn new_file_from_tab_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// A double click beside a group's tabs: a new file at the end, as `tabBarDoubleClick`.
+    pub(crate) fn new_file_from_tab_bar(
+        &mut self,
+        group: GroupId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editors.activate_group(group);
         self.new_file(window, cx);
     }
 
-    /// Shows a file's tab, and gives its editor the keyboard with `focus`.
+    /// Shows a file's tab in the active group, and gives its editor the keyboard with `focus`.
     pub fn activate_editor(
         &mut self,
         id: DocId,
@@ -357,13 +502,98 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.editors.active_editor() != Some(id) {
+        let group = self.editors.active_group;
+        self.activate_editor_in(group, id, focus, window, cx);
+    }
+
+    /// Shows a file's tab in a group, which becomes the active one.
+    pub fn activate_editor_in(
+        &mut self,
+        group: GroupId,
+        id: DocId,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editors.active_group != group || self.editors.active_editor() != Some(id) {
             self.keep_find_options(cx);
-            self.editors.active_mut().model.set_active(&id);
+            self.editors.activate_group(group);
+            if let Some(group) = self.editors.group_mut(group) {
+                group.model.set_active(&id);
+            }
             self.editor_changed(window, cx);
         }
         if focus {
             self.focus_active_editor(window, cx);
+        }
+    }
+
+    /// A view took the keyboard: its group becomes the active one.
+    pub(crate) fn view_focused(
+        &mut self,
+        id: DocId,
+        view: gpui::EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(group) = self.doc(id).and_then(|doc| doc.group_of(view)) else {
+            return;
+        };
+        if self.editors.active_group != group {
+            self.keep_find_options(cx);
+            self.editors.activate_group(group);
+            self.editor_changed(window, cx);
+        }
+    }
+
+    /// Opens an open file in a group too, in a view of its own of the same text.
+    pub(crate) fn open_in_group(
+        &mut self,
+        group: GroupId,
+        id: DocId,
+        pinned: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.doc(id) else {
+            return;
+        };
+        if doc.view_in(group).is_none() {
+            let (editor, language) = doc
+                .view
+                .update(cx, |view, _| (view.editor.twin(), view.editor.language()));
+            let (view, subscriptions) = self.new_view(id, editor, language, window, cx);
+            if let Some(doc) = self.doc_mut(id) {
+                doc.twins.push(Twin {
+                    group,
+                    view,
+                    subscriptions,
+                });
+            }
+        }
+        if let Some(group) = self.editors.group_mut(group) {
+            let options = OpenOptions {
+                pinned,
+                active: true,
+                ..OpenOptions::default()
+            };
+            group.model.open(id, options);
+        }
+    }
+
+    /// A file's view in a group goes. When it was the file's first view, a view in another group
+    /// takes its place.
+    fn drop_view(&mut self, id: DocId, group: GroupId) {
+        let Some(doc) = self.doc_mut(id) else {
+            return;
+        };
+        if let Some(at) = doc.twins.iter().position(|twin| twin.group == group) {
+            doc.twins.remove(at);
+        } else if doc.group == group && !doc.twins.is_empty() {
+            let mut twin = doc.twins.remove(0);
+            std::mem::swap(&mut doc.view, &mut twin.view);
+            std::mem::swap(&mut doc.group, &mut twin.group);
+            std::mem::swap(&mut doc.subscriptions, &mut twin.subscriptions);
         }
     }
 
@@ -379,9 +609,9 @@ impl Shell {
 
     /// Gives the keyboard to the active editor, or to the window when there is none.
     pub(crate) fn focus_active_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.active_doc() {
-            Some(doc) => {
-                let focus = doc.view.focus_handle(cx);
+        match self.active_view() {
+            Some(view) => {
+                let focus = view.focus_handle(cx);
                 window.focus(&focus, cx);
             }
             None => window.focus(&self.focus, cx),
@@ -394,33 +624,74 @@ impl Shell {
         self.editors = EditorPart::new(model_options(&self.settings));
     }
 
-    /// Closes a file's tab and the file, with its unsaved text. Its backup goes.
+    /// Closes a file in every group, with its unsaved text. Its backup goes.
     pub(crate) fn remove_document(
         &mut self,
         id: DocId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_doc_id() == Some(id) {
+        let groups: Vec<GroupId> = self
+            .editors
+            .groups
+            .iter()
+            .filter(|group| group.model.contains(&id))
+            .map(|group| group.id)
+            .collect();
+        for group in groups {
+            self.remove_from_group(group, id, window, cx);
+        }
+        if self.doc(id).is_some() {
+            self.throw_away_backup(id, cx);
+            self.documents.retain(|doc| doc.id != id);
+        }
+    }
+
+    /// Closes a file's tab in a group. The file closes with its last tab; a group with no tab
+    /// left closes with `workbench.editor.closeEmptyGroups`.
+    pub(crate) fn remove_from_group(
+        &mut self,
+        group: GroupId,
+        id: DocId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_active = self.editors.active_group == group && self.active_doc_id() == Some(id);
+        if was_active {
             self.keep_find_options(cx);
         }
         let had_focus = self
             .doc(id)
-            .is_some_and(|doc| doc.view.focus_handle(cx).contains_focused(window, cx));
-        self.throw_away_backup(id, cx);
-        for group in &mut self.editors.groups {
-            group.model.close(&id);
+            .and_then(|doc| doc.view_in(group))
+            .is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx));
+        if let Some(model) = self.editors.group_mut(group).map(|group| &mut group.model) {
+            model.close(&id);
         }
-        self.documents.retain(|doc| doc.id != id);
+        if self.editors.shows(id) {
+            self.drop_view(id, group);
+        } else if self.doc(id).is_some() {
+            self.throw_away_backup(id, cx);
+            self.documents.retain(|doc| doc.id != id);
+        }
+        let empty = self
+            .editors
+            .group(group)
+            .is_some_and(|group| group.model.is_empty());
+        if empty && self.settings.editors.close_empty_groups && self.editors.groups.len() > 1 {
+            self.editors
+                .remove_group(group, self.settings.editors.split_sizing);
+        }
         self.editor_changed(window, cx);
         if had_focus {
             self.focus_active_editor(window, cx);
         }
     }
 
-    /// Closes these files, once their unsaved changes are saved or given up.
-    pub(crate) fn close_documents(
+    /// Closes these tabs of a group, once the unsaved changes of files that no other group shows
+    /// are saved or given up.
+    pub(crate) fn close_editors(
         &mut self,
+        group: GroupId,
         ids: Vec<DocId>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -428,13 +699,18 @@ impl Shell {
         if ids.is_empty() {
             return;
         }
+        let ask: Vec<DocId> = ids
+            .iter()
+            .copied()
+            .filter(|id| !self.editors.shows_elsewhere(*id, group))
+            .collect();
         self.start(window, cx, async move |shell, cx| {
-            if !may_discard(&shell, &ids, cx).await {
+            if !may_discard(&shell, &ask, cx).await {
                 return;
             }
             let _ = shell.update_in(cx, |shell, window, cx| {
                 for id in ids {
-                    shell.remove_document(id, window, cx);
+                    shell.remove_from_group(group, id, window, cx);
                 }
             });
         });
@@ -463,12 +739,16 @@ impl Shell {
             }
             return;
         }
-        self.close_documents(vec![id], window, cx);
+        let group = self.editors.active_group;
+        self.close_editors(group, vec![id], window, cx);
     }
 
-    /// The tabs of the active group that are not pinned.
-    fn unpinned_editors(&self) -> Vec<DocId> {
-        let model = &self.editors.active().model;
+    /// The tabs of a group that are not pinned.
+    fn unpinned_editors(&self, group: GroupId) -> Vec<DocId> {
+        let Some(group) = self.editors.group(group) else {
+            return Vec::new();
+        };
+        let model = &group.model;
         model
             .editors()
             .iter()
@@ -477,22 +757,60 @@ impl Shell {
             .collect()
     }
 
-    /// `workbench.action.closeEditorsInGroup` and `workbench.action.closeAllEditors`, which are the
-    /// same with one group. Pinned tabs stay.
+    /// `workbench.action.closeEditorsInGroup`. Pinned tabs stay.
+    pub fn close_editors_in_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let group = self.editors.active_group;
+        let ids = self.unpinned_editors(group);
+        self.close_editors(group, ids, window, cx);
+    }
+
+    /// `workbench.action.closeAllEditors`: the tabs of every group, asking once about the unsaved
+    /// files. Pinned tabs stay.
     pub fn close_all_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ids = self.unpinned_editors();
-        self.close_documents(ids, window, cx);
+        let tabs: Vec<(GroupId, DocId)> = self
+            .editors
+            .ids()
+            .into_iter()
+            .flat_map(|group| {
+                self.unpinned_editors(group)
+                    .into_iter()
+                    .map(move |id| (group, id))
+            })
+            .collect();
+        // A file pinned in another group stays open: no question about it.
+        let ask: Vec<DocId> =
+            self.documents
+                .iter()
+                .map(|doc| doc.id)
+                .filter(|id| {
+                    tabs.iter().any(|(_, tab)| tab == id)
+                        && self.editors.groups.iter().all(|group| {
+                            !group.model.contains(id) || tabs.contains(&(group.id, *id))
+                        })
+                })
+                .collect();
+        self.start(window, cx, async move |shell, cx| {
+            if !may_discard(&shell, &ask, cx).await {
+                return;
+            }
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                for (group, id) in tabs {
+                    shell.remove_from_group(group, id, window, cx);
+                }
+            });
+        });
     }
 
     /// `workbench.action.closeUnmodifiedEditors`. Pinned tabs stay.
     pub fn close_saved_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let group = self.editors.active_group;
         let ids: Vec<DocId> = self
-            .unpinned_editors()
+            .unpinned_editors(group)
             .into_iter()
             .filter(|id| self.doc(*id).is_some_and(|doc| !doc.is_dirty(cx)))
             .collect();
         for id in ids {
-            self.remove_document(id, window, cx);
+            self.remove_from_group(group, id, window, cx);
         }
     }
 }

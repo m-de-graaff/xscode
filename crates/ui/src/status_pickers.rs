@@ -84,10 +84,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(doc) = self.active_doc() else {
+        let Some(view) = self.active_view() else {
             return;
         };
-        let editor = &doc.view.read(cx).editor;
+        let editor = &view.read(cx).editor;
         let (configured, current) = (editor.settings().tab_size, editor.options().tab_size);
         let pick = self.open_quick_pick(
             "Select Tab Size for Current File",
@@ -116,10 +116,9 @@ impl Shell {
             _ => return,
         };
         self.close_quick_pick(false, window, cx);
-        let Some(doc) = self.active_doc() else {
+        let Some(view) = self.active_view() else {
             return;
         };
-        let view = doc.view.clone();
         match purpose {
             Purpose::Eol => {
                 let eol = if index == 0 { Eol::Lf } else { Eol::CrLf };

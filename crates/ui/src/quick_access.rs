@@ -143,9 +143,9 @@ impl Shell {
     /// What a cancelled pick showed in the editor goes away.
     fn take_back_preview(&self, input: &QuickInput, cx: &mut Context<Self>) {
         if let Purpose::GoToLine(state) = &input.purpose
-            && let Some(doc) = self.active_doc()
+            && let Some(view) = self.active_view()
         {
-            doc.view.update(cx, |view, cx| view.end_preview(state, cx));
+            view.update(cx, |view, cx| view.end_preview(state, cx));
         }
     }
 

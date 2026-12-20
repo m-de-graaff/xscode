@@ -804,3 +804,288 @@ fn pinned_tabs_can_have_a_row_of_their_own(cx: &mut TestAppContext) {
     assert!(pinned.bottom() <= other.origin.y);
     assert_eq!(bounds(cx, "tab-bar").size.height, px(70.0));
 }
+
+/// The groups, in the grid's order.
+fn groups(shell: &Entity<Shell>, cx: &VisualTestContext) -> Vec<u32> {
+    shell.read_with(cx, |shell, _| shell.group_ids())
+}
+
+fn active_group(shell: &Entity<Shell>, cx: &VisualTestContext) -> u32 {
+    shell.read_with(cx, |shell, _| shell.editors.active_group)
+}
+
+/// The tabs of a group, as they read.
+fn group_tabs(shell: &Entity<Shell>, cx: &VisualTestContext, group: u32) -> Vec<String> {
+    shell.read_with(cx, |shell, _| shell.group_tab_labels(group))
+}
+
+/// The text and the cursor (line, column, from 1) of a group's active editor.
+fn group_view(shell: &Entity<Shell>, cx: &VisualTestContext, group: u32) -> (String, (u32, u32)) {
+    shell.read_with(cx, |shell, cx| {
+        let view = shell.group_view(group).unwrap();
+        let editor = &view.read(cx).editor;
+        let cursor = editor.selections()[0].head;
+        (
+            editor.buffer().text(),
+            (cursor.line as u32, cursor.column as u32),
+        )
+    })
+}
+
+fn run_command(shell: &Entity<Shell>, cx: &mut VisualTestContext, id: &str) {
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| assert!(shell.run(id, window, cx), "{id}"));
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn ctrl_backslash_splits_the_editor_to_the_side(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    let area = bounds(cx, "editor-area");
+    cx.simulate_keystrokes("ctrl-\\");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(active_group(&shell, cx), ids[1]);
+    assert_eq!(group_tabs(&shell, cx, ids[0]), ["a.txt"]);
+    assert_eq!(group_tabs(&shell, cx, ids[1]), ["a.txt"]);
+    let left = bounds(cx, &format!("editor-group-{}", ids[0]));
+    let right = bounds(cx, &format!("editor-group-{}", ids[1]));
+    assert_eq!(left.origin, area.origin);
+    assert_eq!(left.size.height, area.size.height);
+    assert_eq!(right.origin.x, left.right());
+    assert_eq!(left.size.width + right.size.width, area.size.width);
+    assert!((left.size.width - right.size.width).abs() <= px(1.0));
+    // The keyboard is in the new group.
+    cx.simulate_input("x");
+    assert_eq!(group_view(&shell, cx, ids[1]).0, "xaaa");
+}
+
+#[gpui::test]
+fn split_editor_follows_open_side_by_side_direction(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(
+        &setup,
+        r#"{ "workbench.editor.openSideBySideDirection": "down" }"#,
+    );
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    cx.simulate_keystrokes("ctrl-\\");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    let top = bounds(cx, &format!("editor-group-{}", ids[0]));
+    let bottom = bounds(cx, &format!("editor-group-{}", ids[1]));
+    assert_eq!(top.origin.x, bottom.origin.x);
+    assert_eq!(bottom.origin.y, top.bottom());
+    // Ctrl+K Ctrl+\ splits the other way.
+    cx.simulate_keystrokes("ctrl-k ctrl-\\");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    assert_eq!(ids.len(), 3);
+    let new = bounds(cx, &format!("editor-group-{}", ids[2]));
+    assert_eq!(new.origin.y, bottom.origin.y);
+    assert!(new.origin.x > bottom.origin.x);
+}
+
+#[gpui::test]
+fn the_same_file_in_two_groups_is_one_text_with_two_cursors(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    cx.simulate_keystrokes("ctrl-\\");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert_eq!(group_view(&shell, cx, ids[1]), ("aaax".into(), (1, 5)));
+    // The other view has the text, with its own cursor.
+    assert_eq!(group_view(&shell, cx, ids[0]), ("aaax".into(), (1, 1)));
+    // Undo in the other group undoes it in both.
+    cx.simulate_keystrokes("ctrl-1");
+    cx.run_until_parked();
+    assert_eq!(active_group(&shell, cx), ids[0]);
+    cx.simulate_keystrokes("ctrl-z");
+    cx.run_until_parked();
+    assert_eq!(group_view(&shell, cx, ids[1]).0, "aaa");
+    assert_eq!(group_view(&shell, cx, ids[0]).0, "aaa");
+    // Typing in either makes the file unsaved once; saving from the other saves it. The view
+    // that undid took the undo's cursor, where it was before the edit, as VS Code's focused
+    // editor does.
+    cx.simulate_input("y");
+    cx.simulate_keystrokes("ctrl-2");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(setup.path("a.txt")).unwrap(), "aaay");
+    let dirty = shell.read_with(cx, |shell, cx| shell.active_doc().unwrap().is_dirty(cx));
+    assert!(!dirty);
+}
+
+#[gpui::test]
+fn closing_a_file_shown_in_another_group_does_not_ask(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-\\");
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    // The group closed with its last tab, and the text is still unsaved in the first group.
+    let ids = groups(&shell, cx);
+    assert_eq!(ids.len(), 1);
+    assert_eq!(group_tabs(&shell, cx, ids[0]), ["a.txt", "b.txt"]);
+    assert_eq!(group_view(&shell, cx, ids[0]).0, "xbbb");
+    // Closing it there asks.
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+}
+
+#[gpui::test]
+fn ctrl_number_focuses_a_group_or_makes_the_next_one(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    cx.simulate_keystrokes("ctrl-2");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(active_group(&shell, cx), ids[1]);
+    assert_eq!(group_tabs(&shell, cx, ids[1]), ["a.txt"]);
+    cx.simulate_keystrokes("ctrl-1");
+    cx.run_until_parked();
+    assert_eq!(active_group(&shell, cx), ids[0]);
+    cx.simulate_input("1");
+    assert_eq!(group_view(&shell, cx, ids[0]), ("1aaa".into(), (1, 2)));
+    // Past the next group, nothing happens.
+    cx.simulate_keystrokes("ctrl-4");
+    cx.run_until_parked();
+    assert_eq!(groups(&shell, cx).len(), 2);
+    // Ctrl+K Ctrl+Right and Left go to the group beside.
+    cx.simulate_keystrokes("ctrl-k ctrl-right");
+    cx.run_until_parked();
+    assert_eq!(active_group(&shell, cx), ids[1]);
+    cx.simulate_keystrokes("ctrl-k ctrl-left");
+    cx.run_until_parked();
+    assert_eq!(active_group(&shell, cx), ids[0]);
+}
+
+#[gpui::test]
+fn a_click_in_a_groups_editor_makes_it_the_active_group(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    cx.simulate_keystrokes("ctrl-\\");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    let left = bounds(cx, &format!("editor-group-{}", ids[0]));
+    cx.simulate_click(left.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(active_group(&shell, cx), ids[0]);
+    // A tab of the other group too.
+    let right = bounds(cx, &format!("editor-group-{}", ids[1]));
+    let tab = gpui::point(right.origin.x + px(40.0), right.origin.y + px(17.0));
+    cx.simulate_click(tab, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(active_group(&shell, cx), ids[1]);
+}
+
+#[gpui::test]
+fn ctrl_alt_arrows_move_the_editor_to_the_group_beside(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-alt-right");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(group_tabs(&shell, cx, ids[0]), ["a.txt"]);
+    assert_eq!(group_tabs(&shell, cx, ids[1]), ["b.txt"]);
+    assert_eq!(active_group(&shell, cx), ids[1]);
+    cx.simulate_keystrokes("ctrl-alt-left");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    assert_eq!(ids.len(), 1);
+    assert_eq!(group_tabs(&shell, cx, ids[0]), ["a.txt", "b.txt"]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+}
+
+#[gpui::test]
+fn an_empty_group_stays_without_close_empty_groups_and_ctrl_w_closes_it(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(&setup, r#"{ "workbench.editor.closeEmptyGroups": false }"#);
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    cx.simulate_keystrokes("ctrl-\\");
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    assert_eq!(ids.len(), 2);
+    assert!(group_tabs(&shell, cx, ids[1]).is_empty());
+    assert_eq!(active_group(&shell, cx), ids[1]);
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    assert_eq!(groups(&shell, cx), [ids[0]]);
+}
+
+#[gpui::test]
+fn the_sash_between_groups_resizes_them_and_ctrl_k_equals_evens_them(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    cx.simulate_keystrokes("ctrl-\\");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    let before = bounds(cx, &format!("editor-group-{}", ids[0]));
+    let sash = bounds(cx, "editor-sash-0").center();
+    cx.simulate_mouse_down(sash, gpui::MouseButton::Left, Modifiers::none());
+    let to = gpui::point(sash.x + px(100.0), sash.y);
+    cx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let after = bounds(cx, &format!("editor-group-{}", ids[0]));
+    assert_eq!(after.size.width, before.size.width + px(100.0));
+    cx.simulate_keystrokes("ctrl-k =");
+    cx.run_until_parked();
+    assert_eq!(bounds(cx, &format!("editor-group-{}", ids[0])), before);
+    // Shift+Alt+0 lays the groups out the other way.
+    cx.simulate_keystrokes("shift-alt-0");
+    cx.run_until_parked();
+    let top = bounds(cx, &format!("editor-group-{}", ids[0]));
+    let bottom = bounds(cx, &format!("editor-group-{}", ids[1]));
+    assert_eq!(bottom.origin.y, top.bottom());
+}
+
+#[gpui::test]
+fn maximizing_a_group_hides_the_others_until_it_is_toggled_back(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    cx.simulate_keystrokes("ctrl-\\");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    let area = bounds(cx, "editor-area");
+    cx.simulate_keystrokes("ctrl-k ctrl-m");
+    cx.run_until_parked();
+    assert_eq!(bounds(cx, &format!("editor-group-{}", ids[1])), area);
+    assert!(!exists(cx, &format!("editor-group-{}", ids[0])));
+    cx.simulate_keystrokes("ctrl-k ctrl-m");
+    cx.run_until_parked();
+    assert!(exists(cx, &format!("editor-group-{}", ids[0])));
+}
+
+#[gpui::test]
+fn joining_groups_brings_their_editors_together(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-alt-right");
+    open(&shell, cx, &setup.path("src/c.rs"));
+    run_command(&shell, cx, "workbench.action.joinAllGroups");
+    let ids = groups(&shell, cx);
+    assert_eq!(ids.len(), 1);
+    // Into the active group, after its own tabs, as VS Code's `mergeAllGroups`.
+    assert_eq!(group_tabs(&shell, cx, ids[0]), ["b.txt", "c.rs", "a.txt"]);
+    // Moving a group swaps it with its neighbour.
+    cx.simulate_keystrokes("ctrl-alt-right");
+    cx.run_until_parked();
+    let before = groups(&shell, cx);
+    cx.simulate_keystrokes("ctrl-k left");
+    cx.run_until_parked();
+    let after = groups(&shell, cx);
+    assert_eq!(after, [before[1], before[0]]);
+}

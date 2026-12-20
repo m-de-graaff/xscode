@@ -131,10 +131,10 @@ impl Shell {
         if let Some(message) = keymap::status_message(cx) {
             items.push(item("status-message", Side::Left, message.to_owned()));
         }
-        let Some(doc) = self.active_doc() else {
+        let (Some(doc), Some(view)) = (self.active_doc(), self.active_view()) else {
             return items;
         };
-        let editor = &doc.view.read(cx).editor;
+        let editor = &view.read(cx).editor;
         let options = editor.options();
         items.extend([
             StatusItem {

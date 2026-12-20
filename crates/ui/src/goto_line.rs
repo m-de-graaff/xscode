@@ -143,10 +143,10 @@ impl EditorView {
 impl Shell {
     /// `workbench.action.gotoLine`.
     pub fn go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.active_doc() else {
+        let Some(view) = self.active_view() else {
             return;
         };
-        let view = doc.view.read(cx);
+        let view = view.read(cx);
         // Go to Line again: the view to give back is still the one before the first.
         let restore = match self.quick_input.as_ref().map(|input| &input.purpose) {
             Some(Purpose::GoToLine(state)) => state.clone(),
@@ -160,24 +160,23 @@ impl Shell {
 
     /// The text changed: the row says what Enter does, and the line shows.
     pub(crate) fn go_to_line_changed(&mut self, text: &str, cx: &mut Context<Self>) {
-        let (Some(doc), Some(input)) = (self.active_doc(), &self.quick_input) else {
+        let (Some(view), Some(input)) = (self.active_view(), &self.quick_input) else {
             return;
         };
-        let target = parse(&doc.view.read(cx).editor, text);
+        let target = parse(&view.read(cx).editor, text);
         let line = target.position.map(|position| position.line);
         input.pick.update(cx, |pick, cx| {
             pick.set_items(vec![QuickItem::new(target.label)], cx)
         });
-        doc.view.update(cx, |view, cx| view.preview_line(line, cx));
+        view.update(cx, |view, cx| view.preview_line(line, cx));
     }
 
     /// Enter: the cursor goes to the place typed. Nothing happens before a line is typed.
     pub(crate) fn go_to_line_accepted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(doc), Some(input)) = (self.active_doc(), &self.quick_input) else {
+        let (Some(view), Some(input)) = (self.active_view(), &self.quick_input) else {
             return;
         };
         let text = input.pick.read(cx).text(cx);
-        let view = doc.view.clone();
         let Some(position) = parse(&view.read(cx).editor, &text).position else {
             return;
         };

@@ -170,7 +170,7 @@ impl Shell {
 
     /// Takes find's options from the editor, to keep them for the folder.
     pub fn keep_find_options(&mut self, cx: &Context<Self>) {
-        let Some(view) = self.active_doc().map(|doc| doc.view.clone()) else {
+        let Some(view) = self.active_view() else {
             return;
         };
         let Some(workspace) = &mut self.workspace else {

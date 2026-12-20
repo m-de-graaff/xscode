@@ -82,8 +82,9 @@ impl Shell {
                 language_id(doc.path.as_deref(), doc.view.read(cx).editor.buffer())
             });
             doc.language_id = id;
-            doc.view
-                .update(cx, |view, cx| view.set_language(Language::for_id(id), cx));
+            for view in doc.views() {
+                view.update(cx, |view, cx| view.set_language(Language::for_id(id), cx));
+            }
         }
         self.focus_editor(window, cx);
         cx.notify();

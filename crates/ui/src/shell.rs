@@ -7,7 +7,7 @@ use std::sync::Arc;
 use backend::Backend;
 use gpui::{
     Context, Entity, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*,
-    px, rgba,
+    rgba,
 };
 use settings::{ActivityBarLocation, PanelLocation, Settings, SideBarLocation};
 use state::{Backups, LayoutState, PanelPosition, StateStore};
@@ -28,7 +28,7 @@ use crate::panel::{self, PanelAction};
 use crate::parts;
 use crate::quick_access::{Closing, QuickInput};
 use crate::sashes::SashDrag;
-use crate::tab_bar::{self, TabHover, TabInfo};
+use crate::tab_bar::TabHover;
 use crate::title_bar;
 use crate::user_files::UserFiles;
 use crate::workspace::Workspace;
@@ -57,10 +57,6 @@ pub struct Shell {
     pub next_doc: DocId,
     /// Where the mouse is over the tabs.
     pub tab_hover: TabHover,
-    /// The tabs that do not fit, scrolled.
-    pub tabs_scroll: gpui::ScrollHandle,
-    /// The tab the tabs were last scrolled to.
-    tabs_scrolled_to: Option<DocId>,
     pub title: SharedString,
     /// The work that was started last. It waits for what was started before it.
     pub last_work: Option<Task<()>>,
@@ -190,8 +186,6 @@ impl Shell {
             editors: EditorPart::new(ModelOptions::default()),
             next_doc: 0,
             tab_hover: TabHover::default(),
-            tabs_scroll: gpui::ScrollHandle::new(),
-            tabs_scrolled_to: None,
             title: WINDOW_TITLE.into(),
             last_work: None,
             running: 0,
@@ -320,68 +314,9 @@ impl Render for Shell {
             )
         });
         let editor = parts.editor.map(|part| {
-            let active = self.active_doc_id();
-            let labels = self.group_labels();
-            if active != self.tabs_scrolled_to {
-                // The active tab comes into view.
-                if let Some(index) = labels.iter().position(|(id, _)| Some(*id) == active) {
-                    self.tabs_scroll.scroll_to_item(index);
-                }
-                self.tabs_scrolled_to = active;
-            }
-            let paths: Vec<std::path::PathBuf> = labels
-                .iter()
-                .map(|(id, _)| {
-                    self.doc(*id)
-                        .map(Document::path_or_name)
-                        .unwrap_or_default()
-                })
-                .collect();
-            let tabs: Vec<TabInfo> = labels
-                .into_iter()
-                .zip(&paths)
-                .filter_map(|((id, label), path)| {
-                    let doc = self.doc(id)?;
-                    let model = &self.editors.active().model;
-                    Some(TabInfo {
-                        id,
-                        path,
-                        label,
-                        preview: !model.is_pinned(&id),
-                        sticky: model.is_sticky(&id),
-                        active: active == Some(id),
-                        dirty: doc.is_dirty(cx),
-                        language_id: doc.language_id,
-                        deleted: doc.deleted,
-                    })
-                })
-                .collect();
-            let bar = tab_bar::TabBar {
-                tabs,
-                options: &self.settings.editors,
-                hover: self.tab_hover,
-                scroll: &self.tabs_scroll,
-            };
-            let tab_bar = tab_bar::tab_bar(bar, &colors, window, cx);
-            let view = self.active_doc().map(|doc| {
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .child(doc.view.clone())
-            });
-            parts::part(
-                &part,
-                "editor-area",
-                colors.editor_bg,
-                0,
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .children(tab_bar)
-                    .children(view),
-            )
+            let (width, height) = (part.bounds.width, part.bounds.height);
+            let area = self.render_editor_area(width, height, &colors, window, cx);
+            parts::part(&part, "editor-area", colors.editor_bg, 0, area)
         });
         let panel = parts.panel.map(|part| {
             let maximized = self.panel_maximized;
@@ -414,6 +349,7 @@ impl Render for Shell {
         if self.active_editor_is_pinned() {
             context.add("activeEditorIsPinned");
         }
+        self.add_group_context(&mut context);
         div()
             .key_context(context)
             .track_focus(&self.focus)
@@ -426,10 +362,9 @@ impl Render for Shell {
                 if !OPEN_EDITOR_COMMANDS.contains(&command.id.as_str()) {
                     return;
                 }
-                if let Some(doc) = shell.active_doc() {
+                if let Some(view) = shell.active_view() {
                     let (id, args) = (&command.id, &command.args);
-                    doc.view
-                        .update(cx, |view, cx| view.run(id, args, window, cx));
+                    view.update(cx, |view, cx| view.run(id, args, window, cx));
                 }
             }))
             .relative()

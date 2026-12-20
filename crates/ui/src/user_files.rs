@@ -16,7 +16,7 @@ use settings::{AutoSave, Settings, Value, set_setting, user_rules};
 
 use crate::active_theme;
 use crate::file_icons;
-use crate::files::{ask, open};
+use crate::files::{Document, ask, open};
 use crate::keymap;
 use crate::shell::Shell;
 
@@ -192,10 +192,9 @@ impl Shell {
                 ask(cx, &error, None, &["OK"]).await;
             });
         }
-        for doc in &self.documents {
+        for view in self.documents.iter().flat_map(Document::views) {
             let options = settings.editor.clone();
-            doc.view
-                .update(cx, |view, cx| view.set_options(options, cx));
+            view.update(cx, |view, cx| view.set_options(options, cx));
         }
         self.editors
             .set_options(crate::editors::part::model_options(&settings));
@@ -217,8 +216,8 @@ impl Shell {
     /// A sticky line with the keyboard gives it back to the text.
     pub fn toggle_sticky_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let enabled = !self.settings.editor.sticky_scroll.enabled;
-        if let Some(doc) = self.active_doc() {
-            let view = doc.view.read(cx);
+        if let Some(view) = self.active_view() {
+            let view = view.read(cx);
             if view.sticky.focused {
                 let focus = view.focus.clone();
                 window.focus(&focus, cx);
