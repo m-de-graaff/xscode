@@ -17,6 +17,7 @@ use settings::{EditorPartOptions, PinnedTabSizing, ShowTabs, TabActionLocation, 
 use theme::ItemKind;
 
 use crate::colors::Colors;
+use crate::editors::dnd::DraggedTab;
 use crate::editors::labels::TabLabel;
 use crate::editors::part::{DocId, GroupId};
 use crate::file_icons;
@@ -45,10 +46,21 @@ const DESCRIPTION_GAP: f32 = 6.0;
 const DESCRIPTION_OPACITY: f32 = 0.7;
 /// The border over an unsaved tab with `highlightModifiedTabs`.
 const MODIFIED_BORDER: f32 = 2.0;
+/// The line where a dragged tab would go (`.drop-target-left::after`).
+const DROP_LINE: f32 = 2.0;
+
+/// The side of a tab where a dragged tab would go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DropLine {
+    Before,
+    After,
+}
 
 /// What a tab shows of its file.
 pub struct TabInfo<'a> {
     pub id: DocId,
+    /// Its place among the group's tabs.
+    pub index: usize,
     /// The path, or only the name of a file that was never saved.
     pub path: &'a Path,
     pub label: TabLabel,
@@ -90,6 +102,8 @@ pub struct TabBar<'a> {
     pub options: &'a EditorPartOptions,
     pub hover: TabHover,
     pub scroll: &'a ScrollHandle,
+    /// Where a dragged tab would go among these tabs.
+    pub drop: Option<usize>,
 }
 
 pub fn tab_bar(
@@ -99,6 +113,8 @@ pub fn tab_bar(
     cx: &mut Context<Shell>,
 ) -> Option<impl IntoElement + use<>> {
     let options = bar.options;
+    // All the group's tabs, also those `showTabs` `single` hides.
+    let count = bar.tabs.len();
     let tabs: Vec<TabInfo> = match options.show_tabs {
         ShowTabs::None => return None,
         ShowTabs::Single => bar.tabs.into_iter().filter(|tab| tab.active).collect(),
@@ -119,9 +135,18 @@ pub fn tab_bar(
         (Vec::new(), tabs)
     };
     let group = bar.group;
+    // The line before the tab at the drop's place, or after the last tab.
+    let line_at = |index: usize| match bar.drop {
+        Some(drop) if drop == index => Some(DropLine::Before),
+        Some(drop) if drop == count && index + 1 == count => Some(DropLine::After),
+        _ => None,
+    };
     let mut render = |tabs: Vec<TabInfo>| -> Vec<_> {
         tabs.into_iter()
-            .map(|info| tab(group, info, options, bar.hover, colors, window, cx))
+            .map(|info| {
+                let line = line_at(info.index);
+                tab(group, info, options, bar.hover, line, colors, window, cx)
+            })
             .collect()
     };
     let pinned_row = (!pinned.is_empty()).then(|| {
@@ -144,6 +169,14 @@ pub fn tab_bar(
                 .overflow_x_scroll()
                 .track_scroll(bar.scroll)
         })
+        // A tab dragged over the bar past the tabs goes at the end; the tabs say where else.
+        .on_drag_move(cx.listener(
+            move |shell, event: &gpui::DragMoveEvent<DraggedTab>, _, cx| {
+                if event.bounds.contains(&event.event.position) {
+                    shell.drag_over_tabs(group, count, cx);
+                }
+            },
+        ))
         // A double click beside the tabs opens a new file.
         .on_click(
             cx.listener(move |shell, event: &gpui::ClickEvent, window, cx| {
@@ -174,11 +207,13 @@ pub fn tab_bar(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tab(
     group: GroupId,
     tab: TabInfo,
     options: &EditorPartOptions,
     hover: TabHover,
+    drop_line: Option<DropLine>,
     colors: &Colors,
     window: &Window,
     cx: &mut Context<Shell>,
@@ -267,6 +302,24 @@ fn tab(
             .when(color & 0xff != 0, |line| line.bg(rgba(color)))
     });
     let tab_name = format!("tab-{key}");
+    let index = tab.index;
+    let dragged = DraggedTab {
+        group,
+        id,
+        label: tab.label.name.clone().into(),
+    };
+    let drop_color = colors.tab_drag_and_drop_border;
+    let drop_line = drop_line.map(|side| {
+        div()
+            .debug_selector(|| "tab-drop-indicator".into())
+            .absolute()
+            .top_0()
+            .h_full()
+            .w(px(DROP_LINE))
+            .when(side == DropLine::Before, |line| line.left_0())
+            .when(side == DropLine::After, |line| line.right_0())
+            .when(drop_color & 0xff != 0, |line| line.bg(rgba(drop_color)))
+    });
     let element = div()
         .id(gpui::ElementId::Integer(id << 1))
         .debug_selector(move || tab_name)
@@ -284,6 +337,18 @@ fn tab(
         .on_hover(cx.listener(move |shell, hovered: &bool, _, cx| {
             shell.hover_tab(id, *hovered, cx);
         }))
+        .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+        // Over the left half the tab goes before this one, over the right half after it.
+        .on_drag_move(cx.listener(
+            move |shell, event: &gpui::DragMoveEvent<DraggedTab>, _, cx| {
+                let bounds = event.bounds;
+                let position = event.event.position;
+                if bounds.contains(&position) {
+                    let right = position.x > bounds.center().x;
+                    shell.drag_over_tabs(group, index + usize::from(right), cx);
+                }
+            },
+        ))
         // VS Code shows the file when the button goes down, and closes it on a middle click.
         .on_mouse_down(
             MouseButton::Left,
@@ -315,6 +380,7 @@ fn tab(
             .justify_center()
             .children(icon)
             .children(modified)
+            .children(drop_line)
             .when(tab.active, |tab| {
                 tab.child(line(colors.tab_active_border_top).top_0())
                     .child(line(colors.tab_active_border).bottom_0())
@@ -346,6 +412,7 @@ fn tab(
     };
     element
         .children(modified)
+        .children(drop_line)
         // Over the active tab, as VS Code draws them: a line at the top and at the bottom.
         .when(tab.active, |tab| {
             tab.child(line(colors.tab_active_border_top).top_0())

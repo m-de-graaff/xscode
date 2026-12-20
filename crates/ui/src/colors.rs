@@ -449,6 +449,10 @@ pub struct Colors {
     pub tab_hover_bg: u32,
     /// Over an unsaved tab, with `workbench.editor.highlightModifiedTabs`.
     pub tab_active_modified_border: u32,
+    /// The line where a dragged tab would go.
+    pub tab_drag_and_drop_border: u32,
+    /// Over an editor where something dragged would go.
+    pub editor_drop_bg: u32,
     pub tab_inactive_modified_border: u32,
     pub tab_border: u32,
     pub tab_active_border: u32,
@@ -602,6 +606,8 @@ impl Colors {
             tab_inactive_fg: opaque(TAB_INACTIVE_FG),
             tab_hover_bg: opaque(TAB_HOVER_BG),
             tab_active_modified_border: opaque(TAB_ACTIVE_BORDER),
+            tab_drag_and_drop_border: opaque(TAB_ACTIVE_FG),
+            editor_drop_bg: (SURFACE_SELECTED << 8) | 0x80,
             tab_inactive_modified_border: (TAB_ACTIVE_BORDER << 8) | 0x80,
             tab_border: opaque(BORDER),
             tab_active_border: 0,
@@ -765,6 +771,8 @@ impl Colors {
             tab_inactive_fg: color("tab.inactiveForeground"),
             tab_hover_bg: color("tab.hoverBackground"),
             tab_active_modified_border: color("tab.activeModifiedBorder"),
+            tab_drag_and_drop_border: color("tab.dragAndDropBorder"),
+            editor_drop_bg: color("editorGroup.dropBackground"),
             tab_inactive_modified_border: color("tab.inactiveModifiedBorder"),
             tab_border: color("tab.border"),
             tab_active_border: color("tab.activeBorder"),

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
 use state::{Backups, StateStore, WorkspaceId};
 use tempfile::{TempDir, tempdir};
 
@@ -1088,4 +1088,197 @@ fn joining_groups_brings_their_editors_together(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let after = groups(&shell, cx);
     assert_eq!(after, [before[1], before[0]]);
+}
+
+/// Presses on the middle of `from` and drags to `to`, holding `modifiers` there.
+fn drag_to(
+    cx: &mut VisualTestContext,
+    from: &str,
+    to: gpui::Point<gpui::Pixels>,
+    modifiers: Modifiers,
+) {
+    let start = bounds(cx, from).center();
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    let mid = gpui::point(start.x + px(3.0), start.y);
+    cx.simulate_mouse_move(mid, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), modifiers);
+    cx.run_until_parked();
+}
+
+fn drop_at(cx: &mut VisualTestContext, to: gpui::Point<gpui::Pixels>, modifiers: Modifiers) {
+    cx.simulate_mouse_up(to, MouseButton::Left, modifiers);
+    cx.run_until_parked();
+}
+
+/// A point at a share of the width of an element, halfway down.
+fn across(cx: &mut VisualTestContext, name: &str, share: f32) -> gpui::Point<gpui::Pixels> {
+    let b = bounds(cx, name);
+    gpui::point(b.origin.x + b.size.width * share, b.center().y)
+}
+
+fn ctrl() -> Modifiers {
+    Modifiers {
+        control: true,
+        ..Modifiers::none()
+    }
+}
+
+fn alt() -> Modifiers {
+    Modifiers {
+        alt: true,
+        ..Modifiers::none()
+    }
+}
+
+#[gpui::test]
+fn a_tab_dragged_onto_another_tab_goes_before_or_after_it(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt", "src/c.rs"]);
+    let to = across(cx, "tab-a.txt", 0.25);
+    drag_to(cx, "tab-c.rs", to, Modifiers::none());
+    assert!(exists(cx, "tab-drag-image"));
+    // A line in tab.dragAndDropBorder where the tab would go: before a.txt.
+    let line = bounds(cx, "tab-drop-indicator");
+    assert!((line.origin.x - bounds(cx, "tab-a.txt").origin.x).abs() <= px(2.0));
+    drop_at(cx, to, Modifiers::none());
+    assert_eq!(tabs(&shell, cx), ["c.rs", "a.txt", "b.txt"]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("c.rs"));
+    assert!(!exists(cx, "tab-drop-indicator"));
+    // The right half of a tab: after it.
+    let to = across(cx, "tab-b.txt", 0.75);
+    drag_to(cx, "tab-c.rs", to, Modifiers::none());
+    drop_at(cx, to, Modifiers::none());
+    assert_eq!(tabs(&shell, cx), ["a.txt", "b.txt", "c.rs"]);
+    // The empty part of the bar: at the end.
+    let to = across(cx, "tab-bar", 0.95);
+    drag_to(cx, "tab-a.txt", to, Modifiers::none());
+    drop_at(cx, to, Modifiers::none());
+    assert_eq!(tabs(&shell, cx), ["b.txt", "c.rs", "a.txt"]);
+}
+
+#[gpui::test]
+fn a_tab_dropped_on_another_groups_tabs_moves_there_and_ctrl_copies_it(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-alt-right");
+    cx.run_until_parked();
+    open(&shell, cx, &setup.path("src/c.rs"));
+    let ids = groups(&shell, cx);
+    assert_eq!(group_tabs(&shell, cx, ids[1]), ["b.txt", "c.rs"]);
+    let to = across(cx, "tab-a.txt", 0.25);
+    drag_to(cx, "tab-c.rs", to, Modifiers::none());
+    drop_at(cx, to, Modifiers::none());
+    assert_eq!(group_tabs(&shell, cx, ids[0]), ["c.rs", "a.txt"]);
+    assert_eq!(group_tabs(&shell, cx, ids[1]), ["b.txt"]);
+    assert_eq!(active_group(&shell, cx), ids[0]);
+    // Ctrl at the drop copies: the file shows in both groups, one text.
+    let to = across(cx, "tab-a.txt", 0.75);
+    drag_to(cx, "tab-b.txt", to, ctrl());
+    drop_at(cx, to, ctrl());
+    assert_eq!(group_tabs(&shell, cx, ids[0]), ["c.rs", "a.txt", "b.txt"]);
+    assert_eq!(group_tabs(&shell, cx, ids[1]), ["b.txt"]);
+    cx.simulate_input("z");
+    cx.run_until_parked();
+    assert_eq!(group_view(&shell, cx, ids[1]).0, "zbbb");
+}
+
+#[gpui::test]
+fn a_tab_dropped_on_the_edge_of_an_editor_splits_the_group_there(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    let first = groups(&shell, cx)[0];
+    let group = bounds(cx, &format!("editor-group-{first}"));
+    let tabs_height = bounds(cx, "tab-bar").size.height;
+    let to = gpui::point(group.right() - px(5.0), group.center().y);
+    drag_to(cx, "tab-b.txt", to, Modifiers::none());
+    // The overlay shows the half the new group takes, below the tabs.
+    let overlay = bounds(cx, "editor-drop-overlay");
+    assert!((overlay.origin.x - (group.origin.x + group.size.width / 2.0)).abs() <= px(1.0));
+    assert!((overlay.right() - group.right()).abs() <= px(1.0));
+    assert_eq!(overlay.origin.y, group.origin.y + tabs_height);
+    drop_at(cx, to, Modifiers::none());
+    assert!(!exists(cx, "editor-drop-overlay"));
+    let ids = groups(&shell, cx);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(group_tabs(&shell, cx, ids[0]), ["a.txt"]);
+    assert_eq!(group_tabs(&shell, cx, ids[1]), ["b.txt"]);
+    assert_eq!(active_group(&shell, cx), ids[1]);
+    // The bottom edge of the new group: a group below it, and the emptied group closes.
+    let right = bounds(cx, &format!("editor-group-{}", ids[1]));
+    let to = gpui::point(right.center().x, right.bottom() - px(5.0));
+    drag_to(cx, "tab-a.txt", to, Modifiers::none());
+    let overlay = bounds(cx, "editor-drop-overlay");
+    assert!((overlay.bottom() - right.bottom()).abs() <= px(1.0));
+    assert_eq!(overlay.size.width, right.size.width);
+    drop_at(cx, to, Modifiers::none());
+    let ids = groups(&shell, cx);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(group_tabs(&shell, cx, ids[0]), ["b.txt"]);
+    assert_eq!(group_tabs(&shell, cx, ids[1]), ["a.txt"]);
+    let top = bounds(cx, &format!("editor-group-{}", ids[0]));
+    let bottom = bounds(cx, &format!("editor-group-{}", ids[1]));
+    assert_eq!(bottom.origin.y, top.bottom());
+}
+
+#[gpui::test]
+fn a_tab_dropped_in_the_middle_of_another_editor_moves_into_that_group(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-alt-right");
+    cx.run_until_parked();
+    open(&shell, cx, &setup.path("src/c.rs"));
+    let ids = groups(&shell, cx);
+    let target = bounds(cx, &format!("editor-group-{}", ids[0]));
+    let to = target.center();
+    drag_to(cx, "tab-c.rs", to, Modifiers::none());
+    let overlay = bounds(cx, "editor-drop-overlay");
+    assert_eq!(overlay.size.width, target.size.width);
+    assert_eq!(overlay.bottom(), target.bottom());
+    drop_at(cx, to, Modifiers::none());
+    assert_eq!(group_tabs(&shell, cx, ids[0]), ["a.txt", "c.rs"]);
+    assert_eq!(group_tabs(&shell, cx, ids[1]), ["b.txt"]);
+    assert_eq!(active_group(&shell, cx), ids[0]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("c.rs"));
+}
+
+#[gpui::test]
+fn without_split_on_drag_and_drop_a_drop_splits_only_with_alt(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(
+        &setup,
+        r#"{ "workbench.editor.splitOnDragAndDrop": false }"#,
+    );
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    let first = groups(&shell, cx)[0];
+    let group = bounds(cx, &format!("editor-group-{first}"));
+    let to = gpui::point(group.right() - px(5.0), group.center().y);
+    drag_to(cx, "tab-b.txt", to, Modifiers::none());
+    assert_eq!(
+        bounds(cx, "editor-drop-overlay").size.width,
+        group.size.width
+    );
+    drop_at(cx, to, Modifiers::none());
+    assert_eq!(groups(&shell, cx).len(), 1);
+    drag_to(cx, "tab-b.txt", to, alt());
+    let overlay = bounds(cx, "editor-drop-overlay");
+    assert!((overlay.size.width - group.size.width / 2.0).abs() <= px(1.0));
+    drop_at(cx, to, alt());
+    assert_eq!(groups(&shell, cx).len(), 2);
+}
+
+#[gpui::test]
+fn a_file_dragged_from_the_explorer_onto_an_editor_opens_there(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    cx.simulate_keystrokes("ctrl-\\");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    let target = bounds(cx, &format!("editor-group-{}", ids[0])).center();
+    drag_to(cx, "explorer-row-b.txt", target, Modifiers::none());
+    assert!(exists(cx, "editor-drop-overlay"));
+    drop_at(cx, target, Modifiers::none());
+    assert_eq!(group_tabs(&shell, cx, ids[0]), ["a.txt", "b.txt"]);
+    assert_eq!(group_tabs(&shell, cx, ids[1]), ["a.txt"]);
+    assert_eq!(active_group(&shell, cx), ids[0]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
 }

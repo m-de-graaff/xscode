@@ -613,6 +613,19 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         ],
     ),
     (
+        "tab.dragAndDropBorder",
+        [
+            Ref("tab.activeForeground"),
+            Ref("tab.activeForeground"),
+            Ref("contrastActiveBorder"),
+            Ref("contrastActiveBorder"),
+        ],
+    ),
+    (
+        "editorGroup.dropBackground",
+        [Hex(0x53595d80), Hex(0x2677cb2e), Unset, Hex(0x0f4a8580)],
+    ),
+    (
         "tab.inactiveModifiedBorder",
         [
             Transparent("tab.activeModifiedBorder", 0.5),

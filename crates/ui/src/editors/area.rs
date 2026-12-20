@@ -3,13 +3,15 @@
 //! between two groups, as VS Code 1.150.0's `sash.css`; a drag resizes the groups on both sides.
 
 use gpui::{
-    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, Window, div,
-    prelude::*, px, rgba,
+    AnyElement, Context, CursorStyle, DragMoveEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Window, div, prelude::*, px, rgba,
 };
 
+use super::dnd::DraggedTab;
 use super::grid::{Grid, SashId};
 use super::part::GroupId;
 use crate::colors::Colors;
+use crate::explorer::dnd::DraggedItems;
 use crate::files::Document;
 use crate::shell::Shell;
 use crate::tab_bar::{self, TabInfo};
@@ -126,6 +128,22 @@ impl Shell {
         div()
             .relative()
             .size_full()
+            // Parents see a drag first: what it was over is forgotten, and the tabs and editors
+            // under it then say where it would go.
+            .on_drag_move(cx.listener(|shell, _: &DragMoveEvent<DraggedTab>, _, cx| {
+                shell.drag_left(cx);
+            }))
+            .on_drag_move(
+                cx.listener(|shell, _: &DragMoveEvent<DraggedItems>, _, cx| {
+                    shell.drag_left(cx);
+                }),
+            )
+            .on_drop(cx.listener(|shell, dragged: &DraggedTab, window, cx| {
+                shell.tab_dropped(dragged, window, cx);
+            }))
+            .on_drop(cx.listener(|shell, dragged: &DraggedItems, window, cx| {
+                shell.items_dropped(dragged, window, cx);
+            }))
             .on_mouse_move(cx.listener(|shell, event: &MouseMoveEvent, _, cx| {
                 let Some(drag) = &shell.editors.sash_drag else {
                     return;
@@ -186,10 +204,12 @@ impl Shell {
         let tabs: Vec<TabInfo> = labels
             .into_iter()
             .zip(&paths)
-            .filter_map(|((id, label), path)| {
+            .enumerate()
+            .filter_map(|(index, ((id, label), path))| {
                 let doc = self.doc(id)?;
                 Some(TabInfo {
                     id,
+                    index,
                     path,
                     label,
                     preview: !model.is_pinned(&id),
@@ -207,17 +227,61 @@ impl Shell {
             options: &self.settings.editors,
             hover: self.tab_hover,
             scroll: &state.scroll,
+            drop: self
+                .editors
+                .tab_drop
+                .filter(|drop| drop.group == group && cx.has_active_drag())
+                .map(|drop| drop.index),
         };
         let tab_bar = tab_bar::tab_bar(bar, colors, window, cx);
         let view = active
             .and_then(|id| self.doc(id))
             .and_then(|doc| doc.view_in(group))
-            .map(|view| div().flex_1().min_h(px(0.0)).w_full().child(view.clone()));
+            .cloned();
+        let overlay = self
+            .editors
+            .editor_drop
+            .filter(|drop| drop.group == group && cx.has_active_drag())
+            .map(|drop| {
+                let rect = drop.overlay;
+                div()
+                    .debug_selector(|| "editor-drop-overlay".into())
+                    .absolute()
+                    .left(px(rect.x))
+                    .top(px(rect.y))
+                    .w(px(rect.width))
+                    .h(px(rect.height))
+                    .bg(rgba(colors.editor_drop_bg))
+            });
+        // Below the tabs, the editor and where something dragged over it would go.
+        let content = div()
+            .relative()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .on_drag_move(
+                cx.listener(move |shell, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                    let dragged = event.drag(cx);
+                    let source = Some((dragged.group, dragged.id));
+                    let (bounds, mouse) = (event.bounds, &event.event);
+                    let (position, modifiers) = (mouse.position, mouse.modifiers);
+                    shell.drag_over_editor(group, bounds, position, modifiers, source, cx);
+                }),
+            )
+            .on_drag_move(
+                cx.listener(move |shell, event: &DragMoveEvent<DraggedItems>, _, cx| {
+                    let (bounds, mouse) = (event.bounds, &event.event);
+                    let (position, modifiers) = (mouse.position, mouse.modifiers);
+                    shell.drag_over_editor(group, bounds, position, modifiers, None, cx);
+                }),
+            )
+            .children(view)
+            .children(overlay);
         div()
             .size_full()
             .flex()
             .flex_col()
             .children(tab_bar)
-            .children(view)
+            .child(content)
     }
 }

@@ -154,16 +154,18 @@ impl Shell {
                 self.editors.add_group(source, direction, sizing)
             }
         };
-        self.move_editor(id, source, to, window, cx);
+        self.move_editor_at(id, source, to, None, window, cx);
         self.focus_group(to, window, cx);
     }
 
-    /// A file's tab goes from one group to another, with its view.
-    pub(crate) fn move_editor(
+    /// A file's tab goes from one group to another, with its view, at `index` among the tabs
+    /// there or where `workbench.editor.openPositioning` puts it.
+    pub(crate) fn move_editor_at(
         &mut self,
         id: DocId,
         from: GroupId,
         to: GroupId,
+        index: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -192,7 +194,7 @@ impl Shell {
                 pinned,
                 sticky,
                 active: true,
-                ..Default::default()
+                index,
             };
             group.model.open(id, options);
         }
@@ -282,7 +284,7 @@ impl Shell {
             .group(to)
             .and_then(|group| group.model.active().copied());
         for id in ids {
-            self.move_editor(id, from, to, window, cx);
+            self.move_editor_at(id, from, to, None, window, cx);
         }
         // The target keeps its active editor.
         if let (Some(active), Some(group)) = (active, self.editors.group_mut(to)) {

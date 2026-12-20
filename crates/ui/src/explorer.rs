@@ -20,14 +20,14 @@
 //! over the explorer or it has the keyboard: 16 px icons with 2 px around them, 4 px apart, 8 px
 //! from the right (`paneview.css`).
 
-mod dnd;
+pub(crate) mod dnd;
 mod edit;
 mod exclude;
 mod find;
 mod menu;
 mod names;
 mod nesting;
-mod operations;
+pub(crate) mod operations;
 mod selection;
 mod sort;
 mod tree;
@@ -623,8 +623,9 @@ impl Explorer {
         .detach();
     }
 
-    /// A click: Ctrl adds the row to the selection or takes it away, Shift selects from the
-    /// anchor; a plain click selects the row and opens it, keeping the keyboard here.
+    /// A press: Ctrl adds the row to the selection or takes it away, Shift selects from the
+    /// anchor; a plain press selects the row. It opens on the click, when the button comes up
+    /// over it again, as VS Code's list (`onMouseClick`): a row dragged away opens nothing.
     fn click(
         &mut self,
         row: &Row,
@@ -642,7 +643,6 @@ impl Explorer {
             self.selection.select_range(&self.paths(), &row.path);
         } else {
             self.selection.set(&row.path);
-            self.open(row, false, cx);
         }
         cx.notify();
     }
@@ -1310,10 +1310,19 @@ impl Render for Explorer {
                         explorer.open_menu(Some(menu_path.clone()), event.position, window, cx);
                     }),
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
+                .on_mouse_down(MouseButton::Left, {
+                    let row = row.clone();
                     cx.listener(move |explorer, event: &gpui::MouseDownEvent, window, cx| {
                         explorer.click(&row, event.modifiers, window, cx);
+                    })
+                })
+                .on_click(
+                    cx.listener(move |explorer, event: &gpui::ClickEvent, _, cx| {
+                        let modifiers = event.modifiers();
+                        let plain = !modifiers.control && !modifiers.shift;
+                        if plain && !explorer.editing(&row) {
+                            explorer.open(&row, false, cx);
+                        }
                     }),
                 )
         });

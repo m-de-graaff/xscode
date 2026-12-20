@@ -53,6 +53,10 @@ pub struct EditorPart {
     options: ModelOptions,
     /// A sash between groups being dragged.
     pub sash_drag: Option<super::area::GroupSashDrag>,
+    /// Where a tab dragged over tabs would go.
+    pub tab_drop: Option<super::dnd::TabDrop>,
+    /// Where something dragged over an editor would go.
+    pub editor_drop: Option<super::dnd::EditorDrop>,
 }
 
 impl EditorPart {
@@ -65,6 +69,8 @@ impl EditorPart {
             next_group: 1,
             options,
             sash_drag: None,
+            tab_drop: None,
+            editor_drop: None,
         }
     }
 
@@ -515,6 +521,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let shown = self
+            .editors
+            .group(group)
+            .is_some_and(|group| group.model.contains(&id));
+        if !shown {
+            // Open in another group: a view of its own here, as VS Code without `revealIfOpen`.
+            let pinned = focus || !self.settings.editors.enable_preview;
+            self.keep_find_options(cx);
+            self.open_in_group(group, id, pinned, window, cx);
+        }
         if self.editors.active_group != group || self.editors.active_editor() != Some(id) {
             self.keep_find_options(cx);
             self.editors.activate_group(group);
