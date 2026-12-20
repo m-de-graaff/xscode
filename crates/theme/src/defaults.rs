@@ -613,6 +613,24 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         ],
     ),
     (
+        "badge.background",
+        [
+            Hex(0x4d4d4dff),
+            Hex(0xc4c4c4ff),
+            Hex(0x000000ff),
+            Hex(0x0f4a85ff),
+        ],
+    ),
+    (
+        "badge.foreground",
+        [
+            Hex(0xffffffff),
+            Hex(0x333333ff),
+            Hex(0xffffffff),
+            Hex(0xffffffff),
+        ],
+    ),
+    (
         "tab.dragAndDropBorder",
         [
             Ref("tab.activeForeground"),

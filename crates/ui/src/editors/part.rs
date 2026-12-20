@@ -214,7 +214,7 @@ impl EditorPart {
 }
 
 /// A tab's file, for its label: the folder it is in, relative to the open folder when it is in it.
-fn label_input(doc: &Document, folder: Option<&Path>) -> LabelInput {
+pub(crate) fn label_input(doc: &Document, folder: Option<&Path>) -> LabelInput {
     let Some(path) = &doc.path else {
         return LabelInput {
             name: doc.name(),

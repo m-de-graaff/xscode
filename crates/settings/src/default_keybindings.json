@@ -195,6 +195,7 @@
     { "key": "ctrl+,", "command": "workbench.action.openSettings" },
     { "key": "ctrl+b", "command": "workbench.action.toggleSidebarVisibility" },
     { "key": "ctrl+shift+e", "command": "workbench.view.explorer" },
+    { "key": "ctrl+k e", "command": "workbench.files.action.focusOpenEditorsView" },
     { "key": "ctrl+0", "command": "workbench.action.focusSideBar" },
     { "key": "ctrl+j", "command": "workbench.action.togglePanel" },
     { "key": "ctrl+g", "command": "workbench.action.gotoLine" },

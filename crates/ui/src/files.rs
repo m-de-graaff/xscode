@@ -577,6 +577,7 @@ impl Shell {
     /// The editor calls this for every change, and for every blink of the cursor. VS Code's
     /// `window.title`: `${dirty}${activeEditorShort}${separator}${rootName}${separator}${appName}`.
     pub(crate) fn update_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_open_editors(cx);
         let mut parts = Vec::new();
         if let Some(doc) = self.active_doc() {
             let dirty = if doc.is_dirty(cx) { "\u{25cf} " } else { "" };

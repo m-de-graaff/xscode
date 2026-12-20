@@ -8,6 +8,7 @@ pub mod groups;
 pub mod labels;
 pub mod menu;
 pub mod navigation;
+pub mod open_editors;
 pub mod part;
 pub mod restore;
 

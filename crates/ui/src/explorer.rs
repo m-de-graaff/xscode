@@ -27,9 +27,10 @@ mod find;
 mod menu;
 mod names;
 mod nesting;
+pub(crate) mod open_editors;
 pub(crate) mod operations;
 mod selection;
-mod sort;
+pub(crate) mod sort;
 mod tree;
 mod undo;
 
@@ -155,6 +156,32 @@ pub enum ExplorerEvent {
     Moved { from: PathBuf, to: PathBuf },
     /// The explorer deleted these files and folders.
     Deleted(Vec<PathBuf>),
+    /// A row of the Open Editors view was clicked, or chosen with the keyboard.
+    OpenEditor {
+        group: crate::editors::part::GroupId,
+        doc: crate::editors::part::DocId,
+        focus_editor: bool,
+    },
+    /// The close action of a row of the Open Editors view, or a middle-click on it.
+    CloseEditor {
+        group: crate::editors::part::GroupId,
+        doc: crate::editors::part::DocId,
+    },
+    /// The unpin action of a pinned row of the Open Editors view.
+    UnpinEditor {
+        group: crate::editors::part::GroupId,
+        doc: crate::editors::part::DocId,
+    },
+    /// The close action of a group's row of the Open Editors view.
+    CloseGroup(crate::editors::part::GroupId),
+    /// A right-click on a row of the Open Editors view: the tab's menu.
+    EditorMenu {
+        group: crate::editors::part::GroupId,
+        doc: crate::editors::part::DocId,
+        position: gpui::Point<gpui::Pixels>,
+    },
+    /// An action of the Open Editors view's header runs this command.
+    Run(&'static str),
     /// A right-click asks for this menu where the mouse is.
     ContextMenu {
         position: gpui::Point<gpui::Pixels>,
@@ -225,6 +252,8 @@ impl Options {
 
 pub struct Explorer {
     backend: Arc<dyn Backend>,
+    /// The Open Editors view above the folder.
+    open_editors: open_editors::OpenEditors,
     /// The workspace folder; `None` without one.
     tree: Option<Tree>,
     options: Options,
@@ -284,6 +313,7 @@ impl Explorer {
     pub fn new(backend: Arc<dyn Backend>, cx: &mut Context<Self>) -> Explorer {
         Explorer {
             backend,
+            open_editors: open_editors::OpenEditors::new(cx.focus_handle()),
             tree: None,
             options: Options::new(&Settings::default()),
             listing: HashSet::new(),
@@ -331,6 +361,8 @@ impl Explorer {
 
     /// Follows the settings: the order, what is hidden, nesting and compact folders.
     pub fn set_settings(&mut self, settings: &Settings, cx: &mut Context<Self>) {
+        self.open_editors.visible = settings.explorer.open_editors_visible;
+        self.open_editors.min_visible = settings.explorer.open_editors_min_visible;
         let git_ignore_on = settings.explorer.exclude_git_ignore && !self.options.git_ignore;
         let options = Options::new(settings);
         let watch_again = options.watcher_exclude != self.options.watcher_exclude;
@@ -1111,6 +1143,7 @@ impl Render for Explorer {
             .text_color(rgba(colors.side_bar_section_fg))
             .child(SharedString::from(name.to_uppercase()))
             .children(actions);
+        let open_editors = self.render_open_editors(window, cx);
         let welcome = self.tree.is_none().then(|| {
             let button = div()
                 .id("explorer-open-folder")
@@ -1497,6 +1530,7 @@ impl Render for Explorer {
                 }),
             )
             .child(title)
+            .children(open_editors)
             .child(header)
             .children(welcome)
             .children(list)

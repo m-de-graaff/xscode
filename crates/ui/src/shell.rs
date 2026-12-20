@@ -152,6 +152,24 @@ impl Shell {
                 ExplorerEvent::Changed(changes) => shell.files_changed(changes, window, cx),
                 ExplorerEvent::Moved { from, to } => shell.file_moved(from, to, window, cx),
                 ExplorerEvent::Deleted(paths) => shell.files_deleted(paths, window, cx),
+                ExplorerEvent::OpenEditor {
+                    group,
+                    doc,
+                    focus_editor,
+                } => shell.open_editor_row(*group, *doc, *focus_editor, window, cx),
+                ExplorerEvent::CloseEditor { group, doc } => {
+                    shell.close_editors(*group, vec![*doc], window, cx)
+                }
+                ExplorerEvent::UnpinEditor { group, doc } => shell.unpin(*group, *doc, cx),
+                ExplorerEvent::CloseGroup(group) => shell.close_group_row(*group, window, cx),
+                ExplorerEvent::EditorMenu {
+                    group,
+                    doc,
+                    position,
+                } => shell.open_tab_menu(*group, *doc, *position, window, cx),
+                ExplorerEvent::Run(id) => {
+                    shell.run(id, window, cx);
+                }
                 ExplorerEvent::ContextMenu { position, entries } => shell.show_context_menu(
                     entries.clone(),
                     *position,

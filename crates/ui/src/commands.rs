@@ -627,6 +627,10 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::toggle_side_bar),
     ),
     (
+        "workbench.files.action.focusOpenEditorsView",
+        Command::Window(Shell::focus_open_editors_view),
+    ),
+    (
         "workbench.view.explorer",
         Command::Window(Shell::show_explorer),
     ),

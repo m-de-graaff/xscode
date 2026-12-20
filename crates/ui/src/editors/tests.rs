@@ -1725,3 +1725,89 @@ fn every_backup_opens_even_without_the_tabs_kept(cx: &mut TestAppContext) {
     assert_eq!(doc_in(&shell, cx, "a.txt", group).0, "yaaa");
     assert_eq!(doc_in(&shell, cx, "b.txt", group).0, "xbbb");
 }
+
+/// The rows of the Open Editors view: a group's label, or a file's name.
+fn open_editor_rows(shell: &Entity<Shell>, cx: &VisualTestContext) -> Vec<String> {
+    shell.read_with(cx, |shell, cx| shell.explorer.read(cx).open_editor_rows())
+}
+
+#[gpui::test]
+fn ctrl_k_e_shows_the_open_editors(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    // As in VS Code, the view is hidden until it is asked for.
+    assert!(cx.debug_bounds("open-editors-header").is_none());
+    cx.simulate_keystrokes("ctrl-k e");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("open-editors-header").is_some());
+    assert_eq!(open_editor_rows(&shell, cx), ["a.txt", "b.txt"]);
+    let header = bounds(cx, "open-editors-header");
+    let folder = bounds(cx, "explorer-header");
+    assert!(header.origin.y < folder.origin.y);
+    // Two rows of 22 pixels.
+    assert_eq!(bounds(cx, "open-editors-list").size.height, px(44.0));
+}
+
+#[gpui::test]
+fn with_two_groups_the_open_editors_show_each_group(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-\\ ctrl-k e");
+    cx.run_until_parked();
+    assert_eq!(
+        open_editor_rows(&shell, cx),
+        ["GROUP 1", "a.txt", "b.txt", "GROUP 2", "b.txt"]
+    );
+}
+
+#[gpui::test]
+fn an_open_editor_row_opens_and_closes_its_editor(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-k e");
+    cx.run_until_parked();
+    let group = active_group(&shell, cx);
+    click(cx, &format!("open-editor-{group}-a.txt"));
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.txt"));
+    // The close action shows while the row is under the mouse.
+    let row = bounds(cx, &format!("open-editor-{group}-b.txt"));
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    click(cx, &format!("open-editor-close-{group}-b.txt"));
+    assert_eq!(tabs(&shell, cx), ["a.txt"]);
+    assert_eq!(open_editor_rows(&shell, cx), ["a.txt"]);
+}
+
+#[gpui::test]
+fn the_open_editors_count_the_unsaved_files(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-k e");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("open-editors-dirty-count").is_none());
+    // Ctrl+K E puts the keyboard in the view: back to the editor.
+    click(cx, "tab-b.txt");
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    let count = shell.read_with(cx, |shell, cx| shell.explorer.read(cx).dirty_count());
+    assert_eq!(count, 1);
+    assert!(cx.debug_bounds("open-editors-dirty-count").is_some());
+}
+
+#[gpui::test]
+fn the_open_editors_follow_their_settings(cx: &mut TestAppContext) {
+    let setup = setup();
+    user_settings(
+        &setup,
+        r#"{
+            "explorer.openEditors.sortOrder": "alphabetical",
+            "explorer.openEditors.visible": 2
+        }"#,
+    );
+    let (shell, cx) = start(cx, &setup, &["b.txt", "src/c.rs", "a.txt"]);
+    cx.simulate_keystrokes("ctrl-k e");
+    cx.run_until_parked();
+    assert_eq!(open_editor_rows(&shell, cx), ["a.txt", "b.txt", "c.rs"]);
+    // Two rows show; the third scrolls.
+    assert_eq!(bounds(cx, "open-editors-list").size.height, px(44.0));
+}
