@@ -1433,3 +1433,157 @@ fn the_actions_beside_the_tabs_split_and_show_more(cx: &mut TestAppContext) {
         "{settings}"
     );
 }
+
+/// The rows of the open quick pick, and the one with the keyboard.
+fn picker(shell: &Entity<Shell>, cx: &VisualTestContext) -> Option<(Vec<String>, Option<usize>)> {
+    shell.read_with(cx, |shell, cx| {
+        let pick = shell.quick_input.as_ref()?.pick.read(cx);
+        let labels = pick.shown_labels().into_iter().map(str::to_owned).collect();
+        Some((labels, pick.active_item()))
+    })
+}
+
+fn hold_ctrl(cx: &mut VisualTestContext, held: bool) {
+    let modifiers = if held { ctrl() } else { Modifiers::none() };
+    cx.simulate_modifiers_change(modifiers);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn ctrl_tab_lists_the_groups_editors_by_use_and_letting_go_opens_one(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt", "src/c.rs"]);
+    hold_ctrl(cx, true);
+    cx.simulate_keystrokes("ctrl-tab");
+    cx.run_until_parked();
+    // The one used before is chosen.
+    assert_eq!(
+        picker(&shell, cx).unwrap(),
+        (vec!["c.rs".into(), "b.txt".into(), "a.txt".into()], Some(1))
+    );
+    cx.simulate_keystrokes("ctrl-tab");
+    cx.run_until_parked();
+    assert_eq!(picker(&shell, cx).unwrap().1, Some(2));
+    hold_ctrl(cx, false);
+    assert!(picker(&shell, cx).is_none());
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.txt"));
+    // Ctrl+Shift+Tab starts at the one used longest ago.
+    hold_ctrl(cx, true);
+    cx.simulate_keystrokes("ctrl-shift-tab");
+    cx.run_until_parked();
+    assert_eq!(
+        picker(&shell, cx).unwrap(),
+        (vec!["a.txt".into(), "c.rs".into(), "b.txt".into()], Some(2))
+    );
+    hold_ctrl(cx, false);
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+}
+
+#[gpui::test]
+fn ctrl_k_ctrl_p_lists_the_editors_of_every_group(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-alt-right");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-k ctrl-p");
+    cx.run_until_parked();
+    assert_eq!(picker(&shell, cx).unwrap().0, ["a.txt", "b.txt"]);
+    // Enter on the first: it shows in its group, the first.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    assert_eq!(active_group(&shell, cx), ids[0]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.txt"));
+}
+
+#[gpui::test]
+fn ctrl_page_down_goes_through_the_tabs_and_on_to_the_next_group(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-\\");
+    cx.run_until_parked();
+    let ids = groups(&shell, cx);
+    cx.simulate_keystrokes("ctrl-1 ctrl-pageup");
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.txt"));
+    cx.simulate_keystrokes("ctrl-pagedown ctrl-pagedown");
+    cx.run_until_parked();
+    assert_eq!(active_group(&shell, cx), ids[1]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+    // Past the last group, round to the first.
+    cx.simulate_keystrokes("ctrl-pagedown");
+    cx.run_until_parked();
+    assert_eq!(active_group(&shell, cx), ids[0]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.txt"));
+    // In the group only, round its own tabs.
+    cx.simulate_keystrokes("ctrl-k ctrl-pageup");
+    cx.run_until_parked();
+    assert_eq!(active_group(&shell, cx), ids[0]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+}
+
+#[gpui::test]
+fn alt_number_shows_the_tab_at_that_place_and_ctrl_shift_page_moves_it(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt", "src/c.rs"]);
+    cx.simulate_keystrokes("alt-1");
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.txt"));
+    cx.simulate_keystrokes("alt-0");
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx).as_deref(), Some("c.rs"));
+    cx.simulate_keystrokes("alt-2 ctrl-shift-pageup");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["b.txt", "a.txt", "c.rs"]);
+    cx.simulate_keystrokes("ctrl-shift-pagedown ctrl-shift-pagedown");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["a.txt", "c.rs", "b.txt"]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+    // A place with no tab: nothing.
+    cx.simulate_keystrokes("alt-5");
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+}
+
+#[gpui::test]
+fn alt_left_goes_back_to_the_editor_and_the_place_before(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    cx.simulate_keystrokes("end");
+    cx.run_until_parked();
+    open(&shell, cx, &setup.path("b.txt"));
+    cx.simulate_keystrokes("alt-left");
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.txt"));
+    let group = active_group(&shell, cx);
+    assert_eq!(group_view(&shell, cx, group).1, (1, 4));
+    cx.simulate_keystrokes("alt-right");
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+    // Back to an editor that was closed opens it again.
+    cx.simulate_keystrokes("alt-left ctrl-w");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["b.txt"]);
+    cx.simulate_keystrokes("alt-left");
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.txt"));
+}
+
+#[gpui::test]
+fn ctrl_shift_t_opens_the_last_closed_editor_where_it_was(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt", "src/c.rs"]);
+    cx.simulate_keystrokes("alt-2 ctrl-w");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["a.txt"]);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["a.txt", "c.rs"]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("c.rs"));
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["a.txt", "b.txt", "c.rs"]);
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+}

@@ -357,6 +357,94 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::toggle_keep_editors),
     ),
     (
+        "workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup",
+        Command::Window(Shell::quick_open_previous_editor),
+    ),
+    (
+        "workbench.action.quickOpenLeastRecentlyUsedEditorInGroup",
+        Command::Window(Shell::quick_open_least_recent_editor),
+    ),
+    (
+        "workbench.action.showAllEditors",
+        Command::Window(Shell::show_all_editors),
+    ),
+    (
+        "workbench.action.nextEditor",
+        Command::Window(Shell::next_editor),
+    ),
+    (
+        "workbench.action.previousEditor",
+        Command::Window(Shell::previous_editor),
+    ),
+    (
+        "workbench.action.nextEditorInGroup",
+        Command::Window(Shell::next_editor_in_group),
+    ),
+    (
+        "workbench.action.previousEditorInGroup",
+        Command::Window(Shell::previous_editor_in_group),
+    ),
+    (
+        "workbench.action.lastEditorInGroup",
+        Command::Window(Shell::last_editor_in_group),
+    ),
+    (
+        "workbench.action.moveEditorLeftInGroup",
+        Command::Window(|shell, window, cx| shell.move_editor_in_group(false, window, cx)),
+    ),
+    (
+        "workbench.action.moveEditorRightInGroup",
+        Command::Window(|shell, window, cx| shell.move_editor_in_group(true, window, cx)),
+    ),
+    (
+        "workbench.action.navigateBack",
+        Command::Window(Shell::navigate_back),
+    ),
+    (
+        "workbench.action.navigateForward",
+        Command::Window(Shell::navigate_forward),
+    ),
+    (
+        "workbench.action.reopenClosedEditor",
+        Command::Window(Shell::reopen_closed_editor),
+    ),
+    (
+        "workbench.action.openEditorAtIndex1",
+        Command::Window(|shell, window, cx| shell.open_editor_at(0, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex2",
+        Command::Window(|shell, window, cx| shell.open_editor_at(1, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex3",
+        Command::Window(|shell, window, cx| shell.open_editor_at(2, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex4",
+        Command::Window(|shell, window, cx| shell.open_editor_at(3, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex5",
+        Command::Window(|shell, window, cx| shell.open_editor_at(4, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex6",
+        Command::Window(|shell, window, cx| shell.open_editor_at(5, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex7",
+        Command::Window(|shell, window, cx| shell.open_editor_at(6, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex8",
+        Command::Window(|shell, window, cx| shell.open_editor_at(7, window, cx)),
+    ),
+    (
+        "workbench.action.openEditorAtIndex9",
+        Command::Window(|shell, window, cx| shell.open_editor_at(8, window, cx)),
+    ),
+    (
         "workbench.action.closeGroup",
         Command::Window(Shell::close_group),
     ),

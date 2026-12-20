@@ -1,6 +1,7 @@
 //! The quick pick in the window: one at a time, what it is for, and where the keyboard goes when
 //! it closes. As VS Code's `quickInputController.ts`, it hides when the keyboard goes elsewhere.
 
+use crate::editors::part::{DocId, GroupId};
 use gpui::{
     AnyElement, AppContext, Context, Entity, FocusHandle, IntoElement, Subscription, Task, Window,
 };
@@ -27,6 +28,8 @@ pub enum Purpose {
         reopen: bool,
         keys: Vec<&'static str>,
     },
+    /// An editor picker, and the group and editor of each row.
+    Editors(Vec<(GroupId, DocId)>),
 }
 
 pub struct QuickInput {
@@ -94,6 +97,11 @@ impl Shell {
             ) => {
                 let index = *index;
                 self.encoding_pick_accepted(index, window, cx);
+            }
+            (QuickEvent::Accepted(Some(index)), Purpose::Editors(editors)) => {
+                if let Some(editor) = editors.get(*index).copied() {
+                    self.editor_picked(editor, window, cx);
+                }
             }
             (QuickEvent::Accepted(Some(index)), Purpose::Language(_)) => {
                 let index = *index;

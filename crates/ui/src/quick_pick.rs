@@ -12,7 +12,7 @@ use gpui::{
     Animation, AnimationExt, App, AppContext, BoxShadow, Context, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
     ParentElement, Render, ScrollEvent, SharedString, StatefulInteractiveElement, Styled,
-    StyledText, Subscription, Window, div, point, px, rgba,
+    StyledText, Subscription, Window, div, point, prelude::FluentBuilder, px, rgba,
 };
 
 use crate::active_theme;
@@ -98,6 +98,8 @@ pub struct QuickPick {
     wheel_rest: f32,
     /// Each opening animates anew.
     pub id: usize,
+    /// Ctrl+Tab's editor picker: letting go of Ctrl accepts (`quickNavigate`).
+    quick_navigate: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -130,6 +132,7 @@ impl QuickPick {
             scroll: 0,
             wheel_rest: 0.0,
             id,
+            quick_navigate: false,
             _subscriptions: vec![changed],
         };
         pick.filter("");
@@ -178,6 +181,13 @@ impl QuickPick {
     }
 
     /// Puts the keyboard on this item, such as the one in use.
+    /// Letting go of Ctrl accepts the row with the keyboard, and Ctrl+Tab moves through the rows
+    /// (`inEditorsPicker`).
+    pub fn set_quick_navigate(&mut self, quick_navigate: bool, cx: &mut Context<Self>) {
+        self.quick_navigate = quick_navigate;
+        cx.notify();
+    }
+
     pub fn set_active_item(&mut self, index: usize) {
         if let Some(row) = self.shown.iter().position(|shown| shown.index == index) {
             self.active = row;
@@ -284,10 +294,22 @@ impl QuickPick {
         let page = MAX_ROWS.saturating_sub(1).max(1);
         let last = count.saturating_sub(1);
         self.active = match id {
-            "quickInput.next" if self.active >= last => 0,
-            "quickInput.next" => self.active + 1,
-            "quickInput.previous" if self.active == 0 => last,
-            "quickInput.previous" => self.active - 1,
+            "quickInput.next" | "workbench.action.quickOpenNavigateNextInEditorPicker"
+                if self.active >= last =>
+            {
+                0
+            }
+            "quickInput.next" | "workbench.action.quickOpenNavigateNextInEditorPicker" => {
+                self.active + 1
+            }
+            "quickInput.previous" | "workbench.action.quickOpenNavigatePreviousInEditorPicker"
+                if self.active == 0 =>
+            {
+                last
+            }
+            "quickInput.previous" | "workbench.action.quickOpenNavigatePreviousInEditorPicker" => {
+                self.active - 1
+            }
             "quickInput.pageNext" => (self.active + page).min(last),
             "quickInput.pagePrevious" => self.active.saturating_sub(page),
             "quickInput.first" => 0,
@@ -405,6 +427,8 @@ impl<E: Styled + StatefulInteractiveElement> HoverBg for E {
 
 /// The commands of `quickInputActions.ts` that the pick runs itself.
 pub const QUICK_INPUT_COMMANDS: &[&str] = &[
+    "workbench.action.quickOpenNavigateNextInEditorPicker",
+    "workbench.action.quickOpenNavigatePreviousInEditorPicker",
     "quickInput.next",
     "quickInput.previous",
     "quickInput.pageNext",
@@ -485,8 +509,24 @@ impl Render for QuickPick {
         // `widget.border` is none but in high contrast.
         let widget_border =
             (colors.widget_border_outer & 0xff != 0).then_some(colors.widget_border_outer);
+        let mut context = gpui::KeyContext::default();
+        context.add("inQuickInput");
+        if self.quick_navigate {
+            context.add("inQuickOpen");
+            context.add("inEditorsPicker");
+        }
+        let quick_navigate = self.quick_navigate;
         div()
-            .key_context("inQuickInput")
+            .key_context(context)
+            .when(quick_navigate, |pick| {
+                pick.on_modifiers_changed(cx.listener(
+                    |pick, event: &gpui::ModifiersChangedEvent, _, cx| {
+                        if !event.modifiers.control {
+                            cx.emit(QuickEvent::Accepted(pick.active_item()));
+                        }
+                    },
+                ))
+            })
             .on_action(cx.listener(|pick, command: &RunCommand, _, cx| {
                 if !pick.run(&command.id, cx) {
                     cx.propagate();

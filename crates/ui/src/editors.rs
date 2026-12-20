@@ -7,6 +7,7 @@ pub mod group_model;
 pub mod groups;
 pub mod labels;
 pub mod menu;
+pub mod navigation;
 pub mod part;
 
 #[cfg(test)]

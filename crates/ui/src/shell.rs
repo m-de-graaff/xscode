@@ -271,6 +271,12 @@ impl Shell {
             context.add("activeEditorIsPinned");
         }
         self.add_group_context(&mut context);
+        if self.editors.history.can_go_back() {
+            context.add("canNavigateBack");
+        }
+        if self.editors.history.can_go_forward() {
+            context.add("canNavigateForward");
+        }
         context
     }
 }

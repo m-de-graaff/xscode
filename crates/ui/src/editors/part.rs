@@ -59,6 +59,8 @@ pub struct EditorPart {
     pub editor_drop: Option<super::dnd::EditorDrop>,
     /// The group and the editor of the open tab menu, which its items work on.
     pub menu_editor: Option<(GroupId, Option<DocId>)>,
+    /// The places Alt+Left and Alt+Right go through, and the closed editors.
+    pub history: super::navigation::History,
 }
 
 impl EditorPart {
@@ -74,6 +76,7 @@ impl EditorPart {
             tab_drop: None,
             editor_drop: None,
             menu_editor: None,
+            history: super::navigation::History::default(),
         }
     }
 
@@ -623,6 +626,7 @@ impl Shell {
     /// The active editor changed, or its file's name: the title, the explorer and the window
     /// follow.
     pub(crate) fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.record_navigation(cx);
         self.update_title(window, cx);
         let shown = self.active_doc().and_then(|doc| doc.path.clone());
         self.explorer
@@ -687,6 +691,7 @@ impl Shell {
             .doc(id)
             .and_then(|doc| doc.view_in(group))
             .is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx));
+        self.remember_closed(group, id, cx);
         if let Some(model) = self.editors.group_mut(group).map(|group| &mut group.model) {
             model.close(&id);
         }
