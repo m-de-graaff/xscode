@@ -143,7 +143,7 @@ impl EditorView {
 impl Shell {
     /// `workbench.action.gotoLine`.
     pub fn go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.active_doc() else {
             return;
         };
         let view = doc.view.read(cx);
@@ -160,7 +160,7 @@ impl Shell {
 
     /// The text changed: the row says what Enter does, and the line shows.
     pub(crate) fn go_to_line_changed(&mut self, text: &str, cx: &mut Context<Self>) {
-        let (Some(doc), Some(input)) = (&self.document, &self.quick_input) else {
+        let (Some(doc), Some(input)) = (self.active_doc(), &self.quick_input) else {
             return;
         };
         let target = parse(&doc.view.read(cx).editor, text);
@@ -173,7 +173,7 @@ impl Shell {
 
     /// Enter: the cursor goes to the place typed. Nothing happens before a line is typed.
     pub(crate) fn go_to_line_accepted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(doc), Some(input)) = (&self.document, &self.quick_input) else {
+        let (Some(doc), Some(input)) = (self.active_doc(), &self.quick_input) else {
             return;
         };
         let text = input.pick.read(cx).text(cx);
@@ -278,8 +278,7 @@ mod tests {
     fn cursor(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Position {
         shell.read_with(cx, |shell, cx| {
             shell
-                .document
-                .as_ref()
+                .active_doc()
                 .unwrap()
                 .view
                 .read(cx)
@@ -291,7 +290,7 @@ mod tests {
 
     fn top(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> f64 {
         shell.read_with(cx, |shell, cx| {
-            shell.document.as_ref().unwrap().view.read(cx).scroll.top()
+            shell.active_doc().unwrap().view.read(cx).scroll.top()
         })
     }
 
@@ -355,7 +354,7 @@ mod tests {
 
     fn previewed(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<usize> {
         shell.read_with(cx, |shell, cx| {
-            shell.document.as_ref().unwrap().view.read(cx).preview_line
+            shell.active_doc().unwrap().view.read(cx).preview_line
         })
     }
 

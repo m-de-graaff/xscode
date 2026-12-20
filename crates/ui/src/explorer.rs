@@ -254,8 +254,8 @@ pub struct Explorer {
     edit: Option<edit::NameEdit>,
     /// What Cut or Copy took.
     clipboard: Option<operations::Clipboard>,
-    /// The open file, when it has unsaved changes.
-    unsaved: Option<PathBuf>,
+    /// The open files that have unsaved changes.
+    unsaved: Vec<PathBuf>,
     /// What the open context menu's commands work on.
     menu_target: Option<Vec<PathBuf>>,
     /// The folder dragged rows would go into, and the wait before it opens.
@@ -299,7 +299,7 @@ impl Explorer {
             drag: None,
             edit: None,
             clipboard: None,
-            unsaved: None,
+            unsaved: Vec::new(),
             menu_target: None,
             drop_target: None,
             auto_expand: None,
@@ -467,9 +467,9 @@ impl Explorer {
             .unwrap_or_default()
     }
 
-    /// The open file has unsaved changes, or not: deleting it asks about them.
-    pub fn set_unsaved(&mut self, path: Option<&Path>) {
-        self.unsaved = path.map(Path::to_owned);
+    /// The open files that have unsaved changes: deleting them asks about them.
+    pub fn set_unsaved(&mut self, paths: Vec<PathBuf>) {
+        self.unsaved = paths;
     }
 
     /// The file in the editor is shown, selected and scrolled to, as `explorer.autoReveal` says.

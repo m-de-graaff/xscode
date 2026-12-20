@@ -121,7 +121,7 @@ impl Shell {
             error: false,
         };
         let mut items = Vec::new();
-        if let Some(failure) = self.document.as_ref().and_then(|doc| doc.save_failure()) {
+        if let Some(failure) = self.active_doc().and_then(|doc| doc.save_failure()) {
             items.push(StatusItem {
                 command: Some("workbench.action.files.save"),
                 error: true,
@@ -131,7 +131,7 @@ impl Shell {
         if let Some(message) = keymap::status_message(cx) {
             items.push(item("status-message", Side::Left, message.to_owned()));
         }
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.active_doc() else {
             return items;
         };
         let editor = &doc.view.read(cx).editor;

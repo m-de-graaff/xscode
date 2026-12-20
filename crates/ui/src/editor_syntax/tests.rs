@@ -76,7 +76,7 @@ fn a_rust_file_is_colored_and_stays_colored_while_typing(cx: &mut TestAppContext
     cx.run_until_parked();
     let first = |cx: &mut gpui::VisualTestContext, line: usize| {
         shell.read_with(cx, |shell, cx| {
-            let editor = &shell.document.as_ref().unwrap().view.read(cx).editor;
+            let editor = &shell.active_doc().unwrap().view.read(cx).editor;
             assert_eq!(editor.language(), Some(Language::Rust));
             assert!(editor.is_parsed());
             let spans = editor.syntax_highlights(line..line + 1);
@@ -110,7 +110,7 @@ fn a_text_file_is_not_colored(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     shell.read_with(cx, |shell, cx| {
-        let editor = &shell.document.as_ref().unwrap().view.read(cx).editor;
+        let editor = &shell.active_doc().unwrap().view.read(cx).editor;
         assert_eq!(editor.language(), None);
     });
 }

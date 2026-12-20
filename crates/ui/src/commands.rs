@@ -311,6 +311,22 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::save_file_as),
     ),
     (
+        "workbench.action.closeActiveEditor",
+        Command::Window(Shell::close_active_editor),
+    ),
+    (
+        "workbench.action.closeAllEditors",
+        Command::Window(Shell::close_all_editors),
+    ),
+    (
+        "workbench.action.closeEditorsInGroup",
+        Command::Window(Shell::close_all_editors),
+    ),
+    (
+        "workbench.action.closeUnmodifiedEditors",
+        Command::Window(Shell::close_saved_editors),
+    ),
+    (
         "workbench.action.closeWindow",
         Command::Window(Shell::close_window),
     ),

@@ -33,7 +33,7 @@ fn open<'a>(
 fn shows(shell: &Entity<Shell>, cx: &VisualTestContext, title: &str, text: &str) {
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.title, format!("{title} - xscode"));
-        let doc = shell.document.as_ref().unwrap();
+        let doc = shell.active_doc().unwrap();
         assert_eq!(doc.view.read(cx).editor.buffer().text(), text);
     });
 }
@@ -120,7 +120,7 @@ fn a_file_saved_under_a_name_takes_its_language_and_shows_in_the_explorer(cx: &m
     cx.simulate_keystrokes("ctrl-n");
     cx.simulate_input("x");
     shell.read_with(cx, |shell, _| {
-        assert_eq!(shell.document.as_ref().unwrap().language_id, "plaintext");
+        assert_eq!(shell.active_doc().unwrap().language_id, "plaintext");
     });
     cx.simulate_keystrokes("ctrl-s");
     // In the folder the explorer shows.
@@ -129,7 +129,7 @@ fn a_file_saved_under_a_name_takes_its_language_and_shows_in_the_explorer(cx: &m
     cx.run_until_parked();
     shows(&shell, cx, "main.rs", "x");
     let explorer = shell.read_with(cx, |shell, cx| {
-        let doc = shell.document.as_ref().unwrap();
+        let doc = shell.active_doc().unwrap();
         assert_eq!(doc.language_id, "rust");
         let language = doc.view.read(cx).editor.language();
         assert_eq!(language, Some(syntax::Language::Rust));
@@ -224,42 +224,40 @@ fn a_binary_file_is_not_shown(cx: &mut TestAppContext) {
     assert_eq!(message, "Could not open 'a.txt'.");
     assert!(detail.starts_with("It is a binary file"));
     cx.simulate_prompt_answer("OK");
-    shell.read_with(cx, |shell, _| assert!(shell.document.is_none()));
+    shell.read_with(cx, |shell, _| assert!(shell.active_doc().is_none()));
     // The keys still work.
     cx.simulate_keystrokes("ctrl-n");
     shows(&shell, cx, "Untitled-1", "");
 }
 
 #[gpui::test]
-fn opening_another_file_asks_about_changes(cx: &mut TestAppContext) {
+fn another_file_opens_in_its_own_tab_and_the_changes_stay(cx: &mut TestAppContext) {
     let (dir, path, shell, cx) = open(cx, Some(b"one"));
     let other = dir.path().join("b.txt");
     fs::write(&other, "two").unwrap();
     cx.simulate_input("x");
-    for (answer, title, text) in [
-        ("Cancel", "\u{25cf} a.txt", "xone"),
-        ("Save", "b.txt", "two"),
-    ] {
-        cx.simulate_keystrokes("ctrl-o");
-        cx.simulate_path_prompt_response(|_| Some(vec![other.clone()]));
-        cx.run_until_parked();
-        cx.simulate_prompt_answer(answer);
-        cx.run_until_parked();
-        shows(&shell, cx, title, text);
-    }
-    assert_eq!(fs::read(&path).unwrap(), b"xone");
+    cx.simulate_keystrokes("ctrl-o");
+    cx.simulate_path_prompt_response(|_| Some(vec![other.clone()]));
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    shows(&shell, cx, "b.txt", "two");
+    let dirty = shell.read_with(cx, |shell, cx| {
+        let id = shell.doc_by_path(&path).unwrap();
+        shell.doc(id).unwrap().is_dirty(cx)
+    });
+    assert!(dirty);
+    assert_eq!(fs::read(&path).unwrap(), b"one");
 }
 
 #[gpui::test]
-fn opening_the_same_file_shows_what_was_just_saved(cx: &mut TestAppContext) {
+fn opening_an_open_file_shows_its_tab_with_the_changes(cx: &mut TestAppContext) {
     let (_dir, path, shell, cx) = open(cx, Some(b"one"));
     cx.simulate_input("x");
     cx.simulate_keystrokes("ctrl-o");
     cx.simulate_path_prompt_response(|_| Some(vec![path]));
     cx.run_until_parked();
-    cx.simulate_prompt_answer("Save");
-    cx.run_until_parked();
-    shows(&shell, cx, "a.txt", "xone");
+    assert!(!cx.has_pending_prompt());
+    shows(&shell, cx, "\u{25cf} a.txt", "xone");
 }
 
 #[gpui::test]
@@ -282,7 +280,7 @@ fn the_window_closes_after_the_question(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_window_closes_while_an_input_method_composes(cx: &mut TestAppContext) {
     let (_dir, _path, shell, cx) = open(cx, Some(b"one"));
-    let view = shell.read_with(cx, |shell, _| shell.document.as_ref().unwrap().view.clone());
+    let view = shell.read_with(cx, |shell, _| shell.active_doc().unwrap().view.clone());
     view.update_in(cx, |view, window, cx| {
         view.replace_and_mark_text_in_range(None, "k", Some(1..1), window, cx);
     });

@@ -9,6 +9,7 @@ use encoding::Encoding;
 use gpui::{AppContext, AsyncWindowContext, Context, WeakEntity, Window};
 
 use super::{Loaded, ask, may_discard_for_reopen, save_in};
+use crate::editors::part::DocId;
 use crate::quick_access::Purpose;
 use crate::quick_pick::QuickItem;
 use crate::shell::Shell;
@@ -66,7 +67,7 @@ impl Shell {
     /// `workbench.action.editor.changeEncoding`: reopen or save, then the encoding. A file that
     /// was never saved can only be saved with one.
     pub fn change_encoding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.active_doc() else {
             return;
         };
         if doc.path.is_none() {
@@ -87,7 +88,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let path = self.document.as_ref().and_then(|doc| doc.path.clone());
+        let path = self.active_doc().and_then(|doc| doc.path.clone());
         let read = path.map(|path| self.backend.read(&path));
         self.start(window, cx, async move |shell, cx| {
             let guessed = match read {
@@ -114,7 +115,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.active_doc() else {
             return;
         };
         let current = doc.encoding().supported().map(|entry| entry.key);
@@ -165,11 +166,14 @@ impl Shell {
 
     /// The file again, read with this encoding. Unsaved changes are given up after a question.
     fn reopen_with(&mut self, encoding: Encoding, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.active_doc_id() else {
+            return;
+        };
         self.start(window, cx, async move |shell, cx| {
-            if !may_discard_for_reopen(&shell, cx).await {
+            if !may_discard_for_reopen(&shell, id, cx).await {
                 return;
             }
-            reopen(&shell, encoding, cx).await;
+            reopen(&shell, id, encoding, cx).await;
         });
     }
 
@@ -177,23 +181,29 @@ impl Shell {
     /// document takes once it is written; a save that fails or is cancelled leaves it as it was.
     /// A file that was never saved keeps the encoding for when it is.
     fn save_with(&mut self, encoding: Encoding, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.document.as_mut() else {
+        let Some(doc) = self.active_doc_mut() else {
             return;
         };
+        let id = doc.id;
         if doc.path.is_none() {
             doc.encoding = encoding;
             cx.notify();
             return;
         }
         self.start(window, cx, async move |shell, cx| {
-            save_in(&shell, false, Some(encoding), cx).await;
+            save_in(&shell, id, false, Some(encoding), cx).await;
         });
     }
 }
 
-async fn reopen(shell: &WeakEntity<Shell>, encoding: Encoding, cx: &mut AsyncWindowContext) {
+async fn reopen(
+    shell: &WeakEntity<Shell>,
+    id: DocId,
+    encoding: Encoding,
+    cx: &mut AsyncWindowContext,
+) {
     let start = shell.read_with(cx, |shell, _| {
-        let path = shell.document.as_ref()?.path.clone()?;
+        let path = shell.doc(id)?.path.clone()?;
         Some((shell.backend.read(&path), path, shell.settings.eol))
     });
     let Ok(Some((read, path, eol))) = start else {
@@ -215,8 +225,8 @@ async fn reopen(shell: &WeakEntity<Shell>, encoding: Encoding, cx: &mut AsyncWin
         Ok(loaded) => {
             let _ = shell.update_in(cx, |shell, window, cx| {
                 // The unsaved text the user gave up, and its backup, go now.
-                shell.throw_away_backup(cx);
-                shell.show(Some(path), loaded, window, cx);
+                shell.throw_away_backup(id, cx);
+                shell.show_again(id, loaded, window, cx);
             });
         }
         Err(err) => {
@@ -286,8 +296,7 @@ mod tests {
     fn text(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
         shell.read_with(cx, |shell, cx| {
             shell
-                .document
-                .as_ref()
+                .active_doc()
                 .unwrap()
                 .view
                 .read(cx)
@@ -315,9 +324,7 @@ mod tests {
     }
 
     fn dirty(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
-        shell.read_with(cx, |shell, cx| {
-            shell.document.as_ref().unwrap().is_dirty(cx)
-        })
+        shell.read_with(cx, |shell, cx| shell.active_doc().unwrap().is_dirty(cx))
     }
 
     #[gpui::test]
@@ -397,9 +404,7 @@ mod tests {
         expected.extend("cafÃ©".encode_utf16().flat_map(u16::to_le_bytes));
         assert_eq!(fs::read(&path).unwrap(), expected);
         assert_eq!(encoding_label(&shell, cx), "UTF-16 LE");
-        let dirty = shell.read_with(cx, |shell, cx| {
-            shell.document.as_ref().unwrap().is_dirty(cx)
-        });
+        let dirty = shell.read_with(cx, |shell, cx| shell.active_doc().unwrap().is_dirty(cx));
         assert!(!dirty);
     }
 }

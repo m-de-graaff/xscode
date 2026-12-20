@@ -47,7 +47,7 @@ pub fn language_items(current: &str, empty: bool) -> (Vec<QuickItem>, Vec<Option
 impl Shell {
     /// `workbench.action.editor.changeLanguageMode`.
     pub fn change_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.active_doc() else {
             return;
         };
         let empty = doc.view.read(cx).editor.buffer().len_bytes() == 0;
@@ -77,7 +77,7 @@ impl Shell {
             return;
         };
         self.close_quick_pick(false, window, cx);
-        if let Some(doc) = self.document.as_mut() {
+        if let Some(doc) = self.active_doc_mut() {
             let id = chosen.unwrap_or_else(|| {
                 language_id(doc.path.as_deref(), doc.view.read(cx).editor.buffer())
             });
@@ -144,7 +144,7 @@ mod tests {
                 .find(|item| item.name == "status-language")
                 .map(|item| item.text)
                 .unwrap_or_default();
-            let doc = shell.document.as_ref().unwrap();
+            let doc = shell.active_doc().unwrap();
             (label, doc.view.read(cx).editor.language())
         })
     }

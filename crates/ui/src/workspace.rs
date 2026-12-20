@@ -17,6 +17,7 @@ use state::{Backups, FindState, WorkspaceId, WorkspaceState};
 
 use crate::context_menu::{ContextMenu, MenuEntry, MenuEvent};
 use crate::editor_view::EditorView;
+use crate::editors::part::DocId;
 use crate::explorer::path_label;
 use crate::files::{auto_save, may_discard};
 use crate::shell::Shell;
@@ -104,7 +105,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<PathBuf> {
         self.save_workspace_state(cx);
-        self.document = None;
+        self.forget_editors();
         self.workspace = folder.and_then(|folder| {
             let id = WorkspaceId::for_folder(&folder)?;
             Some(Workspace {
@@ -158,7 +159,7 @@ impl Shell {
         let state = WorkspaceState {
             expanded: self.explorer.read(cx).expanded_relative(),
             scroll_top: self.explorer.read(cx).scroll_top(),
-            open_file: self.document.as_ref().and_then(|doc| doc.path.clone()),
+            open_file: self.active_doc().and_then(|doc| doc.path.clone()),
             find: workspace.find,
             editors: None,
         };
@@ -169,10 +170,13 @@ impl Shell {
 
     /// Takes find's options from the editor, to keep them for the folder.
     pub fn keep_find_options(&mut self, cx: &Context<Self>) {
-        let (Some(workspace), Some(doc)) = (&mut self.workspace, &self.document) else {
+        let Some(view) = self.active_doc().map(|doc| doc.view.clone()) else {
             return;
         };
-        let find = doc.view.read(cx).editor.find_state();
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let find = view.read(cx).editor.find_state();
         workspace.find = FindState {
             match_case: find.match_case,
             whole_word: find.whole_word,
@@ -235,15 +239,17 @@ pub async fn open_folder(
     cx: &mut AsyncWindowContext,
 ) {
     let back_up = shell.read_with(cx, |shell, _| {
-        shell.workspace.is_some()
+        let back_up = shell.workspace.is_some()
             && shell.backups.is_some()
-            && shell.settings.files.hot_exit == HotExit::OnExitAndWindowClose
+            && shell.settings.files.hot_exit == HotExit::OnExitAndWindowClose;
+        let all: Vec<DocId> = shell.documents.iter().map(|doc| doc.id).collect();
+        (back_up, all)
     });
-    let Ok(back_up) = back_up else { return };
+    let Ok((back_up, all)) = back_up else { return };
     let go_on = if back_up {
         auto_save::back_up_for_exit(shell, cx).await
     } else {
-        may_discard(shell, cx).await
+        may_discard(shell, &all, cx).await
     };
     if !go_on {
         return;
@@ -290,7 +296,7 @@ impl Shell {
 
     /// `revealFileInOS` away from the explorer, and `revealActiveFileInWindows`: the open file.
     pub fn reveal_open_file(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(path) = self.document.as_ref().and_then(|doc| doc.path.clone()) {
+        if let Some(path) = self.active_doc().and_then(|doc| doc.path.clone()) {
             cx.reveal_path(&path);
         }
     }
@@ -306,7 +312,7 @@ impl Shell {
     }
 
     fn copy_open_path(&self, relative: bool, cx: &mut Context<Self>) {
-        let Some(path) = self.document.as_ref().and_then(|doc| doc.path.clone()) else {
+        let Some(path) = self.active_doc().and_then(|doc| doc.path.clone()) else {
             return;
         };
         let explorer = &self.settings.explorer;
@@ -421,7 +427,7 @@ mod tests {
         let (shell, cx) = start(cx, &setup, None, None);
         shell.read_with(cx, |shell, _| {
             assert_eq!(shell.workspace.as_ref().unwrap().folder, folder);
-            assert_eq!(shell.document.as_ref().unwrap().path, Some(readme.clone()));
+            assert_eq!(shell.active_doc().unwrap().path, Some(readme.clone()));
         });
         // The folders that were open, open again.
         assert!(cx.debug_bounds("explorer-row-lib.rs").is_some());
@@ -437,7 +443,7 @@ mod tests {
         cx.run_until_parked();
         shell.read_with(cx, |shell, _| {
             assert!(shell.workspace.is_none());
-            assert!(shell.document.is_none());
+            assert!(shell.active_doc().is_none());
             let store = shell.store.as_ref().unwrap();
             assert_eq!(store.load_last_folder().unwrap(), None);
         });
@@ -494,7 +500,7 @@ mod tests {
         });
         cx.run_until_parked();
         shell.read_with(cx, |shell, cx| {
-            let doc = shell.document.as_ref().unwrap();
+            let doc = shell.active_doc().unwrap();
             assert_eq!(doc.view.read(cx).editor.buffer().text(), "xreadme");
         });
     }
@@ -559,7 +565,7 @@ mod tests {
             format!("\u{25cf} notes.txt - {name} - xscode")
         );
         shell.read_with(cx, |shell, _| {
-            let doc = shell.document.as_ref().unwrap();
+            let doc = shell.active_doc().unwrap();
             assert_eq!(doc.path, Some(folder.join("notes.txt")));
             assert_eq!(doc.language_id, "plaintext");
         });
@@ -587,7 +593,7 @@ mod tests {
 
     fn text(shell: &Entity<Shell>, cx: &VisualTestContext) -> String {
         shell.read_with(cx, |shell, cx| {
-            let doc = shell.document.as_ref().unwrap();
+            let doc = shell.active_doc().unwrap();
             doc.view.read(cx).editor.buffer().text()
         })
     }
@@ -625,16 +631,14 @@ mod tests {
         let (shell, readme, cx) = watching(cx, &setup);
         fs::remove_file(&readme).unwrap();
         crate::explorer::tests::until(cx, |cx| {
-            shell.read_with(cx, |shell, _| shell.document.as_ref().unwrap().deleted)
+            shell.read_with(cx, |shell, _| shell.active_doc().unwrap().deleted)
         });
         assert_eq!(text(&shell, cx), "readme");
-        assert!(cx.debug_bounds("tab-name").is_some());
+        assert!(cx.debug_bounds("tab-name-README.md").is_some());
         cx.update(|window, cx| shell.update(cx, |shell, cx| shell.save_file(window, cx)));
         cx.run_until_parked();
         assert_eq!(fs::read_to_string(&readme).unwrap(), "readme");
-        shell.read_with(cx, |shell, _| {
-            assert!(!shell.document.as_ref().unwrap().deleted)
-        });
+        shell.read_with(cx, |shell, _| assert!(!shell.active_doc().unwrap().deleted));
     }
 
     #[gpui::test]
@@ -645,9 +649,7 @@ mod tests {
         fs::remove_file(&readme).unwrap();
         fs::write(&readme, "saved").unwrap();
         crate::explorer::tests::until(cx, |cx| text(&shell, cx) == "saved");
-        shell.read_with(cx, |shell, _| {
-            assert!(!shell.document.as_ref().unwrap().deleted)
-        });
+        shell.read_with(cx, |shell, _| assert!(!shell.active_doc().unwrap().deleted));
     }
 
     #[gpui::test]
@@ -670,7 +672,7 @@ mod tests {
         cx.run_until_parked();
         assert!(!cx.has_pending_prompt());
         assert!(!readme.exists());
-        shell.read_with(cx, |shell, _| assert!(shell.document.is_none()));
+        shell.read_with(cx, |shell, _| assert!(shell.active_doc().is_none()));
         assert!(!title(&shell, cx).contains("README"));
     }
 
@@ -838,7 +840,7 @@ mod tests {
         });
         cx.run_until_parked();
         shell.read_with(cx, |shell, cx| {
-            let doc = shell.document.as_ref().unwrap();
+            let doc = shell.active_doc().unwrap();
             assert!(doc.view.read(cx).editor.find_state().match_case);
         });
     }
@@ -870,8 +872,8 @@ mod tests {
             });
         });
         cx.run_until_parked();
-        cx.simulate_prompt_answer("Don't Save");
-        cx.run_until_parked();
+        // The file outside keeps its changes in its tab.
+        assert!(!cx.has_pending_prompt());
         cx.simulate_input("y");
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(2));
@@ -880,5 +882,6 @@ mod tests {
             fs::read_to_string(folder.join("README.md")).unwrap(),
             "yreadme"
         );
+        assert_eq!(fs::read_to_string(&file).unwrap(), "notes");
     }
 }

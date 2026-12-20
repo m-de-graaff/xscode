@@ -2,3 +2,7 @@
 
 pub mod grid;
 pub mod group_model;
+pub mod part;
+
+#[cfg(test)]
+pub(crate) mod tests;

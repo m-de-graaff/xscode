@@ -19,29 +19,33 @@ use crate::user_files::edit_between;
 const DELETE_CHECK: Duration = Duration::from_millis(100);
 
 impl Shell {
-    /// Other programs changed files: the open file is read again or marked deleted.
+    /// Other programs changed files: the open ones are read again or marked deleted.
     pub(crate) fn open_file_changed(
         &mut self,
         changes: &[FileChange],
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(path) = self.document.as_ref().and_then(|doc| doc.path.clone()) else {
-            return;
-        };
-        // A change to the file, or to a folder it is in, as a folder deleted or rescanned.
-        let touched = changes
+        let paths: Vec<PathBuf> = self
+            .documents
             .iter()
-            .filter(|change| relative(&change.path, &path).is_some())
-            .map(|change| change.kind)
-            .next_back();
-        let Some(kind) = touched else { return };
-        self.start(window, cx, async move |shell, cx| {
-            if kind == ChangeKind::Deleted {
-                cx.background_executor().timer(DELETE_CHECK).await;
-            }
-            check(&shell, path, cx).await;
-        });
+            .filter_map(|doc| doc.path.clone())
+            .collect();
+        for path in paths {
+            // A change to the file, or to a folder it is in, as a folder deleted or rescanned.
+            let touched = changes
+                .iter()
+                .filter(|change| relative(&change.path, &path).is_some())
+                .map(|change| change.kind)
+                .next_back();
+            let Some(kind) = touched else { continue };
+            self.start(window, cx, async move |shell, cx| {
+                if kind == ChangeKind::Deleted {
+                    cx.background_executor().timer(DELETE_CHECK).await;
+                }
+                check(&shell, path, cx).await;
+            });
+        }
     }
 }
 
@@ -50,19 +54,11 @@ async fn check(shell: &WeakEntity<Shell>, path: PathBuf, cx: &mut AsyncWindowCon
     let stat = shell.read_with(cx, |shell, _| shell.backend.stat(&path));
     let Ok(stat) = stat else { return };
     let stat = cx.background_spawn(stat).await;
-    let still_open = |shell: &Shell| {
-        shell
-            .document
-            .as_ref()
-            .is_some_and(|doc| doc.path.as_deref() == Some(path.as_path()))
-    };
+    let open = |shell: &Shell| shell.doc_by_path(&path);
     match stat {
         Err(FileError::NotFound) => {
             let _ = shell.update_in(cx, |shell, window, cx| {
-                if !still_open(shell) {
-                    return;
-                }
-                let Some(doc) = &mut shell.document else {
+                let Some(doc) = open(shell).and_then(|id| shell.doc_mut(id)) else {
                     return;
                 };
                 if !doc.deleted {
@@ -78,7 +74,7 @@ async fn check(shell: &WeakEntity<Shell>, path: PathBuf, cx: &mut AsyncWindowCon
         Ok(stat) if stat.is_folder => {}
         Ok(stat) => {
             let same = shell.read_with(cx, |shell, cx| {
-                let doc = shell.document.as_ref().filter(|_| still_open(shell))?;
+                let doc = shell.doc(open(shell)?)?;
                 let known = matches!(doc.on_disk, Expected::Same(known)
                     if known.modified == stat.modified && known.size == stat.size);
                 Some((known && !doc.deleted, doc.is_dirty(cx)))
@@ -92,7 +88,7 @@ async fn check(shell: &WeakEntity<Shell>, path: PathBuf, cx: &mut AsyncWindowCon
             if dirty {
                 // The changes stay; saving says that the file changed. It is there again.
                 let _ = shell.update(cx, |shell, cx| {
-                    if let Some(doc) = &mut shell.document {
+                    if let Some(doc) = open(shell).and_then(|id| shell.doc_mut(id)) {
                         doc.deleted = false;
                     }
                     cx.notify();
@@ -107,7 +103,7 @@ async fn check(shell: &WeakEntity<Shell>, path: PathBuf, cx: &mut AsyncWindowCon
 /// Reads the file again into the editor, which has no unsaved changes, as one edit.
 async fn reload(shell: &WeakEntity<Shell>, path: &Path, cx: &mut AsyncWindowContext) {
     let start = shell.read_with(cx, |shell, _| {
-        let doc = shell.document.as_ref()?;
+        let doc = shell.doc(shell.doc_by_path(path)?)?;
         Some((shell.backend.read(path), doc.encoding))
     });
     let Ok(Some((read, encoding))) = start else {
@@ -118,11 +114,11 @@ async fn reload(shell: &WeakEntity<Shell>, path: &Path, cx: &mut AsyncWindowCont
     };
     let decoded = encoding::decode_as(&content.bytes, encoding);
     let _ = shell.update_in(cx, |shell, window, cx| {
-        let Some(doc) = &mut shell.document else {
+        let Some(doc) = shell.doc_by_path(path).and_then(|id| shell.doc_mut(id)) else {
             return;
         };
-        // Typed into, or another file, meanwhile.
-        if doc.path.as_deref() != Some(path) || doc.is_dirty(cx) {
+        // Typed into meanwhile.
+        if doc.is_dirty(cx) {
             return;
         }
         doc.view.update(cx, |view, cx| {

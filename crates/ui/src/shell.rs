@@ -15,6 +15,8 @@ use state::{Backups, LayoutState, PanelPosition, StateStore};
 use crate::active_theme;
 use crate::activity_bar::{self, ActivityItem};
 use crate::context_menu::ContextMenu;
+use crate::editors::group_model::ModelOptions;
+use crate::editors::part::{DocId, EditorPart};
 use crate::explorer::{Explorer, ExplorerEvent};
 use crate::files::Document;
 use crate::icons;
@@ -47,8 +49,12 @@ pub struct Shell {
     pub user_files: Option<UserFiles>,
     /// Where the placement of the window is kept.
     pub store: Option<Rc<StateStore>>,
-    /// `None` when no file is open.
-    pub document: Option<Document>,
+    /// The files open in the window, in the order they were opened.
+    pub documents: Vec<Document>,
+    /// The groups of tabs that show them.
+    pub editors: EditorPart,
+    /// The id of the next file opened.
+    pub next_doc: DocId,
     pub title: SharedString,
     /// The work that was started last. It waits for what was started before it.
     pub last_work: Option<Task<()>>,
@@ -174,7 +180,9 @@ impl Shell {
             settings: Settings::default(),
             user_files: None,
             store,
-            document: None,
+            documents: Vec::new(),
+            editors: EditorPart::new(ModelOptions::default()),
+            next_doc: 0,
             title: WINDOW_TITLE.into(),
             last_work: None,
             running: 0,
@@ -303,17 +311,33 @@ impl Render for Shell {
             )
         });
         let editor = parts.editor.map(|part| {
-            let tab_bar = self.document.as_ref().map(|doc| {
-                let path = doc.path_or_name();
-                let tab = TabInfo {
-                    path: &path,
-                    dirty: doc.is_dirty(cx),
-                    language_id: doc.language_id,
-                    deleted: doc.deleted,
-                };
-                tab_bar::tab_bar(tab, &colors, window, cx)
-            });
-            let view = self.document.as_ref().map(|doc| {
+            let active = self.active_doc_id();
+            let paths: Vec<(DocId, std::path::PathBuf)> = self
+                .editors
+                .active()
+                .model
+                .editors()
+                .iter()
+                .filter_map(|id| self.doc(*id))
+                .map(|doc| (doc.id, doc.path_or_name()))
+                .collect();
+            let tabs: Vec<TabInfo> = paths
+                .iter()
+                .filter_map(|(id, path)| {
+                    let doc = self.doc(*id)?;
+                    Some(TabInfo {
+                        id: *id,
+                        path,
+                        label: doc.name(),
+                        active: active == Some(*id),
+                        dirty: doc.is_dirty(cx),
+                        language_id: doc.language_id,
+                        deleted: doc.deleted,
+                    })
+                })
+                .collect();
+            let tab_bar = (!tabs.is_empty()).then(|| tab_bar::tab_bar(tabs, &colors, window, cx));
+            let view = self.active_doc().map(|doc| {
                 div()
                     .flex_1()
                     .min_h(px(0.0))
@@ -358,7 +382,7 @@ impl Render for Shell {
         let quick_pick = self.render_quick_pick(cx);
 
         let mut context = gpui::KeyContext::default();
-        if self.document.is_some() {
+        if self.active_doc().is_some() {
             context.add("editorIsOpen");
         }
         div()
@@ -373,7 +397,7 @@ impl Render for Shell {
                 if !OPEN_EDITOR_COMMANDS.contains(&command.id.as_str()) {
                     return;
                 }
-                if let Some(doc) = &shell.document {
+                if let Some(doc) = shell.active_doc() {
                     let (id, args) = (&command.id, &command.args);
                     doc.view
                         .update(cx, |view, cx| view.run(id, args, window, cx));
@@ -503,8 +527,8 @@ mod tests {
 
         let area = bounds(cx, "editor-area");
         assert_eq!(bounds(cx, "tab-bar"), rect(348.0, 35.0, 852.0, 35.0));
-        assert_eq!(bounds(cx, "tab").origin, area.origin);
-        assert_eq!(bounds(cx, "tab").size.height, px(35.0));
+        assert_eq!(bounds(cx, "tab-Untitled-1").origin, area.origin);
+        assert_eq!(bounds(cx, "tab-Untitled-1").size.height, px(35.0));
         assert_eq!(bounds(cx, "editor"), rect(348.0, 70.0, 852.0, 708.0));
     }
 
@@ -518,19 +542,22 @@ mod tests {
         cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.run_until_parked();
         // Untitled text is plain text, which has an icon of its own.
-        let icon = bounds(cx, "tab-icon");
-        assert_eq!(icon.origin.x - bounds(cx, "tab").origin.x, px(10.0));
+        let icon = bounds(cx, "tab-icon-Untitled-1");
+        assert_eq!(
+            icon.origin.x - bounds(cx, "tab-Untitled-1").origin.x,
+            px(10.0)
+        );
         assert_eq!(icon.size, size(px(16.0), px(16.0)));
-        assert!(cx.debug_bounds("tab-dirty").is_none());
+        assert!(cx.debug_bounds("tab-dirty-Untitled-1").is_none());
 
         cx.simulate_input("x");
         cx.run_until_parked();
-        assert!(cx.debug_bounds("tab-dirty").is_some());
+        assert!(cx.debug_bounds("tab-dirty-Untitled-1").is_some());
 
         // Without file icons, the name starts where the icon was.
         cx.update(|_, cx| crate::file_icons::use_icon_theme(None, None, cx).unwrap());
         cx.run_until_parked();
-        assert!(cx.debug_bounds("tab-icon").is_none());
+        assert!(cx.debug_bounds("tab-icon-Untitled-1").is_none());
         drop(shell);
     }
 
@@ -553,7 +580,7 @@ mod tests {
         });
         cx.simulate_keystrokes("ctrl-f");
         let revealed = cx.update(|_, cx| {
-            let view = &shell.read(cx).document.as_ref().unwrap().view;
+            let view = &shell.read(cx).active_doc().unwrap().view;
             view.read(cx).editor.find_state().is_revealed
         });
         assert!(revealed);
@@ -571,7 +598,7 @@ mod tests {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("pasted".into()));
         cx.simulate_keystrokes("ctrl-a ctrl-v ctrl-x");
         let text = cx.update(|_, cx| {
-            let view = &shell.read(cx).document.as_ref().unwrap().view;
+            let view = &shell.read(cx).active_doc().unwrap().view;
             view.read(cx).editor.buffer().text()
         });
         assert_eq!(text, "hello");

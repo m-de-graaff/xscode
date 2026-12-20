@@ -192,11 +192,13 @@ impl Shell {
                 ask(cx, &error, None, &["OK"]).await;
             });
         }
-        if let Some(doc) = &self.document {
+        for doc in &self.documents {
             let options = settings.editor.clone();
             doc.view
                 .update(cx, |view, cx| view.set_options(options, cx));
         }
+        self.editors
+            .set_options(crate::editors::part::model_options(&settings));
         self.explorer
             .update(cx, |explorer, cx| explorer.set_settings(&settings, cx));
         // Turning auto-save on saves what is unsaved, as in VS Code.
@@ -204,7 +206,7 @@ impl Shell {
             && settings.files.auto_save != AutoSave::Off;
         self.settings = settings;
         if auto_save_on {
-            self.auto_save(window, cx);
+            self.auto_save_all(window, cx);
         }
         // The layout follows some of them.
         cx.notify();
@@ -214,7 +216,7 @@ impl Shell {
     /// A sticky line with the keyboard gives it back to the text.
     pub fn toggle_sticky_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let enabled = !self.settings.editor.sticky_scroll.enabled;
-        if let Some(doc) = &self.document {
+        if let Some(doc) = self.active_doc() {
             let view = doc.view.read(cx);
             if view.sticky.focused {
                 let focus = view.focus.clone();
@@ -244,8 +246,7 @@ impl Shell {
         };
         let path = files.folder.join(SETTINGS);
         let open = self
-            .document
-            .as_ref()
+            .active_doc()
             .filter(|doc| doc.path.as_ref() == Some(&path));
         if open.is_some_and(|doc| doc.is_dirty(cx)) {
             let message = "Unable to write into user settings because the file has unsaved \

@@ -13,7 +13,8 @@ use gpui::{AsyncWindowContext, Context, WeakEntity, Window, prelude::*};
 use settings::{AutoSave, HotExit};
 use state::{Backup, Backups, Meta, Resource};
 
-use super::{Document, Loaded, UNTITLED, ask, name, open, write};
+use super::{Document, Loaded, ask, name, open, write};
+use crate::editors::part::DocId;
 
 #[cfg(test)]
 mod tests;
@@ -29,7 +30,7 @@ impl Document {
     pub(super) fn resource(&self) -> Resource {
         match &self.path {
             Some(path) => Resource::File(path.clone()),
-            None => Resource::Untitled(UNTITLED.into()),
+            None => Resource::Untitled(self.untitled.clone()),
         }
     }
 
@@ -161,9 +162,16 @@ impl Shell {
             exact,
             on_disk,
         };
+        let untitled = match &resource {
+            Resource::Untitled(name) => Some(name.clone()),
+            Resource::File(_) => None,
+        };
         let view = self.show(path, loaded, window, cx);
         let version = view.read(cx).editor.alternative_version();
-        if let Some(doc) = &mut self.document {
+        if let Some(doc) = self.documents.last_mut() {
+            if let Some(name) = untitled {
+                doc.untitled = name;
+            }
             // No version is the saved one: the text is not in the file.
             doc.saved_version = u64::MAX;
             doc.seen_version = version;
@@ -174,20 +182,17 @@ impl Shell {
 
     /// The editor changed: maybe its text. Starts the timers of auto-save and of the backup
     /// again, or stops them when the text is the saved one.
-    pub(super) fn text_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn text_changed(&mut self, id: DocId, window: &Window, cx: &mut Context<Self>) {
         let files = self.settings.files;
         let can_back_up = self.backups.is_some();
-        let can_auto_save = self
-            .document
-            .as_ref()
-            .is_some_and(|doc| doc.can_auto_save(self));
-        let Some(doc) = &mut self.document else {
+        let can_auto_save = self.doc(id).is_some_and(|doc| doc.can_auto_save(self));
+        let Some(doc) = self.doc_mut(id) else {
             return;
         };
         if !doc.is_dirty(cx) {
             // Also when no backup was recorded: a write the next change dropped may have
             // finished.
-            self.throw_away_backup(cx);
+            self.throw_away_backup(id, cx);
             return;
         }
         let version = doc.view.read(cx).editor.alternative_version();
@@ -202,7 +207,7 @@ impl Shell {
                 let _ = shell.update_in(cx, |shell, window, cx| {
                     // Unless auto-save was turned off meanwhile.
                     if shell.settings.files.auto_save == AutoSave::AfterDelay {
-                        shell.auto_save(window, cx);
+                        shell.auto_save(id, window, cx);
                     }
                 });
             }));
@@ -215,7 +220,7 @@ impl Shell {
             };
             doc.backup = Some(cx.spawn_in(window, async move |shell, cx| {
                 cx.background_executor().timer(delay).await;
-                if let Err(err) = back_up(&shell, cx).await {
+                if let Err(err) = back_up(&shell, id, cx).await {
                     eprintln!("could not back up the unsaved text: {err}");
                 }
             }));
@@ -224,14 +229,14 @@ impl Shell {
 
     /// The file was moved: unsaved text is backed up under its new name, and the backup under the
     /// old one goes.
-    pub(crate) fn back_up_moved(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn back_up_moved(&mut self, id: DocId, window: &Window, cx: &mut Context<Self>) {
         let can_back_up = self.backups.is_some();
-        let Some(doc) = &mut self.document else {
+        let Some(doc) = self.doc_mut(id) else {
             return;
         };
         if can_back_up && doc.is_dirty(cx) {
             doc.backup = Some(cx.spawn_in(window, async move |shell, cx| {
-                if let Err(err) = back_up(&shell, cx).await {
+                if let Err(err) = back_up(&shell, id, cx).await {
                     eprintln!("could not back up the unsaved text: {err}");
                 }
             }));
@@ -239,8 +244,8 @@ impl Shell {
     }
 
     /// The unsaved text is thrown away: stops the timers and deletes its backup.
-    pub(super) fn throw_away_backup(&mut self, cx: &mut Context<Self>) {
-        let Some(doc) = &mut self.document else {
+    pub(crate) fn throw_away_backup(&mut self, id: DocId, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc_mut(id) else {
             return;
         };
         doc.auto_save = None;
@@ -266,20 +271,29 @@ impl Shell {
     }
 
     /// Saves the file if it may be saved without being asked. Asks nothing, also when it fails.
-    pub(crate) fn auto_save(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn auto_save(&mut self, id: DocId, window: &Window, cx: &mut Context<Self>) {
         let wanted = self
-            .document
-            .as_ref()
+            .doc(id)
             .is_some_and(|doc| doc.can_auto_save(self) && doc.is_dirty(cx));
         if wanted {
-            self.start(window, cx, async |shell, cx| save_quietly(&shell, cx).await);
+            self.start(window, cx, async move |shell, cx| {
+                save_quietly(&shell, id, cx).await
+            });
         }
     }
 
-    /// The focus left the editor: `files.autoSave` `onFocusChange` saves.
-    pub(super) fn focus_left_editor(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Saves every file that may be saved without being asked.
+    pub(crate) fn auto_save_all(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let ids: Vec<DocId> = self.documents.iter().map(|doc| doc.id).collect();
+        for id in ids {
+            self.auto_save(id, window, cx);
+        }
+    }
+
+    /// The focus left an editor: `files.autoSave` `onFocusChange` saves its file.
+    pub(super) fn focus_left_editor(&mut self, id: DocId, window: &Window, cx: &mut Context<Self>) {
         if self.settings.files.auto_save == AutoSave::OnFocusChange {
-            self.auto_save(window, cx);
+            self.auto_save(id, window, cx);
         }
     }
 
@@ -289,7 +303,7 @@ impl Shell {
             self.settings.files.auto_save,
             AutoSave::OnFocusChange | AutoSave::OnWindowChange
         ) {
-            self.auto_save(window, cx);
+            self.auto_save_all(window, cx);
         }
     }
 
@@ -299,31 +313,38 @@ impl Shell {
         if self.closed || !self.hot_exit() {
             return;
         }
-        let (Some(backups), Some(doc)) = (&self.backups, &mut self.document) else {
+        let Some(backups) = &self.backups else {
             return;
         };
-        let editor = &doc.view.read(cx).editor;
-        let version = editor.alternative_version();
-        let up_to_date = doc.backed_up.as_ref().map(|(_, version)| *version) == Some(version);
-        if !doc.is_dirty(cx) || up_to_date {
-            return;
-        }
-        let resource = doc.resource();
-        let ticket = backups.ticket();
-        match backups.write_in_turn(ticket, &resource, &doc.meta(), editor.buffer().chunks()) {
-            Ok(true) => doc.backed_up = Some((resource, version)),
-            Ok(false) => {}
-            Err(err) => eprintln!("could not back up the unsaved text: {err}"),
+        for doc in &mut self.documents {
+            let editor = &doc.view.read(cx).editor;
+            let version = editor.alternative_version();
+            let up_to_date = doc.backed_up.as_ref().map(|(_, version)| *version) == Some(version);
+            if !doc.is_dirty(cx) || up_to_date {
+                continue;
+            }
+            let resource = doc.resource();
+            let ticket = backups.ticket();
+            let chunks = editor.buffer().chunks();
+            match backups.write_in_turn(ticket, &resource, &doc.meta(), chunks) {
+                Ok(true) => doc.backed_up = Some((resource, version)),
+                Ok(false) => {}
+                Err(err) => eprintln!("could not back up the unsaved text: {err}"),
+            }
         }
     }
 }
 
 /// Writes the backup of the text as it is now, unless the one there is of this version. A backup
 /// of text that was saved meanwhile is deleted again.
-async fn back_up(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> std::io::Result<()> {
+async fn back_up(
+    shell: &WeakEntity<Shell>,
+    id: DocId,
+    cx: &mut AsyncWindowContext,
+) -> std::io::Result<()> {
     let job = shell.read_with(cx, |shell, cx| {
         let backups = shell.backups.clone()?;
-        let doc = shell.document.as_ref()?;
+        let doc = shell.doc(id)?;
         let editor = &doc.view.read(cx).editor;
         let version = editor.alternative_version();
         let up_to_date = doc.backed_up.as_ref().map(|(_, version)| *version) == Some(version);
@@ -354,8 +375,8 @@ async fn back_up(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> std:
         return Ok(());
     }
     let stale = shell.update(cx, |shell, cx| {
-        // The window is gone: the backup stays.
-        let doc = shell.document.as_mut()?;
+        // The window or the file is gone: the backup stays.
+        let doc = shell.doc_mut(id)?;
         // Saved or saved under another name meanwhile: this backup is of nothing now.
         if !doc.is_dirty(cx) || doc.resource() != resource {
             return Some(resource);
@@ -371,9 +392,9 @@ async fn back_up(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) -> std:
 
 /// Saves the file without asking anything. When that fails, the file is not saved without being
 /// asked again until a save the user asked for works: VS Code's error mode.
-async fn save_quietly(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) {
+async fn save_quietly(shell: &WeakEntity<Shell>, id: DocId, cx: &mut AsyncWindowContext) {
     let start = shell.read_with(cx, |shell, cx| {
-        let doc = shell.document.as_ref()?;
+        let doc = shell.doc(id)?;
         if !doc.can_auto_save(shell) || !doc.is_dirty(cx) {
             return None;
         }
@@ -386,10 +407,10 @@ async fn save_quietly(shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext) {
         expected: on_disk,
         unlock: false,
     };
-    if let Some(Err(error)) = write(shell, &path, encoding, options, cx).await {
+    if let Some(Err(error)) = write(shell, id, &path, encoding, options, cx).await {
         let message = format!("Failed to save '{}': {}", name(&path), error.message());
         let _ = shell.update(cx, |shell, cx| {
-            if let Some(doc) = &mut shell.document {
+            if let Some(doc) = shell.doc_mut(id) {
                 doc.save_failed = Some(message);
             }
             cx.notify();
@@ -417,23 +438,36 @@ pub(crate) async fn back_up_for_exit(
     shell: &WeakEntity<Shell>,
     cx: &mut AsyncWindowContext,
 ) -> bool {
-    let auto_save = shell.read_with(cx, |shell, _| shell.settings.files.auto_save);
-    if auto_save.is_ok_and(|auto_save| auto_save != AutoSave::Off) {
-        save_quietly(shell, cx).await;
-    }
-    let Err(err) = back_up(shell, cx).await else {
+    let ids = shell.read_with(cx, |shell, _| {
+        let ids: Vec<DocId> = shell.documents.iter().map(|doc| doc.id).collect();
+        (shell.settings.files.auto_save, ids)
+    });
+    let Ok((auto_save, ids)) = ids else {
         return true;
     };
-    let name = shell
-        .read_with(cx, |shell, _| shell.document.as_ref().map(Document::name))
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    if auto_save != AutoSave::Off {
+        for id in &ids {
+            save_quietly(shell, *id, cx).await;
+        }
+    }
+    let mut failed = Vec::new();
+    let mut last_error = None;
+    for id in ids {
+        if let Err(err) = back_up(shell, id, cx).await {
+            let name = shell.read_with(cx, |shell, _| shell.doc(id).map(Document::name));
+            failed.push(name.ok().flatten().unwrap_or_default());
+            last_error = Some(err);
+        }
+    }
+    let Some(err) = last_error else {
+        return true;
+    };
     let message =
         "The following editors with unsaved changes could not be saved to the backup location.";
     let detail = format!(
-        "{name}\nTry saving or reverting the editors with unsaved changes first and then try \
-         again.\n\n{err}"
+        "{}\nTry saving or reverting the editors with unsaved changes first and then try \
+         again.\n\n{err}",
+        failed.join("\n")
     );
     // "OK" last: closing the question keeps the window, as VS Code's.
     ask(cx, message, Some(&detail), &["Quit Anyway", "OK"]).await == 0

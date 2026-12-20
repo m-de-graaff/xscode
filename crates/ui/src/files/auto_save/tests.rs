@@ -61,7 +61,7 @@ fn wait(cx: &mut VisualTestContext, time: Duration) {
 fn shows(shell: &Entity<Shell>, cx: &VisualTestContext, title: &str, text: &str) {
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.title, format!("{title} - xscode"));
-        let doc = shell.document.as_ref().unwrap();
+        let doc = shell.active_doc().unwrap();
         assert_eq!(doc.view.read(cx).editor.buffer().text(), text);
     });
 }

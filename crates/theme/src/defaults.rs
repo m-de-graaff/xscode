@@ -603,6 +603,19 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
     ),
     ("tab.activeBorder", [Unset; 4]),
     (
+        "tab.inactiveBackground",
+        [Hex(0x2d2d2dff), Hex(0xecececff), Unset, Unset],
+    ),
+    (
+        "tab.inactiveForeground",
+        [
+            Transparent("tab.activeForeground", 0.5),
+            Transparent("tab.activeForeground", 0.7),
+            Hex(0xffffffff),
+            Hex(0x292929ff),
+        ],
+    ),
+    (
         "tab.activeBorderTop",
         [Unset, Unset, Unset, Hex(0xb5200dff)],
     ),

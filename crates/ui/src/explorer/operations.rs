@@ -119,13 +119,19 @@ fn delete_detail(items: &[Item]) -> &'static str {
 }
 
 /// The question about unsaved changes in what is deleted.
-fn dirty_message(items: &[Item]) -> String {
+fn dirty_message(items: &[Item], dirty: usize) -> String {
     if items.len() > 1 {
         "You are deleting files with unsaved changes. Do you want to continue?".into()
-    } else if items[0].is_folder {
+    } else if items[0].is_folder && dirty == 1 {
         format!(
             "You are deleting a folder {} with unsaved changes in 1 file. Do you want to \
              continue?",
+            name(&items[0].path)
+        )
+    } else if items[0].is_folder {
+        format!(
+            "You are deleting a folder {} with unsaved changes in {dirty} files. Do you want \
+             to continue?",
             name(&items[0].path)
         )
     } else {
@@ -162,11 +168,15 @@ impl Explorer {
         if items.is_empty() {
             return;
         }
-        let dirty = self.unsaved.as_ref().is_some_and(|unsaved| {
-            items
-                .iter()
-                .any(|item| relative(&item.path, unsaved).is_some())
-        });
+        let dirty = self
+            .unsaved
+            .iter()
+            .filter(|unsaved| {
+                items
+                    .iter()
+                    .any(|item| relative(&item.path, unsaved).is_some())
+            })
+            .count();
         let confirm = self.options.confirm_delete;
         cx.spawn_in(window, async move |explorer, cx| {
             delete_items(&explorer, items, to_trash, dirty, confirm, cx).await;
@@ -323,7 +333,7 @@ async fn delete_items(
     explorer: &WeakEntity<Explorer>,
     items: Vec<Item>,
     mut to_trash: bool,
-    dirty: bool,
+    dirty: usize,
     confirm: bool,
     cx: &mut AsyncWindowContext,
 ) {
@@ -337,8 +347,8 @@ async fn delete_items(
         }
     };
     let mut skip_confirm = false;
-    if dirty {
-        let message = dirty_message(&items);
+    if dirty > 0 {
+        let message = dirty_message(&items, dirty);
         let detail = "Your changes will be lost if you don't save them.";
         if ask(cx, &message, Some(detail), &[primary(to_trash), "Cancel"]).await != 0 {
             return;
@@ -642,7 +652,7 @@ pub(crate) mod tests {
     fn unsaved_changes_are_asked_about_first_and_then_not_again(cx: &mut TestAppContext) {
         let (dir, explorer, _seen, cx) = no_bin(cx);
         let readme = dir.path().join("README.md");
-        explorer.update(cx, |explorer, _| explorer.set_unsaved(Some(&readme)));
+        explorer.update(cx, |explorer, _| explorer.set_unsaved(vec![readme.clone()]));
         keys(cx, "shift-delete");
         // The question about the changes is the only one.
         answer(cx, "Delete");
