@@ -1,8 +1,14 @@
 //! Fuzzy matching for quick open and the command palette. Ports, from VS Code 1.150.0 (MIT,
 //! Copyright (c) Microsoft Corporation), `matchesFuzzy` of `src/vs/base/common/filters.ts`, which
 //! the quick pick filters its items with, and `compareAnything` of `comparers.ts`, which it sorts
-//! them by. Positions count chars, where VS Code counts UTF-16 units. P23 adds matching by score
-//! for quick open.
+//! them by. Positions count chars, where VS Code counts UTF-16 units. `scorer.rs` scores quick open's
+//! files, commands and symbols on nucleo.
+
+mod scorer;
+
+pub use scorer::{
+    Item, ItemScore, PreparedQuery, QueryPiece, Scorer, compare_item_scores, prepare_query,
+};
 
 use std::cmp::Ordering;
 use std::ops::Range;
