@@ -572,3 +572,35 @@ fn with_no_context_lines_alt_enter_shows_the_views_own_results(cx: &mut TestAppC
     );
     assert!(!cx.update(|_, cx| inputs.read(cx).context_shown));
 }
+
+#[gpui::test]
+fn f12_on_a_match_in_an_untitled_file_shows_its_editor(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup);
+    run(&shell, "workbench.action.files.newUntitledFile", cx);
+    cx.simulate_input("say hello");
+    run(&shell, "search.action.openNewEditor", cx);
+    cx.simulate_input("say");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let (_, editor) = active(&shell, cx);
+    assert_eq!(
+        text(&editor, cx),
+        "1 result - 1 file\n\nUntitled-1:\n  1: say hello\n"
+    );
+    cx.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            let at = Position::new(4, 6);
+            view.editor
+                .set_selections(&[buffer::Selection::new(at, at)]);
+            window.focus(&view.focus, cx);
+        })
+    });
+    cx.simulate_keystrokes("f12");
+    cx.run_until_parked();
+    let opened = cx.update(|_, cx| {
+        let doc = shell.read(cx).active_doc().unwrap();
+        (doc.path.clone(), doc.untitled.clone())
+    });
+    assert_eq!(opened, (None, "Untitled-1".to_owned()));
+}

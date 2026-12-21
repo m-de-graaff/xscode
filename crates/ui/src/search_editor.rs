@@ -868,10 +868,14 @@ impl Shell {
             .workspace
             .as_ref()
             .map(|workspace| workspace.folder.clone());
-        let path = resolve_label(&location.label, folder.as_deref());
+        // An untitled editor's results are labelled with its name.
+        let path = match self.untitled_result(Path::new(&location.label)) {
+            Some(_) => PathBuf::from(&location.label),
+            None => resolve_label(&location.label, folder.as_deref()),
+        };
         let at = Position::new(location.line + 1, location.column + 1);
         let selection = Selection::new(at, at);
-        self.open_file_selecting(path, Some(selection), true, side, true, window, cx);
+        self.open_result_selecting(path, Some(selection), true, side, true, window, cx);
     }
 }
 

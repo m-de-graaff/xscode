@@ -24,6 +24,7 @@ use theme::ItemKind;
 use super::results::{Row, RowKind};
 use super::{SearchView, SearchViewEvent};
 use crate::colors::Colors;
+use crate::editors::part::DocId;
 use crate::file_icons;
 use crate::icons::{CHEVRON_DOWN, CHEVRON_RIGHT};
 use crate::keymap::RunCommand;
@@ -993,28 +994,47 @@ impl Shell {
                 Position::new(range.end_line + 1, range.end_column + 1),
             )
         });
-        let untitled = (!open.path.is_absolute())
-            .then(|| {
-                let name = open.path.to_string_lossy();
-                self.documents
-                    .iter()
-                    .find(|doc| doc.path.is_none() && doc.untitled == name)
-                    .map(|doc| doc.id)
-            })
-            .flatten();
-        let Some(id) = untitled else {
-            self.open_file_selecting(
-                open.path,
-                selection,
-                open.pinned,
-                open.side,
-                open.focus,
-                window,
-                cx,
-            );
+        self.open_result_selecting(
+            open.path,
+            selection,
+            open.pinned,
+            open.side,
+            open.focus,
+            window,
+            cx,
+        );
+    }
+
+    /// The untitled editor a result's path names: a path that is not absolute.
+    pub(crate) fn untitled_result(&self, path: &Path) -> Option<DocId> {
+        if path.is_absolute() {
+            return None;
+        }
+        let name = path.to_string_lossy();
+        self.documents
+            .iter()
+            .find(|doc| doc.path.is_none() && doc.untitled == name)
+            .map(|doc| doc.id)
+    }
+
+    /// A result's file opens with `selection`, or its untitled editor shows with it selected:
+    /// the Search view, a Search editor and `%` all search untitled editors.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_result_selecting(
+        &mut self,
+        path: PathBuf,
+        selection: Option<Selection>,
+        pinned: bool,
+        side: bool,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.untitled_result(&path) else {
+            self.open_file_selecting(path, selection, pinned, side, focus, window, cx);
             return;
         };
-        self.activate_editor(id, open.focus, window, cx);
+        self.activate_editor(id, focus, window, cx);
         if let (Some(selection), Some(view)) = (selection, self.active_view()) {
             view.update(cx, |view, cx| {
                 crate::go_to_file::select_in(view, selection, cx);

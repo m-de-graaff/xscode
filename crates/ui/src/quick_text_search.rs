@@ -338,7 +338,7 @@ impl Shell {
         if !accept.background {
             self.close_quick_pick(false, window, cx);
         }
-        self.open_file_selecting(
+        self.open_result_selecting(
             path,
             selection,
             pinned,

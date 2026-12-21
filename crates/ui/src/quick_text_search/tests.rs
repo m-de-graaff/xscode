@@ -209,3 +209,37 @@ fn quick_search_starts_with_the_selected_text_and_help_lists_it(cx: &mut TestApp
     let help = labels(&shell, cx);
     assert!(help.iter().any(|label| label == "%"), "{help:?}");
 }
+
+#[gpui::test]
+fn a_match_in_an_untitled_file_shows_its_editor(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.run("workbench.action.files.newUntitledFile", window, cx)
+        })
+    });
+    cx.run_until_parked();
+    cx.simulate_input("say hello");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.run("workbench.action.files.newUntitledFile", window, cx)
+        })
+    });
+    cx.run_until_parked();
+    type_in_quick_access(&shell, "%say", cx);
+    assert_eq!(labels(&shell, cx), ["Untitled-1", "say hello"]);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let shown = cx.update(|_, cx| {
+        let doc = shell.read(cx).active_doc().unwrap();
+        let range = doc.view.read(cx).editor.primary().range();
+        (
+            doc.path.clone(),
+            doc.untitled.clone(),
+            range.start.column,
+            range.end.column,
+        )
+    });
+    assert_eq!(shown, (None, "Untitled-1".to_owned(), 1, 4));
+}
