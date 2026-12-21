@@ -307,5 +307,8 @@
     { "key": "alt+c", "command": "toggleSearchEditorCaseSensitive", "when": "inSearchEditor && searchInputBoxFocus" },
     { "key": "alt+w", "command": "toggleSearchEditorWholeWord", "when": "inSearchEditor && searchInputBoxFocus" },
     { "key": "alt+r", "command": "toggleSearchEditorRegex", "when": "inSearchEditor && searchInputBoxFocus" },
-    { "key": "f12", "command": "editor.action.revealDefinition", "when": "inSearchEditor && editorTextFocus" }
+    { "key": "f12", "command": "editor.action.revealDefinition", "when": "inSearchEditor && editorTextFocus" },
+    { "key": "alt+l", "command": "toggleSearchEditorContextLines", "when": "inSearchEditor" },
+    { "key": "alt+=", "command": "increaseSearchEditorContextLines", "when": "inSearchEditor" },
+    { "key": "alt+-", "command": "decreaseSearchEditorContextLines", "when": "inSearchEditor" }
 ]

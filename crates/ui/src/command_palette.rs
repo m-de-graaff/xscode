@@ -829,6 +829,24 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::SearchEditor,
     },
     PaletteCommand {
+        id: "toggleSearchEditorContextLines",
+        category: Some("Search Editor"),
+        title: "Toggle Context Lines",
+        shown: Shown::SearchEditor,
+    },
+    PaletteCommand {
+        id: "increaseSearchEditorContextLines",
+        category: Some("Search Editor"),
+        title: "Increase Context Lines",
+        shown: Shown::SearchEditor,
+    },
+    PaletteCommand {
+        id: "decreaseSearchEditorContextLines",
+        category: Some("Search Editor"),
+        title: "Decrease Context Lines",
+        shown: Shown::SearchEditor,
+    },
+    PaletteCommand {
         id: "workbench.action.focusSideBar",
         category: Some("View"),
         title: "Focus into Primary Side Bar",

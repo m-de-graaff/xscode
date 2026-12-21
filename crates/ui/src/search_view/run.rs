@@ -148,6 +148,7 @@ impl Shell {
         search.max_results = options.max_results;
         if in_editor {
             search.preview = EDITOR_PREVIEW;
+            search.context_lines = view.context_line_count(cx);
         }
         let open = self.open_texts(cx);
         let empty = search.query.pattern.is_empty();

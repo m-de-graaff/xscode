@@ -8,13 +8,13 @@ use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use buffer::{Edit, Position, Range, Selection};
 use gpui::{AppContext, Context, Entity, Subscription, Window};
-use settings::SearchSortOrder;
+use settings::{SearchEditorDoubleClick, SearchSortOrder};
 
 use crate::editor_view::Reveal;
 use crate::editors::part::DocId;
 use crate::files::Loaded;
 use crate::search_view::results::SearchResults;
-use crate::search_view::{SearchInput, SearchToggle, SearchView, SearchViewEvent};
+use crate::search_view::{SearchToggle, SearchView, SearchViewEvent};
 use crate::shell::Shell;
 
 /// `lineDelimiter`: `\n` on every system, as `\r\n` puts a line between the results.
@@ -24,6 +24,179 @@ const MAX_NAME_QUERY: usize = 12;
 /// `⟪ 5 characters skipped ⟫`, where a long line's preview skips text.
 const ELISION_START: &str = "\u{27ea} ";
 const ELISION_END: &str = " characters skipped \u{27eb}";
+
+/// `.code-search`: a saved Search editor.
+pub const SEARCH_EDITOR_EXT: &str = "code-search";
+
+/// `SearchConfiguration`: what a Search editor searches, saved at the top of its file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchConfig {
+    pub query: String,
+    pub files_to_include: String,
+    pub files_to_exclude: String,
+    pub is_regex: bool,
+    pub is_case_sensitive: bool,
+    pub match_whole_word: bool,
+    pub use_exclude_settings_and_ignore_files: bool,
+    pub context_lines: usize,
+    pub only_open_editors: bool,
+    pub show_includes_excludes: bool,
+}
+
+impl Default for SearchConfig {
+    /// `defaultSearchConfig`.
+    fn default() -> Self {
+        Self {
+            query: String::new(),
+            files_to_include: String::new(),
+            files_to_exclude: String::new(),
+            is_regex: false,
+            is_case_sensitive: false,
+            match_whole_word: false,
+            use_exclude_settings_and_ignore_files: true,
+            context_lines: 0,
+            only_open_editors: false,
+            show_includes_excludes: false,
+        }
+    }
+}
+
+/// `serializeSearchConfiguration`: `# Query: `, then `# Flags: `, `# Including: `,
+/// `# Excluding: ` and `# ContextLines: ` when they say something, each line ended by `\n`. The
+/// query's backslashes and line breaks are escaped.
+pub fn serialize_config(config: &SearchConfig) -> String {
+    let query = config.query.replace('\\', "\\\\").replace('\n', "\\n");
+    let mut lines = vec![format!("# Query: {query}")];
+    if config.is_case_sensitive
+        || config.match_whole_word
+        || config.is_regex
+        || !config.use_exclude_settings_and_ignore_files
+    {
+        let flags: Vec<&str> = [
+            (config.is_case_sensitive, "CaseSensitive"),
+            (config.match_whole_word, "WordMatch"),
+            (config.is_regex, "RegExp"),
+            (config.only_open_editors, "OpenEditors"),
+            (
+                !config.use_exclude_settings_and_ignore_files,
+                "IgnoreExcludeSettings",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect();
+        lines.push(format!("# Flags: {}", flags.join(" ")));
+    }
+    if !config.files_to_include.is_empty() {
+        lines.push(format!("# Including: {}", config.files_to_include));
+    }
+    if !config.files_to_exclude.is_empty() {
+        lines.push(format!("# Excluding: {}", config.files_to_exclude));
+    }
+    if config.context_lines != 0 {
+        lines.push(format!("# ContextLines: {}", config.context_lines));
+    }
+    lines.push(String::new());
+    lines.join(LINE_DELIMITER)
+}
+
+/// `unescapeNewlines`: `\\n` is a line break and `\\\\` a backslash; another backslash is an error.
+fn unescape_newlines(text: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('\\') => out.push('\\'),
+            _ => {
+                return Err("All backslashes in Query string must be escaped (\\\\)".to_owned());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `extractSearchQueryFromLines`: the settings of the `# Key: value` lines.
+pub fn parse_config(lines: &[&str]) -> Result<SearchConfig, String> {
+    let mut config = SearchConfig::default();
+    for line in lines {
+        // `^# ([^:]*): (.*)$`
+        let Some(rest) = line.strip_prefix("# ") else {
+            continue;
+        };
+        let Some((key, value)) = rest.split_once(": ") else {
+            continue;
+        };
+        match key {
+            "Query" => config.query = unescape_newlines(value)?,
+            "Including" => config.files_to_include = value.to_owned(),
+            "Excluding" => config.files_to_exclude = value.to_owned(),
+            "ContextLines" => config.context_lines = value.trim().parse().unwrap_or(0),
+            "Flags" => {
+                config.is_regex = value.contains("RegExp");
+                config.is_case_sensitive = value.contains("CaseSensitive");
+                config.use_exclude_settings_and_ignore_files =
+                    !value.contains("IgnoreExcludeSettings");
+                config.match_whole_word = value.contains("WordMatch");
+                config.only_open_editors = value.contains("OpenEditors");
+            }
+            _ => {}
+        }
+    }
+    config.show_includes_excludes = !config.files_to_include.is_empty()
+        || !config.files_to_exclude.is_empty()
+        || !config.use_exclude_settings_and_ignore_files;
+    Ok(config)
+}
+
+/// `parseSerializedSearchEditor`: the lines up to the first blank one are the settings, the rest
+/// the results.
+pub fn parse_serialized(text: &str) -> Result<(SearchConfig, String), String> {
+    let mut header = Vec::new();
+    let mut body = Vec::new();
+    let mut in_header = true;
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if in_header {
+            header.push(line);
+            if line.is_empty() {
+                in_header = false;
+            }
+        } else {
+            body.push(line);
+        }
+    }
+    Ok((parse_config(&header)?, body.join("\n")))
+}
+
+/// `suggestFileName`: the query with what is not a word character, space, `-` or `_` as `_`, or
+/// `Search`, and `.code-search`.
+pub fn suggested_file_name(query: &str) -> String {
+    let mut name = String::new();
+    let mut in_run = false;
+    for c in query.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '_' | ' ' | '-') {
+            name.push(c);
+            in_run = false;
+        } else if !in_run {
+            name.push('_');
+            in_run = true;
+        }
+    }
+    if name.is_empty() {
+        name = "Search".to_owned();
+    }
+    format!("{name}.{SEARCH_EDITOR_EXT}")
+}
+
+/// Whether a file is a saved Search editor.
+pub fn is_search_file(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == SEARCH_EDITOR_EXT)
+}
 
 /// A document that is a Search editor: the inputs above its text.
 pub struct SearchEditor {
@@ -39,6 +212,18 @@ pub struct SearchEditor {
 pub struct Serialized {
     pub text: String,
     pub match_ranges: Vec<Range>,
+}
+
+/// `getName` of a saved Search editor: `Search: ` and the file's name without `.code-search`.
+pub fn saved_editor_name(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = name
+        .strip_suffix(&format!(".{SEARCH_EDITOR_EXT}"))
+        .unwrap_or(&name);
+    format!("Search: {stem}")
 }
 
 /// `getName`: `Search: ` and the query, cut to 12 characters, or `Search` before a search.
@@ -120,7 +305,9 @@ pub fn serialize_results(
 }
 
 /// `matchesToSearchResultFormat`: a file's name and the lines of its matches, each line once,
-/// `  12: ` before it with the numbers lined up. `first_row` is where the name goes, from 0.
+/// `  12: ` before it with the numbers lined up, and the context lines before each with `  11  `,
+/// a blank line where lines are skipped; context lines after the last match at the end.
+/// `first_row` is where the name goes, from 0.
 fn file_lines(
     file: &crate::search_view::results::FileMatches,
     label: &str,
@@ -133,6 +320,15 @@ fn file_lines(
     };
     let longest = (last.range.end_line + 1).to_string().len();
     text.push(format!("{label}:"));
+    let mut context: Vec<(usize, &str)> = file
+        .context
+        .iter()
+        .map(|(line, text)| (line + 1, text.as_str()))
+        .collect();
+    context.sort_by_key(|(line, _)| *line);
+    context.dedup_by_key(|(line, _)| *line);
+    let mut context = context.into_iter().peekable();
+    let mut last_line: Option<usize> = None;
     let mut rows_of_lines: Vec<(usize, usize)> = Vec::new();
     for found in &file.matches {
         let lines = found.full_preview_lines();
@@ -158,15 +354,30 @@ fn file_lines(
             let row = match rows_of_lines.iter().find(|(line, _)| *line == line_number) {
                 Some(&(_, row)) => row,
                 None => {
+                    while let Some((line, line_text)) =
+                        context.next_if(|(line, _)| *line < line_number)
+                    {
+                        if last_line.is_some_and(|last| line != last + 1) {
+                            text.push(String::new());
+                        }
+                        let number = line.to_string();
+                        let padding = " ".repeat(longest.saturating_sub(number.len()));
+                        text.push(format!("  {padding}{number}  {line_text}"));
+                        last_line = Some(line);
+                    }
                     let row = text.len();
                     rows_of_lines.push((line_number, row));
                     text.push(format!("{prefix}{source}"));
+                    last_line = Some(line_number);
                     row
                 }
             };
             debug_assert!(row >= first_row);
             ranges.push(Range::new(row + 1, start + offset, row + 1, end + offset));
         }
+    }
+    for (line, line_text) in context {
+        text.push(format!("  {line}  {line_text}"));
     }
 }
 
@@ -292,28 +503,74 @@ impl Shell {
         doc.search.as_ref().map(|_| doc.id)
     }
 
-    /// A new Search editor in the active group, pinned, the keyboard in its search input.
-    fn open_search_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> DocId {
-        // `\n` between its lines on every system.
-        let id = self.new_document(None, Loaded::new("", buffer::Eol::Lf), window, cx);
+    /// Makes a document a Search editor, its inputs set as `config` says. The number of context
+    /// lines shows `search.searchEditor.defaultNumberOfContextLines`, or 1.
+    pub(crate) fn attach_search_editor(
+        &mut self,
+        id: DocId,
+        config: Option<&SearchConfig>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SearchView> {
         let view = cx.new(SearchView::for_editor);
         let events = cx.subscribe_in(&view, window, |shell, view, event, window, cx| {
             shell.search_editor_event(view, event.clone(), window, cx);
         });
+        let shown = self
+            .settings
+            .search
+            .search_editor
+            .context_lines
+            .unwrap_or(1)
+            .to_string();
+        view.update(cx, |view, cx| {
+            view.context_lines
+                .update(cx, |field, cx| field.set_text(&shown, cx));
+            if let Some(config) = config {
+                view.apply_config(config, cx);
+            }
+        });
         if let Some(doc) = self.doc_mut(id) {
-            // Not an `Untitled-N`: that name stays free.
-            doc.untitled = String::new();
             doc.language_id = "search-result";
             doc.search = Some(SearchEditor {
                 view: view.clone(),
-                query: String::new(),
+                query: config
+                    .map(|config| config.query.clone())
+                    .unwrap_or_default(),
                 _events: events,
             });
         }
+        view
+    }
+
+    /// `getOrMakeSearchEditorInput`: a new untitled Search editor in the active group, pinned,
+    /// the keyboard in its search input.
+    fn open_search_editor(
+        &mut self,
+        config: &SearchConfig,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (DocId, Entity<SearchView>) {
+        // `\n` between its lines on every system.
+        let id = self.new_document(None, Loaded::new("", buffer::Eol::Lf), window, cx);
+        if let Some(doc) = self.doc_mut(id) {
+            // Not an `Untitled-N`: that name stays free.
+            doc.untitled = String::new();
+        }
+        let view = self.attach_search_editor(id, Some(config), window, cx);
         self.open_pinned = Some(true);
         self.add_editor(id, false, window, cx);
         view.update(cx, |view, cx| view.focus_input(false, window, cx));
-        id
+        (id, view)
+    }
+
+    /// `config.contextLines` of a new Search editor: `defaultNumberOfContextLines`, 0 for null.
+    fn default_context_lines(&self) -> usize {
+        self.settings
+            .search
+            .search_editor
+            .context_lines
+            .unwrap_or(0)
     }
 
     /// What a Search editor's inputs told the window.
@@ -391,81 +648,106 @@ impl Shell {
     /// `search.action.openNewEditor`: a new Search editor with the text selected in the editor in
     /// its search input, searched at once with `search.searchOnType`.
     pub fn new_search_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let seed = self.search_seed(true, window, cx);
-        let id = self.open_search_editor(window, cx);
-        let Some(view) = self
-            .doc(id)
-            .and_then(|doc| doc.search.as_ref())
-            .map(|s| s.view.clone())
-        else {
-            return;
-        };
-        if let Some(seed) = seed.filter(|seed| !seed.is_empty()) {
-            view.update(cx, |view, cx| {
-                view.set_query(&seed, cx);
-                view.focus_input(false, window, cx);
-            });
-            if self.settings.search.search_on_type {
-                self.run_search_in(&view, cx);
+        self.open_new_search_editor(false, window, cx);
+    }
+
+    /// `openNewSearchEditor`; with `reuse` (`search.mode` `reuseEditor`), the Search editor used
+    /// last takes the selected text, or has its query selected.
+    pub(crate) fn open_new_search_editor(
+        &mut self,
+        reuse: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let seed = self
+            .search_seed(true, window, cx)
+            .filter(|seed| !seed.is_empty());
+        let existing = reuse.then(|| self.last_search_editor()).flatten();
+        let view = match existing {
+            Some(id) => {
+                self.activate_editor(id, true, window, cx);
+                let Some(view) = self.doc(id).and_then(|doc| doc.search.as_ref()) else {
+                    return;
+                };
+                let view = view.view.clone();
+                view.update(cx, |view, cx| {
+                    if let Some(seed) = &seed {
+                        view.set_query(seed, cx);
+                    }
+                    view.focus_input(false, window, cx);
+                });
+                view
             }
+            None => {
+                let config = SearchConfig {
+                    context_lines: self.default_context_lines(),
+                    ..SearchConfig::default()
+                };
+                let (_, view) = self.open_search_editor(&config, window, cx);
+                if let Some(seed) = &seed {
+                    view.update(cx, |view, cx| {
+                        view.set_query(seed, cx);
+                        view.focus_input(false, window, cx);
+                    });
+                }
+                view
+            }
+        };
+        if seed.is_some() && self.settings.search.search_on_type {
+            self.run_search_in(&view, cx);
         }
     }
 
-    /// `search.action.openInEditor` (Alt+Enter in the Search view): its results in a new
-    /// Search editor, with its query, toggles and files.
+    /// The Search editor used last: the active group's first, in the order its tabs were used.
+    fn last_search_editor(&self) -> Option<DocId> {
+        let is_search = |id: &DocId| self.doc(*id).is_some_and(|doc| doc.search.is_some());
+        self.editors
+            .mru
+            .iter()
+            .filter_map(|group| self.editors.group(*group))
+            .flat_map(|group| group.model.editors_by_mru().into_iter().copied())
+            .find(is_search)
+            .or_else(|| {
+                self.documents
+                    .iter()
+                    .rev()
+                    .find(|doc| doc.search.is_some())
+                    .map(|doc| doc.id)
+            })
+    }
+
+    /// `search.action.openInEditor` (Alt+Enter in the Search view), `createEditorFromSearchResult`:
+    /// a new Search editor with its query, toggles and files. With context lines
+    /// (`defaultNumberOfContextLines`) it searches again; else it shows the view's results.
     pub fn open_search_in_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.search_view.read(cx).has_results {
+            return;
+        }
+        let source = self.search_view.read(cx);
+        let mut config = source.config(cx);
+        config.show_includes_excludes = !config.files_to_include.is_empty()
+            || !config.files_to_exclude.is_empty()
+            || !config.use_exclude_settings_and_ignore_files;
+        let context_lines = self.default_context_lines();
+        if context_lines > 0 {
+            config.context_lines = context_lines;
+            let (_, view) = self.open_search_editor(&config, window, cx);
+            self.run_search_in(&view, cx);
             return;
         }
         let folder = self
             .workspace
             .as_ref()
             .map(|workspace| workspace.folder.clone());
-        let order = self.settings.search.sort_order;
-        let source = self.search_view.read(cx);
         let serialized = serialize_results(
             &source.results,
-            order,
+            self.settings.search.sort_order,
             source.found.limit_hit,
             folder.as_deref(),
         );
-        let query = source.query.read(cx).text();
-        let includes = source.includes.read(cx).text();
-        let excludes = source.excludes.read(cx).text();
-        let toggles = [
-            (SearchToggle::MatchCase, source.match_case),
-            (SearchToggle::WholeWord, source.whole_word),
-            (SearchToggle::Regex, source.is_regex),
-            (SearchToggle::OnlyOpenEditors, source.only_open_editors),
-            (SearchToggle::UseExcludes, !source.use_excludes),
-        ];
-        let show_details = !includes.is_empty() || !excludes.is_empty() || !source.use_excludes;
-        let id = self.open_search_editor(window, cx);
-        let Some(view) = self
-            .doc(id)
-            .and_then(|doc| doc.search.as_ref())
-            .map(|s| s.view.clone())
-        else {
-            return;
-        };
-        view.update(cx, |view, cx| {
-            for (toggle, on) in toggles {
-                if on {
-                    view.flip(toggle);
-                }
-            }
-            view.set_input(SearchInput::Query, &query, cx);
-            view.set_input(SearchInput::Includes, &includes, cx);
-            view.set_input(SearchInput::Excludes, &excludes, cx);
-            view.toggle_query_details(Some(show_details), cx);
-            // Its text is the search that was run: typing it in searched nothing again.
-            view.mark_run(cx);
-            view.focus_input(false, window, cx);
-        });
+        config.context_lines = 0;
+        let (id, _) = self.open_search_editor(&config, window, cx);
         self.show_search_results(id, &serialized, cx);
-        if let Some(search) = self.doc_mut(id).and_then(|doc| doc.search.as_mut()) {
-            search.query = query;
-        }
         cx.notify();
     }
 
@@ -509,14 +791,20 @@ impl Shell {
         }
     }
 
-    /// A double click in a Search editor's text: the cursor goes where it was, and from there
-    /// to the match.
+    /// A double click in a Search editor's text, as `search.searchEditor.doubleClickBehaviour`
+    /// says: the cursor goes where it was, and from there to the match, here or to the side;
+    /// `selectWord` leaves the word the editor selected.
     pub(crate) fn search_result_double_clicked(
         &mut self,
         pointer: gpui::Point<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let side = match self.settings.search.search_editor.double_click {
+            SearchEditorDoubleClick::SelectWord => return,
+            SearchEditorDoubleClick::GoToLocation => false,
+            SearchEditorDoubleClick::OpenLocationToSide => true,
+        };
         let Some(view) = self.active_view() else {
             return;
         };
@@ -527,13 +815,38 @@ impl Shell {
             view.editor
                 .set_selections(&[Selection::new(place.at, place.at)]);
         });
-        self.go_to_search_result(window, cx);
+        self.go_to_search_result_in(side, window, cx);
+    }
+
+    /// `toggleSearchEditorContextLines` (Alt+L), `increaseSearchEditorContextLines` (Alt+=) and
+    /// `decreaseSearchEditorContextLines` (Alt+-): each searches again.
+    pub fn toggle_search_editor_context_lines(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_search_editor(SearchToggle::ContextLines, cx);
+    }
+
+    pub fn increase_search_editor_context_lines(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.modify_search_editor_context_lines(true, cx);
+    }
+
+    pub fn decrease_search_editor_context_lines(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.modify_search_editor_context_lines(false, cx);
+    }
+
+    fn modify_search_editor_context_lines(&mut self, increase: bool, cx: &mut Context<Self>) {
+        if let Some(view) = self.active_search_inputs() {
+            view.update(cx, |view, cx| view.modify_context_lines(increase, cx));
+            self.run_search_in(&view, cx);
+        }
     }
 
     /// `editor.action.revealDefinition` (F12) and a double click in a Search editor's text
     /// (`search.searchEditor.doubleClickBehaviour` `goToLocation`): the match under the cursor
     /// opens in its file, the cursor on the same character.
     pub fn go_to_search_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_search_result_in(false, window, cx);
+    }
+
+    fn go_to_search_result_in(&mut self, side: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_search_editor().is_none() {
             return;
         }
@@ -558,7 +871,7 @@ impl Shell {
         let path = resolve_label(&location.label, folder.as_deref());
         let at = Position::new(location.line + 1, location.column + 1);
         let selection = Selection::new(at, at);
-        self.open_file_selecting(path, Some(selection), true, false, true, window, cx);
+        self.open_file_selecting(path, Some(selection), true, side, true, window, cx);
     }
 }
 

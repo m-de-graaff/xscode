@@ -206,6 +206,9 @@ pub struct FileMatches {
     pub matches: Vec<ResultMatch>,
     /// When the file changed last, for `search.sortOrder` `modified`.
     pub modified: Option<SystemTime>,
+    /// `context`: the lines around the matches (from 0) that are no match's, for a Search
+    /// editor.
+    pub context: Vec<(usize, String)>,
 }
 
 impl FileMatches {
@@ -314,11 +317,17 @@ impl SearchResults {
         if matches.is_empty() {
             return;
         }
+        let context: Vec<(usize, String)> = result
+            .context
+            .iter()
+            .map(|line| (line.line, line.text.clone()))
+            .collect();
         matches.sort_by(|a, b| compare_ranges(&a.range, &b.range));
         match self.by_path.get(&result.path) {
             Some(&at) => {
                 let file = &mut self.files[at];
                 file.matches.extend(matches);
+                file.context.extend(context);
                 file.matches
                     .sort_by(|a, b| compare_ranges(&a.range, &b.range));
             }
@@ -328,6 +337,7 @@ impl SearchResults {
                     path: result.path,
                     matches,
                     modified: None,
+                    context,
                 });
             }
         }
@@ -748,6 +758,7 @@ mod tests {
             path: PathBuf::from("/folder/file.txt"),
             matches: Vec::new(),
             modified: None,
+            context: Vec::new(),
         };
         assert_eq!(file.name(), "file.txt");
     }
@@ -797,6 +808,7 @@ mod tests {
             path: PathBuf::from(path),
             matches: Vec::new(),
             modified: None,
+            context: Vec::new(),
         }
     }
 

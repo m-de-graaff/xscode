@@ -134,6 +134,17 @@ impl Document {
         self.encoding
     }
 
+    /// The name the save dialog suggests: a Search editor's `suggestFileName`.
+    pub(crate) fn save_name(&self, cx: &App) -> String {
+        match (&self.search, &self.path) {
+            (Some(search), None) => {
+                let query = search.view.read(cx).query.read(cx).text();
+                crate::search_editor::suggested_file_name(&query)
+            }
+            _ => self.name(),
+        }
+    }
+
     /// The text as it is now counts as saved.
     pub(crate) fn mark_saved(&mut self, cx: &App) {
         self.saved_version = self.view.read(cx).editor.alternative_version();
@@ -172,10 +183,11 @@ impl Document {
     }
 
     pub fn name(&self) -> String {
-        if let Some(search) = &self.search
-            && self.path.is_none()
-        {
-            return crate::search_editor::editor_name(&search.query);
+        if let Some(search) = &self.search {
+            return match &self.path {
+                Some(path) => crate::search_editor::saved_editor_name(path),
+                None => crate::search_editor::editor_name(&search.query),
+            };
         }
         match &self.path {
             Some(path) => name(path),
@@ -447,7 +459,11 @@ impl Shell {
     ) -> Entity<EditorView> {
         // The options of the editor that goes stay with the folder.
         self.keep_find_options(cx);
+        let (loaded, search) = split_search_file(path.as_deref(), loaded);
         let id = self.new_document(path, loaded, window, cx);
+        if let Some(config) = search {
+            self.attach_search_editor(id, Some(&config), window, cx);
+        }
         let view = self.documents[self.documents.len() - 1].view.clone();
         let focus_editor = std::mem::replace(&mut self.editor_takes_focus, true);
         self.add_editor(id, focus_editor, window, cx);
@@ -487,9 +503,13 @@ impl Shell {
         };
         let (path, untitled) = (old.path.clone(), old.untitled.clone());
         let focused = old.view.focus_handle(cx).contains_focused(window, cx);
+        let (loaded, search) = split_search_file(path.as_deref(), loaded);
         let doc = self.document(id, path, untitled, loaded, window, cx);
         if let Some(old) = self.doc_mut(id) {
             *old = doc;
+        }
+        if let Some(config) = search {
+            self.attach_search_editor(id, Some(&config), window, cx);
         }
         if focused {
             self.focus_active_editor(window, cx);
@@ -620,6 +640,26 @@ impl Shell {
             cx.notify();
         }
     }
+}
+
+/// A `.code-search` file read: its settings, and its results as the text to show.
+fn split_search_file(
+    path: Option<&Path>,
+    loaded: Loaded,
+) -> (Loaded, Option<crate::search_editor::SearchConfig>) {
+    if !path.is_some_and(crate::search_editor::is_search_file) {
+        return (loaded, None);
+    }
+    let text = loaded.buffer.text();
+    // A query that does not parse leaves the file as text.
+    let Ok((config, body)) = crate::search_editor::parse_serialized(&text) else {
+        return (loaded, None);
+    };
+    let loaded = Loaded {
+        buffer: TextBuffer::exact(&body, Eol::Lf),
+        ..loaded
+    };
+    (loaded, Some(config))
 }
 
 /// Shows a file in a tab: its own when it is open, else a new one. With `create`, a file that does
@@ -820,10 +860,11 @@ async fn save_in(
                 with.unwrap_or(doc.encoding),
                 doc.exact,
                 doc.name(),
+                doc.save_name(cx),
             )
         })
     });
-    let Ok(Some((own_path, on_disk, mut encoding, exact, own_name))) = start else {
+    let Ok(Some((own_path, on_disk, mut encoding, exact, own_name, save_name))) = start else {
         return true;
     };
     if !exact {
@@ -846,7 +887,7 @@ async fn save_in(
             None => {
                 // The dialog asks before it replaces a file.
                 options.expected = Expected::Anything;
-                match choose_path(own_path.as_deref(), &own_name, cx).await {
+                match choose_path(own_path.as_deref(), &save_name, cx).await {
                     Some(path) => path,
                     None => return false,
                 }
@@ -939,13 +980,18 @@ async fn write(
             let editor = &view.editor;
             (editor.buffer().clone(), editor.alternative_version())
         });
-        Some((shell.backend.clone(), buffer, version))
+        // `serializeForDisk`: a Search editor's settings, a blank line, then its results.
+        let header = doc.search.as_ref().map(|search| {
+            let config = search.view.read(cx).config(cx);
+            crate::search_editor::serialize_config(&config) + "\n"
+        });
+        Some((shell.backend.clone(), buffer, version, header))
     });
-    let (backend, buffer, version) = snapshot.ok()??;
+    let (backend, buffer, version, header) = snapshot.ok()??;
     let target = path.to_owned();
     let written = cx
         .background_spawn(async move {
-            let bytes = encoding.encode(buffer.chunks());
+            let bytes = encoding.encode(header.as_deref().into_iter().chain(buffer.chunks()));
             let bytes = bytes.map_err(SaveError::Encoding)?;
             let written = backend.write(&target, bytes, options).await;
             written.map_err(SaveError::File)

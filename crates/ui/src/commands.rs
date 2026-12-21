@@ -805,6 +805,18 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::go_to_search_result),
     ),
     (
+        "toggleSearchEditorContextLines",
+        Command::Window(Shell::toggle_search_editor_context_lines),
+    ),
+    (
+        "increaseSearchEditorContextLines",
+        Command::Window(Shell::increase_search_editor_context_lines),
+    ),
+    (
+        "decreaseSearchEditorContextLines",
+        Command::Window(Shell::decrease_search_editor_context_lines),
+    ),
+    (
         "workbench.action.togglePanel",
         Command::Window(Shell::toggle_panel),
     ),

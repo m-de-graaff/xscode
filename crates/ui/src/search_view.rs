@@ -78,6 +78,10 @@ const EDITOR_WIDGET_TOP: f32 = 6.0;
 const EDITOR_WIDGET_RIGHT: f32 = 12.0;
 const EDITOR_WIDGET_BOTTOM: f32 = 12.0;
 const EDITOR_WIDGET_LEFT: f32 = 19.0;
+/// `.search-editor .search-widget .context-lines-input`: 5 px left, 2 px right, at most 50 px.
+const CONTEXT_INPUT_LEFT: f32 = 5.0;
+const CONTEXT_INPUT_RIGHT: f32 = 2.0;
+const CONTEXT_INPUT_WIDTH: f32 = 50.0;
 /// `.search-editor .message`: 7 px in.
 const EDITOR_MESSAGE_LEFT: f32 = 7.0;
 
@@ -107,6 +111,8 @@ pub enum SearchToggle {
     PreserveCase,
     OnlyOpenEditors,
     UseExcludes,
+    /// A Search editor's `Toggle Context Lines`.
+    ContextLines,
 }
 
 /// Which input has the keyboard.
@@ -168,6 +174,9 @@ pub struct SearchView {
     /// The inputs of a Search editor (`SearchWidget` with `_hideReplaceToggle`): no title, no
     /// replace input and no results, which the editor below shows.
     pub in_editor: bool,
+    /// A Search editor's lines around each match: the toggle, and how many.
+    pub context_shown: bool,
+    pub context_lines: Entity<TextField>,
 }
 
 impl EventEmitter<SearchViewEvent> for SearchView {}
@@ -208,6 +217,23 @@ impl SearchView {
             "patternExclusionsInputBoxFocus",
             SearchViewEvent::QueryChanged,
         );
+        let context_lines = cx.new(|cx| TextField::new("", "contextLinesInputBoxFocus", cx));
+        cx.subscribe(&context_lines, |view, field, change: &FieldEvent, cx| {
+            if !matches!(change, FieldEvent::Changed) {
+                return;
+            }
+            // `onDidChange`: a number shows the context, and a negative one is 0.
+            let text = field.read(cx).text();
+            if text.contains('-') {
+                field.update(cx, |field, cx| field.set_text("0", cx));
+            }
+            if text != "0" {
+                view.context_shown = true;
+            }
+            cx.emit(SearchViewEvent::Submit);
+            cx.notify();
+        })
+        .detach();
         Self {
             focus: cx.focus_handle(),
             query,
@@ -239,6 +265,8 @@ impl SearchView {
             last_replace: None,
             replace_message: None,
             in_editor: false,
+            context_shown: false,
+            context_lines,
         }
     }
 
@@ -332,10 +360,11 @@ impl SearchView {
     fn query_key(&self, cx: &App) -> String {
         let text = |field: &Entity<TextField>| field.read(cx).text();
         format!(
-            "{}\0{}\0{}\0{:?}",
+            "{}\0{}\0{}\0{}\0{:?}",
             text(&self.query),
             text(&self.includes),
             text(&self.excludes),
+            self.context_line_count(cx),
             (
                 self.match_case,
                 self.whole_word,
@@ -379,6 +408,7 @@ impl SearchView {
     /// Sets a toggle without searching again.
     pub fn flip(&mut self, toggle: SearchToggle) {
         let flag = match toggle {
+            SearchToggle::ContextLines => &mut self.context_shown,
             SearchToggle::MatchCase => &mut self.match_case,
             SearchToggle::WholeWord => &mut self.whole_word,
             SearchToggle::Regex => &mut self.is_regex,
@@ -387,6 +417,87 @@ impl SearchView {
             SearchToggle::UseExcludes => &mut self.use_excludes,
         };
         *flag = !*flag;
+    }
+
+    /// `readConfigFromWidget`.
+    pub fn config(&self, cx: &App) -> crate::search_editor::SearchConfig {
+        crate::search_editor::SearchConfig {
+            query: self.query.read(cx).text(),
+            files_to_include: self.includes.read(cx).text(),
+            files_to_exclude: self.excludes.read(cx).text(),
+            is_regex: self.is_regex,
+            is_case_sensitive: self.match_case,
+            match_whole_word: self.whole_word,
+            use_exclude_settings_and_ignore_files: self.use_excludes,
+            context_lines: self.context_line_count(cx),
+            only_open_editors: self.only_open_editors,
+            show_includes_excludes: self.details_shown,
+        }
+    }
+
+    /// `setSearchConfig`: the inputs and toggles say what the settings say; nothing is searched.
+    pub fn apply_config(
+        &mut self,
+        config: &crate::search_editor::SearchConfig,
+        cx: &mut Context<Self>,
+    ) {
+        self.match_case = config.is_case_sensitive;
+        self.whole_word = config.match_whole_word;
+        self.is_regex = config.is_regex;
+        self.use_excludes = config.use_exclude_settings_and_ignore_files;
+        self.only_open_editors = config.only_open_editors;
+        for (field, text) in [
+            (&self.query, &config.query),
+            (&self.includes, &config.files_to_include),
+            (&self.excludes, &config.files_to_exclude),
+        ] {
+            field.update(cx, |field, cx| field.set_text(text, cx));
+        }
+        self.set_context_lines(config.context_lines, cx);
+        self.details_shown = config.show_includes_excludes;
+        self.mark_run(cx);
+        cx.notify();
+    }
+
+    /// `getContextLines`: how many lines around each match, 0 while the toggle is off.
+    pub fn context_line_count(&self, cx: &App) -> usize {
+        if !self.context_shown {
+            return 0;
+        }
+        self.context_lines
+            .read(cx)
+            .text()
+            .trim()
+            .parse()
+            .unwrap_or(0)
+    }
+
+    /// `setContextLines`: 0 turns the toggle off and keeps the number.
+    pub fn set_context_lines(&mut self, lines: usize, cx: &mut Context<Self>) {
+        self.context_shown = lines != 0;
+        if lines != 0 {
+            let text = lines.to_string();
+            self.context_lines
+                .update(cx, |field, cx| field.set_text(&text, cx));
+        }
+        cx.notify();
+    }
+
+    /// `modifyContextLines` (Alt+= and Alt+-): one more or one fewer; 0 turns the toggle off.
+    pub fn modify_context_lines(&mut self, increase: bool, cx: &mut Context<Self>) {
+        let current: i64 = self
+            .context_lines
+            .read(cx)
+            .text()
+            .trim()
+            .parse()
+            .unwrap_or(0);
+        let modified = current + if increase { 1 } else { -1 };
+        self.context_shown = modified != 0;
+        let text = modified.to_string();
+        self.context_lines
+            .update(cx, |field, cx| field.set_text(&text, cx));
+        cx.notify();
     }
 
     /// What the inputs hold is what was searched last: typing back to it searches nothing.
@@ -718,6 +829,40 @@ impl SearchView {
         .when(self.query_error.is_some(), |input| {
             input.border_color(rgba(colors.input_error_border))
         });
+        // A Search editor's search input has the number of context lines and its toggle after it.
+        let query = if in_editor {
+            let context_focused = focused(&self.context_lines);
+            let toggle = self.toggle_element(
+                "search-context-lines-toggle",
+                SearchToggle::ContextLines,
+                self.context_shown,
+                shape(icons::LIST, color(self.context_shown)),
+                &colors,
+                cx,
+            );
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .child(query.flex_1().min_w(px(0.0)))
+                .child(
+                    input_box(
+                        "search-context-lines",
+                        &self.context_lines,
+                        INPUT_HEIGHT,
+                        Vec::new(),
+                        context_focused,
+                        &colors,
+                    )
+                    .flex_none()
+                    .w(px(CONTEXT_INPUT_WIDTH))
+                    .ml(px(CONTEXT_INPUT_LEFT))
+                    .mr(px(CONTEXT_INPUT_RIGHT)),
+                )
+                .child(toggle)
+        } else {
+            query
+        };
         let chevron = if self.replace_shown {
             icons::CHEVRON_DOWN
         } else {
@@ -1170,7 +1315,17 @@ impl Shell {
     }
 
     /// `workbench.action.findInFiles` (Ctrl+Shift+F).
+    /// With `search.mode` `newEditor` or `reuseEditor` it searches in a Search editor instead.
     pub fn find_in_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.settings.search.mode {
+            settings::SearchMode::View => {}
+            settings::SearchMode::NewEditor => {
+                return self.open_new_search_editor(false, window, cx);
+            }
+            settings::SearchMode::ReuseEditor => {
+                return self.open_new_search_editor(true, window, cx);
+            }
+        }
         self.find_or_replace_in_files(false, window, cx);
     }
 
