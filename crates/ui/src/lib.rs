@@ -33,6 +33,8 @@ mod quick_access;
 mod quick_pick;
 mod sashes;
 mod scroll_test;
+// The Search view uses the results from Task 9 of P24 on; until then they are only tested.
+#[allow(dead_code)]
 mod search_view;
 mod shell;
 mod status_bar;
