@@ -304,6 +304,15 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         [Hex(0xea5c0055), Hex(0xea5c0055), Unset, Unset],
     ),
     (
+        "searchEditor.findMatchBackground",
+        [
+            Transparent("editor.findMatchHighlightBackground", 0.66),
+            Transparent("editor.findMatchHighlightBackground", 0.66),
+            Ref("editor.findMatchHighlightBackground"),
+            Ref("editor.findMatchHighlightBackground"),
+        ],
+    ),
+    (
         "editor.findMatchBorder",
         [
             Unset,

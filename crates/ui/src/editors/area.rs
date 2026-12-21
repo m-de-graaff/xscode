@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyElement, Context, CursorStyle, DragMoveEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Window, div, prelude::*, px, rgba,
+    MouseUpEvent, Window, div, prelude::*, px, rgba,
 };
 
 use super::dnd::DraggedTab;
@@ -234,10 +234,39 @@ impl Shell {
                 .map(|drop| drop.index),
         };
         let tab_bar = tab_bar::tab_bar(bar, colors, window, cx);
-        let view = active
-            .and_then(|id| self.doc(id))
-            .and_then(|doc| doc.view_in(group))
-            .cloned();
+        let doc = active.and_then(|id| self.doc(id));
+        let view = doc.and_then(|doc| doc.view_in(group)).cloned();
+        // A Search editor's inputs, in the group of its first view.
+        let inputs = doc
+            .filter(|doc| doc.group == group)
+            .and_then(|doc| doc.search.as_ref())
+            .map(|search| search.view.clone());
+        let view = view.map(|view| match &inputs {
+            None => view.into_any_element(),
+            Some(inputs) => div()
+                .key_context("inSearchEditor")
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(inputs.clone())
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        // `doubleClickBehaviour` `goToLocation`.
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(|shell, event: &MouseUpEvent, window, cx| {
+                                if event.click_count == 2 {
+                                    shell.search_result_double_clicked(event.position, window, cx);
+                                }
+                            }),
+                        )
+                        .child(view),
+                )
+                .into_any_element(),
+        });
         let overlay = self
             .editors
             .editor_drop

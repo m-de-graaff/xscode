@@ -47,6 +47,8 @@ pub enum Shown {
     SeveralGroups,
     /// `panelVisible`.
     PanelVisible,
+    /// `inSearchEditor`: the active editor is a Search editor.
+    SearchEditor,
 }
 
 /// A command of the palette.
@@ -785,6 +787,48 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::Always,
     },
     PaletteCommand {
+        id: "search.action.openNewEditor",
+        category: Some("Search Editor"),
+        title: "New Search Editor",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "search.action.openInEditor",
+        category: Some("Search Editor"),
+        title: "Open Results in Editor",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "rerunSearchEditorSearch",
+        category: Some("Search Editor"),
+        title: "Search Again",
+        shown: Shown::SearchEditor,
+    },
+    PaletteCommand {
+        id: "search.action.focusQueryEditorWidget",
+        category: Some("Search Editor"),
+        title: "Focus Search Editor Input",
+        shown: Shown::SearchEditor,
+    },
+    PaletteCommand {
+        id: "toggleSearchEditorCaseSensitive",
+        category: Some("Search Editor"),
+        title: "Toggle Match Case",
+        shown: Shown::SearchEditor,
+    },
+    PaletteCommand {
+        id: "toggleSearchEditorWholeWord",
+        category: Some("Search Editor"),
+        title: "Toggle Match Whole Word",
+        shown: Shown::SearchEditor,
+    },
+    PaletteCommand {
+        id: "toggleSearchEditorRegex",
+        category: Some("Search Editor"),
+        title: "Toggle Use Regular Expression",
+        shown: Shown::SearchEditor,
+    },
+    PaletteCommand {
         id: "workbench.action.focusSideBar",
         category: Some("View"),
         title: "Focus into Primary Side Bar",
@@ -1071,6 +1115,7 @@ impl Shell {
                 .active_view()
                 .is_some_and(|view| view.read(cx).editor.options().folding),
             Shown::Workspace => self.workspace.is_some(),
+            Shown::SearchEditor => self.active_search_editor().is_some(),
             Shown::PreviewEditors => self.settings.editors.enable_preview,
             Shown::NotLastInGroup => group
                 .model

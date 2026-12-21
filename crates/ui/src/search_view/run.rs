@@ -12,13 +12,21 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::future::{self, Either};
-use gpui::{AppContext, Context, Task, Window};
-use search::{FileResult, FileSearchOptions, OpenText, TextSearch, parse_search_paths};
+use gpui::{AppContext, Context, Entity, Task, Window};
+use search::{
+    FileResult, FileSearchOptions, OpenText, PreviewOptions, TextSearch, parse_search_paths,
+};
 
 use super::message::{Found, MessageLink, Scope};
 use super::results::SearchResults;
-use super::{SearchInput, SearchToggle, SearchViewEvent};
+use super::{SearchInput, SearchToggle, SearchView, SearchViewEvent};
 use crate::shell::Shell;
+
+/// `previewOptions` of the Search editor's search: one line of at most 1,000 characters.
+const EDITOR_PREVIEW: PreviewOptions = PreviewOptions {
+    match_lines: 1,
+    chars_per_line: 1000,
+};
 
 /// How often the window takes in what the search found so far.
 const STREAM_INTERVAL: Duration = Duration::from_millis(100);
@@ -59,22 +67,31 @@ impl Shell {
 
     /// `search.searchOnType`: the search runs once typing stops for the debounce period.
     fn search_on_type(&mut self, cx: &mut Context<Self>) {
+        let view = self.search_view.clone();
+        self.search_on_type_in(&view, cx);
+    }
+
+    /// The same for the inputs of the Search view or of a Search editor.
+    pub(crate) fn search_on_type_in(&mut self, view: &Entity<SearchView>, cx: &mut Context<Self>) {
         if !self.settings.search.search_on_type {
             return;
         }
         let delay = Duration::from_millis(self.settings.search.search_on_type_debounce);
+        let weak = view.downgrade();
         let task = cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(delay).await;
             let _ = shell.update(cx, |shell, cx| {
+                let Some(view) = weak.upgrade() else {
+                    return;
+                };
                 // Typing that came back to the query of the last search searches nothing.
-                let view = shell.search_view.read(cx);
-                if view.last_run.as_ref() != Some(&view.query_key(cx)) {
-                    shell.run_search(cx);
+                let inputs = view.read(cx);
+                if inputs.last_run.as_ref() != Some(&inputs.query_key(cx)) {
+                    shell.run_search_in(&view, cx);
                 }
             });
         });
-        self.search_view
-            .update(cx, |view, _| view.debounce = Some(task));
+        view.update(cx, |view, _| view.debounce = Some(task));
     }
 
     /// The texts of the open editors, searched in place of their files: untitled ones under
@@ -82,6 +99,8 @@ impl Shell {
     fn open_texts(&self, cx: &Context<Self>) -> Vec<OpenText> {
         self.documents
             .iter()
+            // A Search editor's results are not searched.
+            .filter(|doc| doc.search.is_none())
             .map(|doc| OpenText {
                 path: doc
                     .path
@@ -95,13 +114,21 @@ impl Shell {
     /// `onQueryTriggered`: stops the last search and starts one with what the view has. An
     /// empty search input clears the results.
     pub fn run_search(&mut self, cx: &mut Context<Self>) {
+        let view = self.search_view.clone();
+        self.run_search_in(&view, cx);
+    }
+
+    /// The same for the inputs of the Search view or of a Search editor. A Search editor's
+    /// search shows when it ends: [`Shell::search_editor_done`].
+    pub(crate) fn run_search_in(&mut self, target: &Entity<SearchView>, cx: &mut Context<Self>) {
         let folder = self
             .workspace
             .as_ref()
             .map(|workspace| workspace.folder.clone());
         let home = std::env::home_dir();
         let options = &self.settings.search;
-        let view = self.search_view.read(cx);
+        let view = target.read(cx);
+        let in_editor = view.in_editor;
         let query = view.text_query(options.smart_case, cx);
         let scope = Scope {
             includes: view.includes.read(cx).text(),
@@ -119,9 +146,12 @@ impl Shell {
         search.use_excludes_and_ignore_files = scope.use_excludes;
         search.only_open_editors = scope.only_open_editors;
         search.max_results = options.max_results;
+        if in_editor {
+            search.preview = EDITOR_PREVIEW;
+        }
         let open = self.open_texts(cx);
         let empty = search.query.pattern.is_empty();
-        self.search_view.update(cx, |view, cx| {
+        target.update(cx, |view, cx| {
             view.last_run = Some(view.query_key(cx));
             view.debounce = None;
             view.running = None;
@@ -139,6 +169,9 @@ impl Shell {
             cx.notify();
         });
         if empty {
+            if in_editor {
+                self.search_editor_done(target, cx);
+            }
             return;
         }
         // The search's threads only add to the batch: waking the window from them would tie
@@ -155,6 +188,7 @@ impl Shell {
             };
             search::search_text(&search, &open, &stop, &add)
         });
+        let weak = target.downgrade();
         let task = cx.spawn(async move |shell, cx| {
             let summary = loop {
                 let tick = cx.background_executor().timer(STREAM_INTERVAL);
@@ -163,8 +197,11 @@ impl Shell {
                     Either::Right(_) => None,
                 };
                 let files = batch.lock().map(|mut batch| std::mem::take(&mut *batch));
-                let taken = shell.update(cx, |shell, cx| {
-                    shell.search_view.update(cx, |view, cx| {
+                let Some(view) = weak.upgrade() else {
+                    return;
+                };
+                let taken = shell.update(cx, |_, cx| {
+                    view.update(cx, |view, cx| {
                         view.take_files(files.unwrap_or_default(), cx);
                     });
                 });
@@ -175,8 +212,11 @@ impl Shell {
                     break summary;
                 }
             };
+            let Some(view) = weak.upgrade() else {
+                return;
+            };
             let _ = shell.update(cx, |shell, cx| {
-                shell.search_view.update(cx, |view, cx| {
+                view.update(cx, |view, cx| {
                     match summary {
                         Ok(summary) => {
                             view.found.cancelled = summary.cancelled;
@@ -188,9 +228,12 @@ impl Shell {
                     view.running = None;
                     cx.notify();
                 });
+                if in_editor {
+                    shell.search_editor_done(&view, cx);
+                }
             });
         });
-        self.search_view.update(cx, |view, _| {
+        target.update(cx, |view, _| {
             view.running = Some(RunningSearch {
                 _task: task,
                 cancel,

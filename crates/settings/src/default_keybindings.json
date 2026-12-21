@@ -300,5 +300,12 @@
     { "key": "ctrl+shift+enter", "command": "search.action.replaceAllInFile", "when": "searchViewletVisible && replaceActive && fileMatchFocus && isEditableItem" },
     { "key": "ctrl+shift+1", "command": "search.action.replaceAllInFolder", "when": "searchViewletVisible && replaceActive && folderMatchFocus && isEditableItem" },
     { "key": "ctrl+shift+enter", "command": "search.action.replaceAllInFolder", "when": "searchViewletVisible && replaceActive && folderMatchFocus && isEditableItem" },
-    { "key": "ctrl+alt+enter", "command": "search.action.replaceAll", "when": "searchViewletVisible && replaceActive && !findWidgetVisible" }
+    { "key": "ctrl+alt+enter", "command": "search.action.replaceAll", "when": "searchViewletVisible && replaceActive && !findWidgetVisible" },
+    { "key": "alt+enter", "command": "search.action.openInEditor", "when": "hasSearchResult && searchViewletFocus" },
+    { "key": "ctrl+shift+r", "command": "rerunSearchEditorSearch", "when": "inSearchEditor" },
+    { "key": "escape", "command": "search.action.focusQueryEditorWidget", "when": "inSearchEditor && editorTextFocus && !findWidgetVisible" },
+    { "key": "alt+c", "command": "toggleSearchEditorCaseSensitive", "when": "inSearchEditor && searchInputBoxFocus" },
+    { "key": "alt+w", "command": "toggleSearchEditorWholeWord", "when": "inSearchEditor && searchInputBoxFocus" },
+    { "key": "alt+r", "command": "toggleSearchEditorRegex", "when": "inSearchEditor && searchInputBoxFocus" },
+    { "key": "f12", "command": "editor.action.revealDefinition", "when": "inSearchEditor && editorTextFocus" }
 ]

@@ -118,6 +118,9 @@ pub struct EditorView {
     /// the text is drawn next.
     pub(crate) preview_line: Option<usize>,
     pub(crate) center_line: Option<usize>,
+    /// A Search editor's matches, and the version of the text they are in: an edit leaves them.
+    search_matches: Vec<buffer::Range>,
+    search_matches_version: u64,
     /// Where to scroll after the lines wrapped again, to keep the line at the top.
     pub(crate) keep_top: Option<f64>,
     pub(crate) focus: FocusHandle,
@@ -191,6 +194,22 @@ impl EditorView {
     }
 
     /// A view of an editor made elsewhere, such as the twin of another view.
+    /// `setMatchRanges`: a Search editor's matches, marked in the text as it is now.
+    pub fn set_search_matches(&mut self, ranges: Vec<buffer::Range>) {
+        self.search_matches = ranges;
+        self.search_matches_version = self.editor.alternative_version();
+    }
+
+    /// The Search editor's matches that are marked.
+    #[cfg(test)]
+    pub fn search_matches_shown(&self) -> Vec<buffer::Range> {
+        if self.editor.alternative_version() == self.search_matches_version {
+            self.search_matches.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
     pub fn from_editor(editor: Editor, cx: &mut Context<Self>) -> Self {
         Self {
             editor,
@@ -204,6 +223,8 @@ impl EditorView {
             composing: None,
             reveal: None,
             preview_line: None,
+            search_matches: Vec::new(),
+            search_matches_version: 0,
             center_line: None,
             keep_top: None,
             focus: cx.focus_handle(),
@@ -366,6 +387,14 @@ impl EditorView {
             .filter(in_view)
             .map(|range| (to_rows(range), colors.find_match_highlight, 0))
             .collect();
+        if self.editor.alternative_version() == self.search_matches_version {
+            find_ranges.extend(
+                self.search_matches
+                    .iter()
+                    .filter(in_view)
+                    .map(|range| (to_rows(range), colors.search_editor_find_match, 0)),
+            );
+        }
         find_ranges.extend(
             highlights
                 .current

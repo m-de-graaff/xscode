@@ -773,6 +773,38 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::replace_all_search_results),
     ),
     (
+        "search.action.openNewEditor",
+        Command::Window(Shell::new_search_editor),
+    ),
+    (
+        "search.action.openInEditor",
+        Command::Window(Shell::open_search_in_editor),
+    ),
+    (
+        "rerunSearchEditorSearch",
+        Command::Window(Shell::rerun_search_editor_search),
+    ),
+    (
+        "search.action.focusQueryEditorWidget",
+        Command::Window(Shell::focus_query_editor_widget),
+    ),
+    (
+        "toggleSearchEditorCaseSensitive",
+        Command::Window(Shell::toggle_search_editor_case_sensitive),
+    ),
+    (
+        "toggleSearchEditorWholeWord",
+        Command::Window(Shell::toggle_search_editor_whole_word),
+    ),
+    (
+        "toggleSearchEditorRegex",
+        Command::Window(Shell::toggle_search_editor_regex),
+    ),
+    (
+        "editor.action.revealDefinition",
+        Command::Window(Shell::go_to_search_result),
+    ),
+    (
         "workbench.action.togglePanel",
         Command::Window(Shell::toggle_panel),
     ),

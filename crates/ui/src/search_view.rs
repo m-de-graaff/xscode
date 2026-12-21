@@ -11,7 +11,7 @@ pub mod list;
 pub mod message;
 pub mod replace;
 pub mod results;
-mod run;
+pub(crate) mod run;
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
@@ -73,6 +73,13 @@ const TITLE_ACTION_GAP: f32 = 4.0;
 const TITLE_ACTIONS_RIGHT: f32 = 8.0;
 const TITLE_ACTION_RADIUS: f32 = 5.0;
 const VIEW_GROUP: &str = "search-view";
+/// `.search-editor .query-container`: 6 px above, 12 px right and below, 19 px left.
+const EDITOR_WIDGET_TOP: f32 = 6.0;
+const EDITOR_WIDGET_RIGHT: f32 = 12.0;
+const EDITOR_WIDGET_BOTTOM: f32 = 12.0;
+const EDITOR_WIDGET_LEFT: f32 = 19.0;
+/// `.search-editor .message`: 7 px in.
+const EDITOR_MESSAGE_LEFT: f32 = 7.0;
 
 /// What the view tells the window: the query was typed in (search on type), the search is to
 /// run now (Enter, a toggle), the replace text changed (the previews), Replace All or a link
@@ -158,6 +165,9 @@ pub struct SearchView {
     pub last_replace: Option<replace::ReplaceUndo>,
     /// `Replaced 3 occurrences across 2 files with 'x'.`, until the next search.
     pub replace_message: Option<String>,
+    /// The inputs of a Search editor (`SearchWidget` with `_hideReplaceToggle`): no title, no
+    /// replace input and no results, which the editor below shows.
+    pub in_editor: bool,
 }
 
 impl EventEmitter<SearchViewEvent> for SearchView {}
@@ -228,6 +238,15 @@ impl SearchView {
             list: ResultsList::new(cx.focus_handle()),
             last_replace: None,
             replace_message: None,
+            in_editor: false,
+        }
+    }
+
+    /// The inputs at the top of a Search editor.
+    pub fn for_editor(cx: &mut Context<Self>) -> Self {
+        Self {
+            in_editor: true,
+            ..Self::new(cx)
         }
     }
 
@@ -348,6 +367,17 @@ impl SearchView {
     /// Alt+C, Alt+W, Alt+R, Alt+P and the two toggles of the files: each searches again at once
     /// but Preserve Case, which changes the replacements.
     pub fn toggle(&mut self, toggle: SearchToggle, cx: &mut Context<Self>) {
+        self.flip(toggle);
+        cx.emit(if toggle == SearchToggle::PreserveCase {
+            SearchViewEvent::ReplaceChanged
+        } else {
+            SearchViewEvent::Submit
+        });
+        cx.notify();
+    }
+
+    /// Sets a toggle without searching again.
+    pub fn flip(&mut self, toggle: SearchToggle) {
         let flag = match toggle {
             SearchToggle::MatchCase => &mut self.match_case,
             SearchToggle::WholeWord => &mut self.whole_word,
@@ -357,12 +387,12 @@ impl SearchView {
             SearchToggle::UseExcludes => &mut self.use_excludes,
         };
         *flag = !*flag;
-        cx.emit(if toggle == SearchToggle::PreserveCase {
-            SearchViewEvent::ReplaceChanged
-        } else {
-            SearchViewEvent::Submit
-        });
-        cx.notify();
+    }
+
+    /// What the inputs hold is what was searched last: typing back to it searches nothing.
+    pub fn mark_run(&mut self, cx: &mut Context<Self>) {
+        self.last_run = Some(self.query_key(cx));
+        self.debounce = None;
     }
 
     /// Puts text from the editor in the search input, escaped for a regular expression.
@@ -525,6 +555,10 @@ impl SearchView {
 
     fn key_context(&self) -> KeyContext {
         let mut context = KeyContext::default();
+        // The Search editor's keys go by `inSearchEditor`, which its editor area gives.
+        if self.in_editor {
+            return context;
+        }
         context.add("searchViewletFocus");
         context.add("searchViewletVisible");
         if self.has_results {
@@ -665,6 +699,8 @@ impl SearchView {
                 cx,
             ),
         ];
+        let in_editor = self.in_editor;
+        let input_left = if in_editor { 0.0 } else { INPUT_LEFT };
         let focused = |field: &Entity<TextField>| field.read(&*cx).is_focused(window);
         let query_focused = focused(&self.query);
         let replace_focused = focused(&self.replace);
@@ -678,7 +714,7 @@ impl SearchView {
             query_focused,
             &colors,
         )
-        .ml(px(INPUT_LEFT))
+        .ml(px(input_left))
         .when(self.query_error.is_some(), |input| {
             input.border_color(rgba(colors.input_error_border))
         });
@@ -687,22 +723,24 @@ impl SearchView {
         } else {
             icons::CHEVRON_RIGHT
         };
-        let toggle_replace = div()
-            .id("search-toggle-replace")
-            .debug_selector(|| "search-toggle-replace".into())
-            .absolute()
-            .left_0()
-            .top_0()
-            .bottom_0()
-            .w(px(TOGGLE_REPLACE_WIDTH))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(3.0))
-            .hover(move |style| style.bg(rgba(colors.toolbar_hover)))
-            .on_click(cx.listener(|view, _, _, cx| view.toggle_replace(None, cx)))
-            .child(shape(chevron, colors.icon));
-        let replace_row = self.replace_shown.then(|| {
+        let toggle_replace = (!in_editor).then(|| {
+            div()
+                .id("search-toggle-replace")
+                .debug_selector(|| "search-toggle-replace".into())
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(TOGGLE_REPLACE_WIDTH))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(3.0))
+                .hover(move |style| style.bg(rgba(colors.toolbar_hover)))
+                .on_click(cx.listener(|view, _, _, cx| view.toggle_replace(None, cx)))
+                .child(shape(chevron, colors.icon))
+        });
+        let replace_row = (self.replace_shown && !in_editor).then(|| {
             let preserve_case = vec![self.toggle_element(
                 "search-preserve-case",
                 SearchToggle::PreserveCase,
@@ -767,7 +805,7 @@ impl SearchView {
             .flex()
             .flex_col()
             .gap(px(REPLACE_GAP))
-            .child(toggle_replace)
+            .children(toggle_replace)
             .child(query)
             .children(replace_row);
         let more = div()
@@ -838,18 +876,27 @@ impl SearchView {
             .relative()
             .flex_none()
             .min_h(px(DETAILS_MIN_HEIGHT))
-            .ml(px(INPUT_LEFT))
+            .ml(px(input_left))
             .child(more)
             .children(files);
-        div()
+        let widget = div()
             .flex_none()
             .flex()
             .flex_col()
-            .ml(px(WIDGET_LEFT))
-            .mr(px(WIDGET_RIGHT))
-            .py(px(WIDGET_PADDING))
             .child(search_widget)
-            .child(details)
+            .child(details);
+        if in_editor {
+            widget
+                .ml(px(EDITOR_WIDGET_LEFT))
+                .mr(px(EDITOR_WIDGET_RIGHT))
+                .pt(px(EDITOR_WIDGET_TOP))
+                .pb(px(EDITOR_WIDGET_BOTTOM))
+        } else {
+            widget
+                .ml(px(WIDGET_LEFT))
+                .mr(px(WIDGET_RIGHT))
+                .py(px(WIDGET_PADDING))
+        }
     }
 }
 
@@ -859,6 +906,8 @@ impl SearchView {
         let mut lines: Vec<Vec<MessagePart>> = Vec::new();
         if let Some(error) = &self.query_error {
             lines.push(vec![MessagePart::Text(error.clone())]);
+        } else if self.in_editor {
+            // The editor's text says what was found.
         } else if let Some(replaced) = &self.replace_message {
             lines.push(vec![MessagePart::Text(replaced.clone())]);
         } else {
@@ -895,7 +944,12 @@ impl SearchView {
                 .flex()
                 .flex_row()
                 .flex_wrap()
-                .px(px(MESSAGE_PADDING_X))
+                .pl(px(if self.in_editor {
+                    EDITOR_MESSAGE_LEFT
+                } else {
+                    MESSAGE_PADDING_X
+                }))
+                .pr(px(MESSAGE_PADDING_X))
                 .pb(px(MESSAGE_PADDING_BOTTOM))
                 .children(pieces)
         });
@@ -1009,9 +1063,54 @@ impl SearchView {
     }
 }
 
+impl SearchView {
+    /// A Search editor's inputs, and the bar at their top while its search runs.
+    fn render_in_editor(
+        &mut self,
+        colors: &Colors,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let widget = self.render_widget(window, cx).capture_action(cx.listener(
+            |_, command: &RunCommand, _, cx| {
+                if text_field::is_line_break(command) {
+                    cx.emit(SearchViewEvent::Submit);
+                    cx.stop_propagation();
+                }
+            },
+        ));
+        let progress = self.running.is_some().then(|| {
+            div()
+                .debug_selector(|| "search-progress".into())
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(PROGRESS_HEIGHT))
+                .bg(rgba(colors.progress_bar_bg))
+        });
+        let messages = self.render_messages(colors, cx);
+        div()
+            .debug_selector(|| "search-editor-widget".into())
+            .key_context(self.key_context())
+            .track_focus(&self.focus)
+            .relative()
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(widget)
+            .children(messages)
+            .children(progress)
+    }
+}
+
 impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = active_theme::colors(cx);
+        if self.in_editor {
+            return self.render_in_editor(&colors, window, cx);
+        }
         let title_actions = self.render_title_actions(&colors, window, cx);
         let title = div()
             .flex_none()
@@ -1102,7 +1201,12 @@ impl Shell {
     }
 
     /// `getSearchTextFromEditor`: nothing while the keyboard is in the Search view.
-    fn search_seed(&self, allow_word: bool, window: &Window, cx: &App) -> Option<String> {
+    pub(crate) fn search_seed(
+        &self,
+        allow_word: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Option<String> {
         if self
             .search_view
             .focus_handle(cx)

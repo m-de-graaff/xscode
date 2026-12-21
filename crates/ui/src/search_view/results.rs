@@ -57,6 +57,16 @@ impl ResultMatch {
         }
     }
 
+    /// `fullPreviewLines()`: the lines of the preview, without their line breaks.
+    pub fn full_preview_lines(&self) -> &[String] {
+        &self.preview_lines
+    }
+
+    /// `rangeInPreview()`: where the match is in those lines.
+    pub fn range_in_preview(&self) -> TextRange {
+        self.preview_range
+    }
+
     /// `text()`: the line of the preview the match starts on.
     pub fn text(&self) -> &str {
         self.preview_lines

@@ -66,6 +66,8 @@ pub struct Document {
     seen_version: u64,
     auto_save: Option<Task<()>>,
     backup: Option<Task<()>>,
+    /// A Search editor's inputs, above the text.
+    pub search: Option<crate::search_editor::SearchEditor>,
     /// The group `view` is in.
     pub group: GroupId,
     /// Its views in other groups: the same text, with cursors of their own.
@@ -97,7 +99,7 @@ pub(crate) struct Loaded {
 
 impl Loaded {
     /// Text that is in no file. `eol` is for text without line breaks.
-    fn new(text: &str, eol: Eol) -> Self {
+    pub(crate) fn new(text: &str, eol: Eol) -> Self {
         Self {
             buffer: TextBuffer::exact(text, eol),
             encoding: Encoding::UTF8,
@@ -130,6 +132,11 @@ impl Document {
 
     pub fn encoding(&self) -> Encoding {
         self.encoding
+    }
+
+    /// The text as it is now counts as saved.
+    pub(crate) fn mark_saved(&mut self, cx: &App) {
+        self.saved_version = self.view.read(cx).editor.alternative_version();
     }
 
     pub fn is_dirty(&self, cx: &App) -> bool {
@@ -165,6 +172,11 @@ impl Document {
     }
 
     pub fn name(&self) -> String {
+        if let Some(search) = &self.search
+            && self.path.is_none()
+        {
+            return crate::search_editor::editor_name(&search.query);
+        }
         match &self.path {
             Some(path) => name(path),
             None => self
@@ -516,6 +528,7 @@ impl Shell {
             seen_version: version,
             auto_save: None,
             backup: None,
+            search: None,
             group: self.editors.active_group,
             twins: Vec::new(),
             subscriptions,

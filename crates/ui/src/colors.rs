@@ -474,6 +474,8 @@ pub struct Colors {
     pub find_match: u32,
     pub find_match_border: u32,
     pub find_match_highlight: u32,
+    /// `searchEditor.findMatchBackground`: the matches in a Search editor.
+    pub search_editor_find_match: u32,
     /// What find searches in, with "Find in Selection".
     pub find_range: u32,
     /// The line of the current match, while the find widget moves to it.
@@ -644,6 +646,7 @@ impl Colors {
             find_match: EDITOR_SEARCH_MATCH_ACTIVE,
             find_match_border: 0,
             find_match_highlight: EDITOR_SEARCH_MATCH,
+            search_editor_find_match: EDITOR_SEARCH_MATCH,
             find_range: EDITOR_SELECTION_INACTIVE,
             range_highlight: EDITOR_CURRENT_LINE,
             scrollbar_slider: SCROLLBAR_THUMB,
@@ -820,6 +823,7 @@ impl Colors {
             find_match: color("editor.findMatchBackground"),
             find_match_border: color("editor.findMatchBorder"),
             find_match_highlight: color("editor.findMatchHighlightBackground"),
+            search_editor_find_match: color("searchEditor.findMatchBackground"),
             find_range: color("editor.findRangeHighlightBackground"),
             range_highlight: color("editor.rangeHighlightBackground"),
             scrollbar_slider: color("scrollbarSlider.background"),
