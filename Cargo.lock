@@ -4900,6 +4900,7 @@ dependencies = [
  "ignore",
  "regex",
  "regex-syntax",
+ "regress",
  "settings",
  "tempfile",
 ]

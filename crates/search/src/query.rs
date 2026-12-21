@@ -232,7 +232,7 @@ pub fn escape_regex(value: &str) -> String {
 
 /// `createRegExp(pattern, isRegex, { wholeWord: true }).source`: `\b` on each side that starts
 /// or ends with a word character.
-fn whole_word_source(pattern: &str, is_regex: bool) -> String {
+pub(crate) fn whole_word_source(pattern: &str, is_regex: bool) -> String {
     let mut source = if is_regex {
         pattern.to_owned()
     } else {
