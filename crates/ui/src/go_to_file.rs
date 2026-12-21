@@ -20,7 +20,7 @@ use gpui::{AppContext, Context, Task, Window};
 use search::{FileIndex, FileSearchOptions, MAX_FILE_RESULTS};
 use settings::{HistorySortOrder, SideBySide};
 
-use crate::editor_view::Reveal;
+use crate::editor_view::{EditorView, Reveal};
 use crate::icons;
 use crate::quick_access::Purpose;
 use crate::quick_access::providers::Provider;
@@ -554,6 +554,23 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let selection = position.map(Selection::cursor);
+        self.open_file_selecting(path, selection, pinned, side, focus, window, cx);
+    }
+
+    /// Opens a file in the active group, or the group to the side, selects what is given and
+    /// shows it in the middle of the view.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_file_selecting(
+        &mut self,
+        path: PathBuf,
+        selection: Option<Selection>,
+        pinned: bool,
+        side: bool,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if side {
             let group = self.side_group();
             self.editors.activate_group(group);
@@ -567,15 +584,8 @@ impl Shell {
             let _ = shell.update_in(cx, |shell, window, cx| {
                 shell.editor_takes_focus = true;
                 shell.open_pinned = None;
-                if let (Some(position), Some(view)) = (position, shell.active_view()) {
-                    view.update(cx, |view, cx| {
-                        let buffer = view.editor.buffer();
-                        let line = position.line.min(buffer.line_count());
-                        let column = position.column.min(buffer.line_len(line) + 1);
-                        let cursor = Position::new(line, column);
-                        view.editor.set_selections(&[Selection::cursor(cursor)]);
-                        view.changed(Reveal::LastInCenter, cx);
-                    });
+                if let (Some(selection), Some(view)) = (selection, shell.active_view()) {
+                    view.update(cx, |view, cx| select_in(view, selection, cx));
                 }
                 if focus {
                     shell.focus_active_editor(window, cx);
@@ -583,6 +593,21 @@ impl Shell {
             });
         });
     }
+}
+
+/// Selects in the editor, inside its text, and shows the selection in the middle of the view.
+pub(crate) fn select_in(view: &mut EditorView, selection: Selection, cx: &mut Context<EditorView>) {
+    let inside = {
+        let buffer = view.editor.buffer();
+        let clamp = |position: Position| {
+            let line = position.line.clamp(1, buffer.line_count());
+            let column = position.column.clamp(1, buffer.line_len(line) + 1);
+            Position::new(line, column)
+        };
+        Selection::new(clamp(selection.anchor), clamp(selection.head))
+    };
+    view.editor.set_selections(&[inside]);
+    view.changed(Reveal::LastInCenter, cx);
 }
 
 #[cfg(test)]

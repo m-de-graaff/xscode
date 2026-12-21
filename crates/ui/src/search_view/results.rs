@@ -281,11 +281,6 @@ impl SearchResults {
         self.files.iter().map(FileMatches::count).sum()
     }
 
-    pub fn clear(&mut self) {
-        self.files.clear();
-        self.by_path.clear();
-    }
-
     /// `add`: a file's matches, as the search found them. Each range of a found line is a match.
     pub fn add(&mut self, result: FileResult) {
         let mut matches = Vec::with_capacity(result.count());

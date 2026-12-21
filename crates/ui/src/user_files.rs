@@ -200,6 +200,9 @@ impl Shell {
             .set_options(crate::editors::part::model_options(&settings));
         self.explorer
             .update(cx, |explorer, cx| explorer.set_settings(&settings, cx));
+        let results = crate::search_view::list::ResultOptions::new(&settings.search);
+        self.search_view
+            .update(cx, |view, cx| view.set_result_options(results, cx));
         // Turning auto-save on saves what is unsaved, as in VS Code.
         let auto_save_on = self.settings.files.auto_save == AutoSave::Off
             && settings.files.auto_save != AutoSave::Off;

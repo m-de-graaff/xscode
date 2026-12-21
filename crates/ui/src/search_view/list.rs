@@ -7,6 +7,963 @@
 //! badge at least 18 by 18 px, 5 px across, rounded 11 px, 12 px from the right.
 //! MIT, Copyright (c) Microsoft Corporation.
 
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use buffer::{Position, Selection};
+use gpui::{
+    AnyElement, Context, Div, FocusHandle, HighlightStyle, KeyContext, MouseButton, ScrollEvent,
+    SharedString, StyledText, Window, canvas, div, prelude::*, px, rgba, svg,
+};
+use search::TextRange;
+use settings::{CollapseResults, SearchOptions, SearchSortOrder, SearchViewMode};
+use theme::ItemKind;
+
+use super::results::{Row, RowKind};
+use super::{SearchView, SearchViewEvent};
+use crate::colors::Colors;
+use crate::file_icons;
+use crate::icons::{CHEVRON_DOWN, CHEVRON_RIGHT};
+use crate::keymap::RunCommand;
+use crate::shell::Shell;
+
+/// `SearchDelegate.ITEM_HEIGHT`.
+pub const ROW_HEIGHT: f32 = 22.0;
+/// `workbench.tree.indent`.
+const INDENT: f32 = 8.0;
+const TWISTIE_WIDTH: f32 = 16.0;
+const TWISTIE_GAP: f32 = 6.0;
+const TWISTIE_SHIFT: f32 = 3.0;
+const ICON_SIZE: f32 = 16.0;
+const ICON_GAP: f32 = 6.0;
+const FONT_SIZE: f32 = 13.0;
+/// `.monaco-icon-label .label-description`: 0.5em in, at 0.9 of the font.
+const DESCRIPTION_GAP: f32 = 6.0;
+/// `.linematch .matchLineNum`.
+const LINE_NUMBER_LEFT: f32 = 7.0;
+const LINE_NUMBER_RIGHT: f32 = 4.0;
+const SMALLER: f32 = 0.9;
+const DIMMED: f32 = 0.7;
+/// `.monaco-count-badge`, and `.search-view .monaco-count-badge`'s margin.
+const BADGE_SIZE: f32 = 18.0;
+const BADGE_PADDING: f32 = 5.0;
+const BADGE_RADIUS: f32 = 11.0;
+const BADGE_FONT: f32 = 11.0;
+const BADGE_RIGHT: f32 = 12.0;
+
+/// A row, whichever place it has in the rows.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum RowKey {
+    Folder(PathBuf),
+    File(PathBuf),
+    Match(PathBuf, u64),
+}
+
+impl RowKey {
+    fn path(&self) -> &Path {
+        match self {
+            RowKey::Folder(path) | RowKey::File(path) | RowKey::Match(path, _) => path,
+        }
+    }
+}
+
+/// A match to open: VS Code's `searchView.open(element, preserveFocus, sideBySide, pinned)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenMatch {
+    pub path: PathBuf,
+    /// What to select; none for a file without matches.
+    pub range: Option<TextRange>,
+    /// The editor takes the keyboard (`!preserveFocus`).
+    pub focus: bool,
+    pub pinned: bool,
+    pub side: bool,
+}
+
+/// The settings the results follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResultOptions {
+    pub order: SearchSortOrder,
+    pub collapse: CollapseResults,
+    pub line_numbers: bool,
+    pub default_mode: SearchViewMode,
+}
+
+impl Default for ResultOptions {
+    fn default() -> Self {
+        Self::new(&SearchOptions::default())
+    }
+}
+
+impl ResultOptions {
+    pub fn new(search: &SearchOptions) -> Self {
+        Self {
+            order: search.sort_order,
+            collapse: search.collapse_results,
+            line_numbers: search.show_line_numbers,
+            default_mode: search.default_view_mode,
+        }
+    }
+}
+
+/// The list of results: what is expanded, the row with the focus, and how far it scrolled.
+pub struct ResultsList {
+    pub focus: FocusHandle,
+    pub options: ResultOptions,
+    /// Tree or list: `search.defaultViewMode` until the user switches it.
+    pub mode: SearchViewMode,
+    /// What the user expanded (`true`) or collapsed (`false`).
+    pub expanded: HashMap<PathBuf, bool>,
+    pub focused: Option<RowKey>,
+    scroll_top: f32,
+    viewport: Rc<Cell<f32>>,
+}
+
+impl ResultsList {
+    /// A new search: nothing is expanded by hand, nothing has the focus, nothing scrolled.
+    pub fn reset(&mut self) {
+        self.expanded.clear();
+        self.focused = None;
+        self.scroll_top = 0.0;
+    }
+
+    pub fn new(focus: FocusHandle) -> Self {
+        let options = ResultOptions::default();
+        Self {
+            focus,
+            options,
+            mode: options.default_mode,
+            expanded: HashMap::new(),
+            focused: None,
+            scroll_top: 0.0,
+            viewport: Rc::default(),
+        }
+    }
+}
+
+impl SearchView {
+    /// Follows `search.*`: a new `search.defaultViewMode` shows at once.
+    pub fn set_result_options(&mut self, options: ResultOptions, cx: &mut Context<Self>) {
+        if options.default_mode != self.list.options.default_mode {
+            self.list.mode = options.default_mode;
+        }
+        self.list.options = options;
+        cx.notify();
+    }
+
+    /// The rows as they show.
+    pub fn rows(&self) -> Vec<Row> {
+        let options = &self.list.options;
+        self.results.rows(
+            self.list.mode,
+            options.order,
+            options.collapse,
+            &self.list.expanded,
+        )
+    }
+
+    pub fn row_key(&self, row: &Row) -> RowKey {
+        let files = self.results.files();
+        match &row.kind {
+            RowKind::Folder { path, .. } => RowKey::Folder(path.clone()),
+            RowKind::File { file } => RowKey::File(files[*file].path.clone()),
+            RowKind::Match { file, index } => {
+                let file = &files[*file];
+                RowKey::Match(file.path.clone(), file.matches[*index].id)
+            }
+        }
+    }
+
+    fn focused_index(&self, rows: &[Row]) -> Option<usize> {
+        let focused = self.list.focused.as_ref()?;
+        rows.iter().position(|row| self.row_key(row) == *focused)
+    }
+
+    /// A row has rows below it.
+    fn expandable(row: &Row) -> bool {
+        !matches!(row.kind, RowKind::Match { .. })
+    }
+
+    /// Shows or hides what is below a folder or a file.
+    fn set_expanded(&mut self, row: &Row, open: bool) {
+        let key = self.row_key(row);
+        if Self::expandable(row) {
+            self.list.expanded.insert(key.path().to_owned(), open);
+        }
+    }
+
+    /// The match a row shows, or the last match of a file (`getEditorSelectionFromMatch`).
+    fn open_match(&self, key: &RowKey, focus: bool, pinned: bool, side: bool) -> Option<OpenMatch> {
+        let (path, id) = match key {
+            RowKey::Match(path, id) => (path, Some(*id)),
+            RowKey::File(path) => (path, None),
+            RowKey::Folder(_) => return None,
+        };
+        let file = self.results.file(path)?;
+        let found = match id {
+            Some(id) => file.matches.iter().find(|found| found.id == id),
+            None => file.matches.last(),
+        };
+        Some(OpenMatch {
+            path: path.clone(),
+            range: found.map(|found| found.range),
+            focus,
+            pinned,
+            side,
+        })
+    }
+
+    /// The keyboard moves to the row at `index`, which shows.
+    fn focus_row(&mut self, rows: &[Row], index: usize) {
+        if let Some(row) = rows.get(index) {
+            self.list.focused = Some(self.row_key(row));
+            self.scroll_to(index, rows.len(), false);
+        }
+    }
+
+    /// `selectTreeIfNotSelected`: the list takes the keyboard, on its first row if none has it.
+    pub fn focus_results(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let rows = self.rows();
+        if rows.is_empty() {
+            return false;
+        }
+        if self.focused_index(&rows).is_none() {
+            self.focus_row(&rows, 0);
+        }
+        window.focus(&self.list.focus, cx);
+        cx.notify();
+        true
+    }
+
+    /// The commands of VS Code's lists, for the results. Returns false for others, and for those
+    /// that do not apply here.
+    pub fn run_list(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let rows = self.rows();
+        if rows.is_empty() {
+            return false;
+        }
+        let last = rows.len() - 1;
+        let at = self.focused_index(&rows);
+        let page = ((self.list.viewport.get() / ROW_HEIGHT).floor() as usize).max(1);
+        let current = at.unwrap_or(0);
+        match id {
+            "list.focusDown" | "list.focusAnyDown" => {
+                let next = at.map_or(0, |at| (at + 1).min(last));
+                self.focus_row(&rows, next);
+            }
+            "list.focusUp" | "list.focusAnyUp" => {
+                let next = at.map_or(0, |at| at.saturating_sub(1));
+                self.focus_row(&rows, next);
+            }
+            "list.focusPageDown" => self.focus_row(&rows, (current + page).min(last)),
+            "list.focusPageUp" => self.focus_row(&rows, current.saturating_sub(page)),
+            "list.focusFirst" | "list.focusAnyFirst" => self.focus_row(&rows, 0),
+            "list.focusLast" | "list.focusAnyLast" => self.focus_row(&rows, last),
+            "list.collapse" => {
+                let row = &rows[current];
+                if Self::expandable(row) && !row.collapsed {
+                    self.set_expanded(row, false);
+                } else if let Some(parent) = rows[..current]
+                    .iter()
+                    .rposition(|above| above.depth < row.depth)
+                {
+                    self.focus_row(&rows, parent);
+                }
+            }
+            "list.expand" => {
+                let row = &rows[current];
+                if Self::expandable(row) && row.collapsed {
+                    self.set_expanded(row, true);
+                } else if Self::expandable(row) && current < last {
+                    self.focus_row(&rows, current + 1);
+                }
+            }
+            "list.toggleExpand" => {
+                let row = rows[current].clone();
+                self.set_expanded(&row, row.collapsed);
+            }
+            "list.collapseAll" => self.collapse_all(cx),
+            "list.select" | "search.action.openResult" | "search.action.openResultToSide" => {
+                let row = rows[current].clone();
+                if let RowKind::Folder { .. } = row.kind {
+                    self.set_expanded(&row, row.collapsed);
+                } else {
+                    let key = self.row_key(&row);
+                    let side = id == "search.action.openResultToSide";
+                    if let Some(open) = self.open_match(&key, true, true, side) {
+                        cx.emit(SearchViewEvent::Open(open));
+                    }
+                }
+            }
+            "search.action.focusSearchFromResults" => {
+                return self.focus_previous_from_results(window, cx);
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    /// `moveFocusFromResults`: the keyboard goes to the last input that shows.
+    fn focus_previous_from_results(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(input) = self.shown_inputs().last().copied() else {
+            return false;
+        };
+        let field = self.field(input).clone();
+        field.update(cx, |field, cx| field.focus_and_select(window, cx));
+        true
+    }
+
+    /// `search.action.collapseSearchResults`: files and folders are collapsed.
+    pub fn collapse_all(&mut self, cx: &mut Context<Self>) {
+        self.set_all_expanded(false, cx);
+    }
+
+    /// `search.action.expandSearchResults`.
+    pub fn expand_all(&mut self, cx: &mut Context<Self>) {
+        self.set_all_expanded(true, cx);
+    }
+
+    fn set_all_expanded(&mut self, open: bool, cx: &mut Context<Self>) {
+        // Every folder and file, those below collapsed ones too: the tree of all of them.
+        let all = HashMap::from_iter(
+            self.results
+                .rows(
+                    self.list.mode,
+                    self.list.options.order,
+                    CollapseResults::AlwaysExpand,
+                    &HashMap::new(),
+                )
+                .iter()
+                .filter(|row| Self::expandable(row))
+                .map(|row| (self.row_key(row).path().to_owned(), open)),
+        );
+        self.list.expanded = all;
+        // A match that hid takes the focus to its file.
+        if let Some(RowKey::Match(path, _)) = &self.list.focused
+            && !open
+        {
+            self.list.focused = Some(RowKey::File(path.clone()));
+        }
+        cx.notify();
+    }
+
+    /// Some file or folder can collapse: the title shows Collapse All, else Expand All.
+    pub fn has_some_collapsible(&self) -> bool {
+        self.rows()
+            .iter()
+            .any(|row| Self::expandable(row) && !row.collapsed)
+    }
+
+    /// `search.action.viewAsTree` and `viewAsList`.
+    pub fn set_view_mode(&mut self, mode: SearchViewMode, cx: &mut Context<Self>) {
+        self.list.mode = mode;
+        cx.notify();
+    }
+
+    /// `selectNextMatch` and `selectPreviousMatch` (F4, Shift+F4): the next match, or the one
+    /// before, round from the end; what hides it is expanded.
+    pub fn select_next_match(
+        &mut self,
+        forward: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<OpenMatch> {
+        // The order of all matches, as if all were expanded.
+        let all = self.results.rows(
+            self.list.mode,
+            self.list.options.order,
+            CollapseResults::AlwaysExpand,
+            &HashMap::new(),
+        );
+        let keys: Vec<RowKey> = all.iter().map(|row| self.row_key(row)).collect();
+        let matches: Vec<usize> = keys
+            .iter()
+            .enumerate()
+            .filter(|(_, key)| matches!(key, RowKey::Match(..)))
+            .map(|(at, _)| at)
+            .collect();
+        if matches.is_empty() {
+            return None;
+        }
+        let at = self
+            .list
+            .focused
+            .as_ref()
+            .and_then(|focused| keys.iter().position(|key| key == focused));
+        let next = match (at, forward) {
+            (None, true) => matches[0],
+            (None, false) => matches[matches.len() - 1],
+            (Some(at), true) => matches
+                .iter()
+                .copied()
+                .find(|&found| found > at)
+                .unwrap_or(matches[0]),
+            (Some(at), false) => matches
+                .iter()
+                .copied()
+                .rev()
+                .find(|&found| found < at)
+                .unwrap_or(matches[matches.len() - 1]),
+        };
+        let key = keys[next].clone();
+        // Its file, and the folders above it, are expanded.
+        let path = key.path().to_owned();
+        self.list.expanded.insert(path.clone(), true);
+        for folder in path.ancestors().skip(1) {
+            if self.list.expanded.get(folder) == Some(&false) {
+                self.list.expanded.insert(folder.to_owned(), true);
+            }
+        }
+        self.list.focused = Some(key.clone());
+        let rows = self.rows();
+        if let Some(index) = self.focused_index(&rows) {
+            self.scroll_to(index, rows.len(), true);
+        }
+        cx.notify();
+        self.open_match(&key, true, false, false)
+    }
+
+    /// The furthest the rows can scroll.
+    fn max_scroll(&self, rows: usize) -> f32 {
+        (rows as f32 * ROW_HEIGHT - self.list.viewport.get()).max(0.0)
+    }
+
+    /// Scrolls so that the row shows: to the middle (`reveal(item, 0.5)`), or just enough.
+    fn scroll_to(&mut self, index: usize, rows: usize, middle: bool) {
+        let top = index as f32 * ROW_HEIGHT;
+        let view = self.list.viewport.get();
+        let scroll = self.list.scroll_top.min(self.max_scroll(rows));
+        if top >= scroll && top + ROW_HEIGHT <= scroll + view {
+            return;
+        }
+        let wanted = if middle {
+            top - (view - ROW_HEIGHT) / 2.0
+        } else if top < scroll {
+            top
+        } else {
+            top + ROW_HEIGHT - view
+        };
+        self.list.scroll_top = wanted.clamp(0.0, self.max_scroll(rows));
+    }
+
+    fn scroll_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(px(ROW_HEIGHT)).y.as_f32();
+        let rows = self.rows().len();
+        let top = self.list.scroll_top.min(self.max_scroll(rows)) - delta;
+        self.list.scroll_top = top.clamp(0.0, self.max_scroll(rows));
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// What is true of the results for key bindings' `when`.
+    fn list_key_context(&self, rows: &[Row]) -> KeyContext {
+        let mut context = KeyContext::default();
+        context.add("listFocus");
+        let Some(at) = self.focused_index(rows) else {
+            return context;
+        };
+        let row = &rows[at];
+        context.add("fileMatchOrMatchFocus");
+        match row.kind {
+            RowKind::Folder { .. } => {
+                context.add("folderMatchFocus");
+                context.add("fileMatchOrFolderMatchFocus");
+            }
+            RowKind::File { .. } => {
+                context.add("fileMatchFocus");
+                context.add("fileMatchOrFolderMatchFocus");
+            }
+            RowKind::Match { .. } => context.add("matchFocus"),
+        }
+        if at == 0 {
+            context.add("firstMatchFocus");
+        }
+        if Self::expandable(row) && !row.collapsed {
+            context.add("treeElementCanCollapse");
+        }
+        if Self::expandable(row) && row.collapsed {
+            context.add("treeElementCanExpand");
+        }
+        if row.depth > 0 {
+            context.add("treeElementHasParent");
+        }
+        if Self::expandable(row) {
+            context.add("treeElementHasChild");
+        }
+        context
+    }
+
+    /// A click on a row: a folder or a file shows or hides what is below it; a match opens,
+    /// the keyboard staying here, and for good with a double click.
+    fn click_row(
+        &mut self,
+        row: &Row,
+        event: &gpui::ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = self.row_key(row);
+        self.list.focused = Some(key.clone());
+        window.focus(&self.list.focus, cx);
+        if Self::expandable(row) {
+            if event.click_count() == 1 {
+                self.set_expanded(row, row.collapsed);
+            }
+        } else {
+            let twice = event.click_count() > 1;
+            let side = event.modifiers().control || event.modifiers().alt;
+            if let Some(open) = self.open_match(&key, twice, twice, side) {
+                cx.emit(SearchViewEvent::Open(open));
+            }
+        }
+        cx.notify();
+    }
+
+    /// The results, those that show of them.
+    pub(super) fn render_results(
+        &mut self,
+        colors: &Colors,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let all = self.rows();
+        if all.is_empty() {
+            return None;
+        }
+        let count = all.len();
+        let view = self.list.viewport.get();
+        let shown = if view > 0.0 {
+            view
+        } else {
+            window.viewport_size().height.as_f32()
+        };
+        let top = self.list.scroll_top.min(self.max_scroll(count)).max(0.0);
+        let first = (top / ROW_HEIGHT).floor() as usize;
+        let last = (((top + shown) / ROW_HEIGHT).ceil() as usize).min(count);
+        let list_focused = self.list.focus.is_focused(window);
+        let focused_at = self.focused_index(&all);
+        let key_context = self.list_key_context(&all);
+        let (selected_bg, selected_fg) = if list_focused {
+            (
+                colors.list_active_selection_bg,
+                colors.list_active_selection_fg,
+            )
+        } else {
+            (
+                colors.list_inactive_selection_bg,
+                colors.list_inactive_selection_fg,
+            )
+        };
+        let line_numbers = self.list.options.line_numbers;
+        let tree = self.list.mode == SearchViewMode::Tree;
+        let rows: Vec<AnyElement> = all[first..last]
+            .iter()
+            .enumerate()
+            .map(|(offset, row)| {
+                let at = first + offset;
+                let selected = focused_at == Some(at);
+                let content = self.render_row(row, tree, line_numbers, colors, window, cx);
+                let clicked = row.clone();
+                let indent = INDENT * row.depth as f32;
+                let chevron = Self::expandable(row).then(|| {
+                    let shape = if row.collapsed {
+                        CHEVRON_RIGHT
+                    } else {
+                        CHEVRON_DOWN
+                    };
+                    svg()
+                        .relative()
+                        .left(px(TWISTIE_SHIFT))
+                        .data(shape.as_bytes())
+                        .size(px(ICON_SIZE))
+                        .text_color(rgba(colors.side_bar_fg))
+                });
+                let outline = (selected && list_focused).then(|| {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border_1()
+                        .border_color(rgba(colors.list_focus_outline))
+                });
+                div()
+                    .id(("search-result-row", at))
+                    .relative()
+                    .flex_none()
+                    .h(px(ROW_HEIGHT))
+                    .pl(px(indent))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .overflow_hidden()
+                    .when(selected, |line| {
+                        line.bg(rgba(selected_bg))
+                            .when(selected_fg & 0xff != 0, |line| {
+                                line.text_color(rgba(selected_fg))
+                            })
+                    })
+                    .when(!selected, |line| {
+                        line.hover(move |style| style.bg(rgba(colors.list_hover_bg)))
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(TWISTIE_WIDTH))
+                            .mr(px(TWISTIE_GAP))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(chevron),
+                    )
+                    .child(content)
+                    .children(outline)
+                    .on_click(
+                        cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
+                            view.click_row(&clicked, event, window, cx);
+                        }),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let viewport = self.list.viewport.clone();
+        Some(
+            div()
+                .debug_selector(|| "search-results".into())
+                .key_context(key_context)
+                .track_focus(&self.list.focus)
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .text_size(px(FONT_SIZE))
+                .on_action(cx.listener(|view, command: &RunCommand, window, cx| {
+                    if !view.run_list(&command.id, window, cx) {
+                        cx.propagate();
+                    }
+                }))
+                .on_scroll(cx.listener(|view, event: &ScrollEvent, _, cx| {
+                    view.scroll_wheel(event, cx);
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|view, _, window, cx| {
+                        window.focus(&view.list.focus, cx);
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    canvas(
+                        move |bounds, _, _| viewport.set(bounds.size.height.as_f32()),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(first as f32 * ROW_HEIGHT - top))
+                        .flex()
+                        .flex_col()
+                        .children(rows),
+                ),
+        )
+    }
+
+    /// What a row shows after its twistie.
+    fn render_row(
+        &self,
+        row: &Row,
+        tree: bool,
+        line_numbers: bool,
+        colors: &Colors,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let files = self.results.files();
+        match &row.kind {
+            RowKind::Folder { path, label, count } => {
+                let item = file_icons::describe(path, ItemKind::Folder, !row.collapsed, None);
+                let icon = file_icons::icon(&item, window, cx);
+                let name = label.clone();
+                div()
+                    .debug_selector(move || format!("search-folder-{name}"))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .children(icon.map(|icon| div().flex_none().mr(px(ICON_GAP)).child(icon)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(SharedString::from(label.clone())),
+                    )
+                    .child(badge(*count, colors))
+            }
+            RowKind::File { file } => {
+                let file = &files[*file];
+                let language = file_icons::language_id(&file.path, None);
+                let item = file_icons::describe(&file.path, ItemKind::File, false, Some(language));
+                let icon = file_icons::icon(&item, window, cx);
+                let name = file.name();
+                // `hidePath` in the tree: the folders above say where it is.
+                let description = (!tree)
+                    .then(|| self.results.description(file))
+                    .flatten()
+                    .filter(|description| !description.is_empty());
+                let selector = format!("search-file-{name}");
+                div()
+                    .debug_selector(move || selector)
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .children(icon.map(|icon| div().flex_none().mr(px(ICON_GAP)).child(icon)))
+                    .child(div().flex_none().child(SharedString::from(name)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .ml(px(DESCRIPTION_GAP))
+                            .text_size(px(FONT_SIZE * SMALLER))
+                            .opacity(DIMMED)
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .children(description.map(SharedString::from)),
+                    )
+                    .child(badge(file.count(), colors))
+            }
+            RowKind::Match { file, index } => {
+                let file = &files[*file];
+                let found = &file.matches[*index];
+                let preview = found.preview();
+                let lines = found.range.end_line - found.range.start_line;
+                let number = line_numbers.then(|| format!("{}:", found.range.start_line + 1));
+                let more = (lines > 0).then(|| format!("+{lines}"));
+                let label: Option<String> = match (number, more) {
+                    (None, None) => None,
+                    (number, more) => Some(format!(
+                        "{}{}",
+                        number.unwrap_or_default(),
+                        more.unwrap_or_default()
+                    )),
+                };
+                let start = preview.before.len();
+                let end = start + preview.inside.len();
+                let text = format!("{}{}{}", preview.before, preview.inside, preview.after);
+                let highlight = HighlightStyle {
+                    background_color: Some(rgba(colors.find_match_highlight).into()),
+                    ..HighlightStyle::default()
+                };
+                let styled = StyledText::new(text).with_highlights([(start..end, highlight)]);
+                let selector = format!("search-match-{}-{}", file.name(), index);
+                div()
+                    .debug_selector(move || selector)
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .children(label.map(|label| {
+                        let selector = format!("search-line-number-{}-{}", file.name(), index);
+                        div()
+                            .debug_selector(move || selector)
+                            .flex_none()
+                            .ml(px(LINE_NUMBER_LEFT))
+                            .mr(px(LINE_NUMBER_RIGHT))
+                            .opacity(DIMMED)
+                            .text_size(px(FONT_SIZE * SMALLER))
+                            .child(SharedString::from(label))
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(styled),
+                    )
+            }
+        }
+    }
+}
+
+/// `CountBadge`.
+fn badge(count: usize, colors: &Colors) -> Div {
+    div()
+        .flex_none()
+        .mr(px(BADGE_RIGHT))
+        .min_w(px(BADGE_SIZE))
+        .h(px(BADGE_SIZE))
+        .px(px(BADGE_PADDING))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(BADGE_RADIUS))
+        .bg(rgba(colors.badge_bg))
+        .text_color(rgba(colors.badge_fg))
+        .text_size(px(BADGE_FONT))
+        .font_weight(gpui::FontWeight::NORMAL)
+        .child(SharedString::from(count.to_string()))
+}
+
+/// The Search view's results open in the editor.
+impl Shell {
+    /// `searchView.open`: the file opens at the match, which is selected. A match in an untitled
+    /// file shows that editor.
+    pub(crate) fn open_search_match(
+        &mut self,
+        open: OpenMatch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = open.range.map(|range| {
+            Selection::new(
+                Position::new(range.start_line + 1, range.start_column + 1),
+                Position::new(range.end_line + 1, range.end_column + 1),
+            )
+        });
+        let untitled = (!open.path.is_absolute())
+            .then(|| {
+                let name = open.path.to_string_lossy();
+                self.documents
+                    .iter()
+                    .find(|doc| doc.path.is_none() && doc.untitled == name)
+                    .map(|doc| doc.id)
+            })
+            .flatten();
+        let Some(id) = untitled else {
+            self.open_file_selecting(
+                open.path,
+                selection,
+                open.pinned,
+                open.side,
+                open.focus,
+                window,
+                cx,
+            );
+            return;
+        };
+        self.activate_editor(id, open.focus, window, cx);
+        if let (Some(selection), Some(view)) = (selection, self.active_view()) {
+            view.update(cx, |view, cx| {
+                crate::go_to_file::select_in(view, selection, cx);
+            });
+        }
+    }
+
+    /// `search.action.focusNextSearchResult` (F4) and `focusPreviousSearchResult` (Shift+F4).
+    pub fn focus_next_search_result(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self
+            .search_view
+            .update(cx, |view, cx| view.select_next_match(forward, cx));
+        if let Some(open) = open {
+            self.open_search_match(open, window, cx);
+        }
+    }
+
+    /// F4 as a command of its own.
+    pub fn focus_next_search_result_command(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_next_search_result(true, window, cx);
+    }
+
+    /// Shift+F4.
+    pub fn focus_previous_search_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_next_search_result(false, window, cx);
+    }
+
+    /// `search.action.openResult` (Enter on a result), and the two below: the commands of the
+    /// results, when they have the keyboard.
+    pub fn open_search_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_search_list("search.action.openResult", window, cx);
+    }
+
+    /// `search.action.openResultToSide` (Ctrl+Enter on a result).
+    pub fn open_search_result_to_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_search_list("search.action.openResultToSide", window, cx);
+    }
+
+    /// `search.action.focusSearchFromResults` (Ctrl+Up on the first result).
+    pub fn focus_search_from_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_search_list("search.action.focusSearchFromResults", window, cx);
+    }
+
+    fn run_search_list(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self.search_view.clone();
+        if view.read(cx).list.focus.is_focused(window) {
+            view.update(cx, |view, cx| view.run_list(id, window, cx));
+        }
+    }
+
+    /// `search.action.collapseSearchResults`.
+    pub fn collapse_search_results(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.search_view
+            .update(cx, |view, cx| view.collapse_all(cx));
+    }
+
+    /// `search.action.expandSearchResults`.
+    pub fn expand_search_results(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.search_view.update(cx, |view, cx| view.expand_all(cx));
+    }
+
+    /// `search.action.viewAsTree`.
+    pub fn view_search_as_tree(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.search_view
+            .update(cx, |view, cx| view.set_view_mode(SearchViewMode::Tree, cx));
+    }
+
+    /// `search.action.viewAsList`.
+    pub fn view_search_as_list(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.search_view
+            .update(cx, |view, cx| view.set_view_mode(SearchViewMode::List, cx));
+    }
+
+    /// `search.action.focusSearchList`: the results take the keyboard.
+    pub fn focus_search_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_view
+            .update(cx, |view, cx| view.focus_results(window, cx));
+    }
+
+    /// `search.action.refreshSearchResults`: the search runs again.
+    pub fn refresh_search_results(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.run_search(cx);
+    }
+
+    /// `search.action.clearSearchResults`: the results go, the search and replace inputs are
+    /// emptied, and the files to include and exclude too when those were empty already.
+    pub fn clear_search_results(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.search_view.update(cx, |view, cx| {
+            let empty = |input| view.field(input).read(cx).text().is_empty();
+            let all_clear = empty(super::SearchInput::Query) && empty(super::SearchInput::Replace);
+            let mut inputs = vec![super::SearchInput::Query, super::SearchInput::Replace];
+            if all_clear {
+                inputs.extend([super::SearchInput::Includes, super::SearchInput::Excludes]);
+            }
+            for input in inputs {
+                let field = view.field(input).clone();
+                field.update(cx, |field, cx| field.set_text("", cx));
+            }
+            view.clear_results(cx);
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};

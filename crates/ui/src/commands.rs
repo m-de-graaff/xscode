@@ -705,6 +705,54 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::show_next_in_history),
     ),
     (
+        "search.action.focusNextSearchResult",
+        Command::Window(Shell::focus_next_search_result_command),
+    ),
+    (
+        "search.action.focusPreviousSearchResult",
+        Command::Window(Shell::focus_previous_search_result),
+    ),
+    (
+        "search.action.collapseSearchResults",
+        Command::Window(Shell::collapse_search_results),
+    ),
+    (
+        "search.action.expandSearchResults",
+        Command::Window(Shell::expand_search_results),
+    ),
+    (
+        "search.action.viewAsTree",
+        Command::Window(Shell::view_search_as_tree),
+    ),
+    (
+        "search.action.viewAsList",
+        Command::Window(Shell::view_search_as_list),
+    ),
+    (
+        "search.action.refreshSearchResults",
+        Command::Window(Shell::refresh_search_results),
+    ),
+    (
+        "search.action.clearSearchResults",
+        Command::Window(Shell::clear_search_results),
+    ),
+    (
+        "search.action.focusSearchList",
+        Command::Window(Shell::focus_search_list),
+    ),
+    (
+        "search.action.openResult",
+        Command::Window(Shell::open_search_result),
+    ),
+    (
+        "search.action.openResultToSide",
+        Command::Window(Shell::open_search_result_to_side),
+    ),
+    (
+        "search.action.focusSearchFromResults",
+        Command::Window(Shell::focus_search_from_results),
+    ),
+    (
         "workbench.action.togglePanel",
         Command::Window(Shell::toggle_panel),
     ),

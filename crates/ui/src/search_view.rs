@@ -9,7 +9,7 @@
 pub mod history;
 pub mod list;
 pub mod message;
-// The view shows the results from the results tree on; until then they are only tested.
+// Dismissing and replacing results use the rest of it from the next task on.
 #[allow(dead_code)]
 pub mod results;
 mod run;
@@ -30,6 +30,7 @@ use crate::keymap::RunCommand;
 use crate::shell::Shell;
 use crate::text_field::{self, FieldEvent, TextField};
 use history::InputHistory;
+use list::{OpenMatch, ResultsList};
 use message::{Found, MessageLink, MessagePart, Scope};
 use results::SearchResults;
 use run::RunningSearch;
@@ -67,17 +68,26 @@ const MESSAGE_PADDING_X: f32 = 22.0;
 const MESSAGE_PADDING_BOTTOM: f32 = 8.0;
 /// The progress bar at the top of the view while a search runs.
 const PROGRESS_HEIGHT: f32 = 2.0;
+/// The actions of the title, as the explorer's.
+const TITLE_ACTION_PADDING: f32 = 2.0;
+const TITLE_ACTION_GAP: f32 = 4.0;
+const TITLE_ACTIONS_RIGHT: f32 = 8.0;
+const TITLE_ACTION_RADIUS: f32 = 5.0;
+const VIEW_GROUP: &str = "search-view";
 
 /// What the view tells the window: the query was typed in (search on type), the search is to
 /// run now (Enter, a toggle), the replace text changed (the previews), Replace All or a link
-/// under the inputs was clicked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// under the inputs was clicked, or a match is to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SearchViewEvent {
     QueryChanged,
     Submit,
     ReplaceChanged,
     ReplaceAll,
     Link(MessageLink),
+    Open(OpenMatch),
+    /// A command of the title's actions.
+    Run(&'static str),
 }
 
 /// The toggles of the search and replace inputs.
@@ -141,17 +151,19 @@ pub struct SearchView {
     debounce: Option<gpui::Task<()>>,
     /// The query and options of the last search.
     last_run: Option<String>,
+    /// How the results show.
+    pub list: ResultsList,
 }
 
 impl EventEmitter<SearchViewEvent> for SearchView {}
 
 impl SearchView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let field = |cx: &mut Context<Self>, placeholder: &str, context, event| {
+        let field = |cx: &mut Context<Self>, placeholder: &str, context, event: SearchViewEvent| {
             let field = cx.new(|cx| TextField::new(placeholder, context, cx));
             cx.subscribe(&field, move |_, _, change: &FieldEvent, cx| {
                 if matches!(change, FieldEvent::Changed) {
-                    cx.emit(event);
+                    cx.emit(event.clone());
                 }
             })
             .detach();
@@ -208,6 +220,7 @@ impl SearchView {
             running: None,
             debounce: None,
             last_run: None,
+            list: ResultsList::new(cx.focus_handle()),
         }
     }
 
@@ -230,6 +243,7 @@ impl SearchView {
         self.debounce = None;
         self.last_run = None;
         self.results = SearchResults::default();
+        self.list.reset();
         self.found = Found::default();
         self.done = false;
         self.query_error = None;
@@ -437,7 +451,8 @@ impl SearchView {
             at.checked_sub(1).and_then(|at| inputs.get(at))
         };
         let Some(next) = next else {
-            return false;
+            // `selectTreeIfNotSelected`: after the last input come the results.
+            return forward && self.focus_results(window, cx);
         };
         self.field(*next)
             .clone()
@@ -503,6 +518,10 @@ impl SearchView {
     fn key_context(&self) -> KeyContext {
         let mut context = KeyContext::default();
         context.add("searchViewletFocus");
+        context.add("searchViewletVisible");
+        if self.has_results {
+            context.add("hasSearchResult");
+        }
         if self.replace_shown {
             context.add("replaceActive");
         }
@@ -881,9 +900,109 @@ impl SearchView {
     }
 }
 
+impl SearchView {
+    /// The actions of the title (`searchActionsTopBar.ts`, in their `order`): Refresh, Clear
+    /// Search Results, View as Tree or List, and Collapse All or Expand All. They show while the
+    /// pointer is over the view or the view has the keyboard.
+    fn render_title_actions(
+        &self,
+        colors: &Colors,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let has_pattern = !self.query.read(cx).text().is_empty();
+        let has_input = has_pattern
+            || [&self.replace, &self.includes, &self.excludes]
+                .iter()
+                .any(|field| !field.read(cx).text().is_empty());
+        let has_results = !self.results.is_empty();
+        let tree = self.list.mode == settings::SearchViewMode::Tree;
+        let collapse = !has_results || self.has_some_collapsible();
+        let colors = *colors;
+        let action =
+            |name: &'static str, shape: &'static str, command: &'static str, enabled: bool| {
+                let color = if enabled {
+                    colors.side_bar_section_fg
+                } else {
+                    colors.icon_disabled
+                };
+                div()
+                    .id(name)
+                    .debug_selector(move || name.into())
+                    .flex_none()
+                    .ml(px(TITLE_ACTION_GAP))
+                    .p(px(TITLE_ACTION_PADDING))
+                    .rounded(px(TITLE_ACTION_RADIUS))
+                    .when(enabled, |action| {
+                        action
+                            .hover(move |style| style.bg(rgba(colors.toolbar_hover)))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(SearchViewEvent::Run(command));
+                            }))
+                    })
+                    .child(
+                        svg()
+                            .data(shape.as_bytes())
+                            .size(px(ICON_SIZE))
+                            .text_color(rgba(color)),
+                    )
+            };
+        let (tree_name, tree_icon, tree_command) = if tree {
+            (
+                "search-view-as-list",
+                icons::LIST,
+                "search.action.viewAsList",
+            )
+        } else {
+            (
+                "search-view-as-tree",
+                icons::LIST_TREE,
+                "search.action.viewAsTree",
+            )
+        };
+        let (fold_name, fold_icon, fold_command) = if collapse {
+            (
+                "search-collapse-all",
+                icons::COLLAPSE_ALL,
+                "search.action.collapseSearchResults",
+            )
+        } else {
+            (
+                "search-expand-all",
+                icons::EXPAND_ALL,
+                "search.action.expandSearchResults",
+            )
+        };
+        let focused = self.focus.contains_focused(window, cx);
+        div()
+            .ml_auto()
+            .mr(px(TITLE_ACTIONS_RIGHT))
+            .flex()
+            .items_center()
+            .invisible()
+            .group_hover(VIEW_GROUP, |style| style.visible())
+            .when(focused, |actions| actions.visible())
+            .child(action(
+                "search-refresh",
+                icons::REFRESH,
+                "search.action.refreshSearchResults",
+                has_pattern,
+            ))
+            .child(action(
+                "search-clear",
+                icons::LIST_X,
+                "search.action.clearSearchResults",
+                has_results || has_input,
+            ))
+            .child(action(tree_name, tree_icon, tree_command, has_results))
+            .child(action(fold_name, fold_icon, fold_command, has_results))
+    }
+}
+
 impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = active_theme::colors(cx);
+        let title_actions = self.render_title_actions(&colors, window, cx);
         let title = div()
             .flex_none()
             .h(px(TITLE_HEIGHT))
@@ -892,7 +1011,8 @@ impl Render for SearchView {
             .items_center()
             .text_size(px(SMALL_FONT))
             .text_color(rgba(colors.side_bar_title_fg))
-            .child("SEARCH");
+            .child("SEARCH")
+            .child(title_actions);
         // Enter in an input searches: it comes as the command that types a line break.
         let widget = self.render_widget(window, cx).capture_action(cx.listener(
             |_, command: &RunCommand, _, cx| {
@@ -913,10 +1033,12 @@ impl Render for SearchView {
                 .bg(rgba(colors.progress_bar_bg))
         });
         let messages = self.render_messages(&colors, cx);
+        let results = self.render_results(&colors, window, cx);
         div()
             .debug_selector(|| "search-view".into())
             .key_context(self.key_context())
             .track_focus(&self.focus)
+            .group(VIEW_GROUP)
             .relative()
             .size_full()
             .flex()
@@ -924,6 +1046,7 @@ impl Render for SearchView {
             .child(title)
             .child(widget)
             .children(messages)
+            .children(results)
             .children(progress)
     }
 }
@@ -1277,7 +1400,7 @@ mod tests {
         cx.update(|_, cx| {
             let view = shell.read(cx).search_view.clone();
             cx.subscribe(&view, move |_, event: &SearchViewEvent, _| {
-                record.borrow_mut().push(*event);
+                record.borrow_mut().push(event.clone());
             })
             .detach();
         });

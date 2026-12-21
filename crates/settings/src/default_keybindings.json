@@ -288,5 +288,10 @@
     { "key": "up", "command": "history.showPrevious", "when": "historyNavigationWidgetFocus" },
     { "key": "alt+up", "command": "history.showPrevious", "when": "historyNavigationWidgetFocus" },
     { "key": "down", "command": "history.showNext", "when": "historyNavigationWidgetFocus" },
-    { "key": "alt+down", "command": "history.showNext", "when": "historyNavigationWidgetFocus" }
+    { "key": "alt+down", "command": "history.showNext", "when": "historyNavigationWidgetFocus" },
+    { "key": "f4", "command": "search.action.focusNextSearchResult" },
+    { "key": "shift+f4", "command": "search.action.focusPreviousSearchResult" },
+    { "key": "enter", "command": "search.action.openResult", "when": "searchViewletVisible && fileMatchOrMatchFocus" },
+    { "key": "ctrl+enter", "command": "search.action.openResultToSide", "when": "searchViewletVisible && fileMatchOrMatchFocus" },
+    { "key": "ctrl+up", "command": "search.action.focusSearchFromResults", "when": "searchViewletVisible && firstMatchFocus" }
 ]
