@@ -72,6 +72,8 @@ pub struct QuickItem {
     pub highlights: Vec<Range<usize>>,
     pub description_highlights: Vec<Range<usize>>,
     pub buttons: Vec<QuickButton>,
+    /// The keys of the row's command, as `Ctrl+K Ctrl+O`.
+    pub keys: Option<String>,
 }
 
 impl QuickItem {
@@ -84,6 +86,11 @@ impl QuickItem {
 
     pub fn with_icon(mut self, icon: RowIcon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn with_keys(mut self, keys: Option<String>) -> Self {
+        self.keys = keys;
         self
     }
 
@@ -590,6 +597,54 @@ impl QuickPick {
         )
     }
 
+    /// `KeybindingLabel`: each key of each chord in a box, `+` between them. The box has a
+    /// lower border of its own color, as VS Code's inset shadow.
+    fn keys(keys: &str, row: usize, colors: &Colors) -> impl IntoElement {
+        let mut parts: Vec<AnyElement> = Vec::new();
+        for (chord_index, chord) in keys.split(' ').enumerate() {
+            if chord_index > 0 {
+                parts.push(div().w(px(4.0)).into_any_element());
+            }
+            // `Ctrl++` is Ctrl and the plus key.
+            let mut keys: Vec<&str> = chord.split('+').collect();
+            if chord.ends_with("++") {
+                keys.truncate(keys.len().saturating_sub(2));
+                keys.push("+");
+            }
+            for (key_index, key) in keys.iter().filter(|key| !key.is_empty()).enumerate() {
+                if key_index > 0 {
+                    parts.push(div().px(px(2.0)).child("+").into_any_element());
+                }
+                parts.push(
+                    div()
+                        .rounded(px(3.0))
+                        .pb(px(1.0))
+                        .bg(rgba(colors.keybinding_label_bottom_border))
+                        .child(
+                            div()
+                                .px(px(3.0))
+                                .py(px(1.0))
+                                .rounded(px(3.0))
+                                .border_1()
+                                .border_color(rgba(colors.keybinding_label_border))
+                                .bg(rgba(colors.keybinding_label_bg))
+                                .child(SharedString::from((*key).to_owned())),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+        div()
+            .debug_selector(move || format!("quick-input-keys-{row}"))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .text_size(px(11.0))
+            .text_color(rgba(colors.keybinding_label_fg))
+            .children(parts)
+    }
+
     fn row(
         &self,
         row: usize,
@@ -689,6 +744,7 @@ impl QuickPick {
                     })),
             )
             .child(div().flex_1())
+            .children(item.keys.as_ref().map(|keys| Self::keys(keys, row, colors)))
             .children(separator.map(|label| {
                 div()
                     .flex_none()

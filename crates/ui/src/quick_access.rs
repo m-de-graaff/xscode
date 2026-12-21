@@ -8,12 +8,14 @@ pub mod providers;
 
 use crate::editors::part::{DocId, GroupId};
 use gpui::{
-    AnyElement, AppContext, Context, Entity, FocusHandle, IntoElement, Subscription, Task, Window,
+    AnyElement, AppContext, Context, Entity, FocusHandle, IntoElement, KeyContext, Subscription,
+    Task, Window,
 };
 
 use crate::go_to_file::FileRow;
 use crate::go_to_symbol::FlatSymbol;
 use crate::goto_line::ViewState;
+use crate::keymap;
 use crate::quick_pick::{self, Accept, CLOSE_DURATION, QuickEvent, QuickItem, QuickPick};
 use crate::shell::Shell;
 use providers::{Provider, help_rows, provider_for};
@@ -30,6 +32,10 @@ pub struct Access {
     pub symbols: Option<Vec<FlatSymbol>>,
     pub symbol_rows: Vec<usize>,
     pub symbols_task: Option<Task<()>>,
+    /// What was true where the focus was before the pick took it, for the keys of commands.
+    pub key_context: Vec<KeyContext>,
+    /// The command palette's command of each row.
+    pub commands: Vec<&'static str>,
 }
 
 /// What the open pick is for.
@@ -126,6 +132,11 @@ impl Shell {
                             self.go_to_symbol_accepted(index, accept, false, window, cx);
                         }
                     }
+                    Some(Provider::Commands) => {
+                        if let Some(index) = index {
+                            self.command_accepted(index, window, cx);
+                        }
+                    }
                     Some(Provider::Help) => {
                         if let Some(row) = index.and_then(|index| help_rows().get(index).cloned()) {
                             self.quick_access(row.prefix, window, cx);
@@ -161,6 +172,12 @@ impl Shell {
             {
                 let item = *item;
                 self.go_to_symbol_accepted(item, Accept::default(), true, window, cx);
+            }
+            (QuickEvent::Button(item, _), Purpose::QuickAccess(access))
+                if access.provider == Some(Provider::Commands) =>
+            {
+                let item = *item;
+                self.command_button(item, cx);
             }
             (QuickEvent::Active(item), Purpose::QuickAccess(access))
                 if access.provider == Some(Provider::Symbols) =>
@@ -251,6 +268,7 @@ impl Shell {
             let restore = self.active_view().map(|view| view.read(cx).view_state());
             let access = Access {
                 restore,
+                key_context: window.context_stack(),
                 ..Access::default()
             };
             self.open_quick_pick("", Vec::new(), Purpose::QuickAccess(access), window, cx);
@@ -278,6 +296,7 @@ impl Shell {
             return;
         };
         if access.provider != provider {
+            let key_context = access.key_context.clone();
             let old = Access {
                 provider: access.provider,
                 restore: access.restore.clone(),
@@ -299,7 +318,14 @@ impl Shell {
             if provider == Some(Provider::Help) {
                 let items = help_rows()
                     .into_iter()
-                    .map(|row| QuickItem::new(row.label).with_description(row.description))
+                    .map(|row| {
+                        let keys = row
+                            .command
+                            .and_then(|command| keymap::label_for(command, &key_context, cx));
+                        QuickItem::new(row.label)
+                            .with_description(row.description)
+                            .with_keys(keys)
+                    })
                     .collect();
                 pick.update(cx, |pick, cx| pick.set_items(items, cx));
             }
@@ -312,6 +338,7 @@ impl Shell {
             Some(Provider::Files) => self.go_to_file_changed(rest, cx),
             Some(Provider::Line) => self.go_to_line_changed(rest, cx),
             Some(Provider::Symbols) => self.go_to_symbol_changed(rest, false, cx),
+            Some(Provider::Commands) => self.commands_changed(rest, cx),
             Some(Provider::Help) => {
                 // `?:` is `:`: typing a provider's prefix after `?` goes to it.
                 if let Some(other) = provider_for(rest)

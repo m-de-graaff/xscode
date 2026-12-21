@@ -3,6 +3,7 @@
 mod active_theme;
 mod activity_bar;
 mod colors;
+mod command_palette;
 mod commands;
 mod context_menu;
 mod editor_brackets;

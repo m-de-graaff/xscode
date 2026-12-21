@@ -10,7 +10,7 @@ use gpui::{
     rgba,
 };
 use settings::{ActivityBarLocation, PanelLocation, Settings, SideBarLocation};
-use state::{Backups, EditorHistory, LayoutState, PanelPosition, StateStore};
+use state::{Backups, CommandHistory, EditorHistory, LayoutState, PanelPosition, StateStore};
 
 use crate::active_theme;
 use crate::activity_bar::{self, ActivityItem};
@@ -85,6 +85,10 @@ pub struct Shell {
     pub editor_history: EditorHistory,
     /// The text Go to File had, for `workbench.quickOpen.preserveInput`.
     pub last_quick_open: String,
+    /// The commands run from the command palette, the last first: `commandPalette.mru`.
+    pub command_history: CommandHistory,
+    /// The text after `>`, for `workbench.commandPalette.preserveInput`.
+    pub last_command_palette: String,
     /// Has the focus when no editor is open, so that keys work.
     pub focus: FocusHandle,
     /// The workspace folder, in the side bar.
@@ -190,6 +194,15 @@ impl Shell {
             },
         )
         .detach();
+        let command_history = store
+            .as_ref()
+            .map(|store| {
+                store.load_command_history().unwrap_or_else(|err| {
+                    eprintln!("could not read the commands used: {err}");
+                    CommandHistory::default()
+                })
+            })
+            .unwrap_or_default();
         let layout = store
             .as_ref()
             .map(|store| {
@@ -232,6 +245,8 @@ impl Shell {
             file_search: FileSearch::default(),
             editor_history: EditorHistory::default(),
             last_quick_open: String::new(),
+            command_history,
+            last_command_palette: String::new(),
             focus,
         }
     }

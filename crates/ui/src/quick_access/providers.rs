@@ -15,6 +15,8 @@ pub enum Provider {
     Line,
     /// `@`: Go to Symbol in Editor.
     Symbols,
+    /// `>`: the command palette.
+    Commands,
 }
 
 /// A line of the help provider.
@@ -97,6 +99,18 @@ pub const PROVIDERS: &[Registration] = &[
         ],
         filters: false,
         context_keys: &["inQuickOpen", "inFileSymbolsPicker"],
+    },
+    Registration {
+        provider: Provider::Commands,
+        prefix: ">",
+        placeholder: "Type the name of a command to run.",
+        help: &[HelpEntry {
+            prefix: None,
+            description: "Show and Run Commands",
+            command: Some("workbench.action.showCommands"),
+        }],
+        filters: false,
+        context_keys: &["inQuickOpen", "inCommandsPicker"],
     },
 ];
 

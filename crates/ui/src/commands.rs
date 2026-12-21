@@ -705,6 +705,15 @@ const COMMANDS: &[(&str, Command)] = &[
         "workbench.action.gotoLine",
         Command::Window(Shell::go_to_line),
     ),
+    // `command_palette.rs`.
+    (
+        "workbench.action.showCommands",
+        Command::Window(Shell::show_commands),
+    ),
+    (
+        "workbench.action.clearCommandHistory",
+        Command::Window(Shell::clear_command_history),
+    ),
     // `go_to_symbol.rs`.
     (
         "workbench.action.gotoSymbol",
