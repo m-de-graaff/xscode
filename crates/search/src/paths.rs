@@ -5,6 +5,245 @@
 //! starts with `./`, `../` or is absolute is a search path (a folder to search, with the glob after
 //! it), any other is a glob anywhere (`a` is `**/a` and `**/a/**`, `.js` is `*.js`).
 
+use std::path::{Component, Path, PathBuf};
+
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+
+/// A folder to search, and the globs below it that a file must match (none: every file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchPath {
+    pub path: PathBuf,
+    pub patterns: Vec<String>,
+}
+
+/// `ISearchPathsInfo`: the search paths, and the globs that hold anywhere.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SearchPaths {
+    pub search_paths: Vec<SearchPath>,
+    pub patterns: Vec<String>,
+}
+
+impl SearchPaths {
+    pub fn is_empty(&self) -> bool {
+        self.search_paths.is_empty() && self.patterns.is_empty()
+    }
+}
+
+/// `parseSearchPaths` after `normalizeSlashes`. `folder` is the folder open in the window, and
+/// `home` the user's home for `~/`. A relative search path with no folder open is left out, as
+/// VS Code leaves it out with no workspace.
+pub fn parse_search_paths(text: &str, folder: Option<&Path>, home: Option<&Path>) -> SearchPaths {
+    let text = text.replace('\\', "/");
+    let mut info = SearchPaths::default();
+    let mut search_paths: Vec<SearchPath> = Vec::new();
+    for segment in split_glob_aware(&text, ',') {
+        let segment = segment.trim();
+        if segment.is_empty() {
+            continue;
+        }
+        let segment = untildify(segment, home);
+        if is_search_path(&segment) {
+            for (path, pattern) in expand_search_path(&segment, folder) {
+                match search_paths.iter_mut().find(|found| found.path == path) {
+                    Some(found) => found.patterns.extend(pattern),
+                    None => search_paths.push(SearchPath {
+                        path,
+                        patterns: pattern.into_iter().collect(),
+                    }),
+                }
+            }
+        } else {
+            let mut pattern = segment.trim_end_matches('/').to_owned();
+            if pattern.starts_with('.') {
+                // ".js" is "*.js".
+                pattern.insert(0, '*');
+            }
+            for glob in expand_global_glob(&pattern) {
+                if !info.patterns.contains(&glob) {
+                    info.patterns.push(glob);
+                }
+            }
+        }
+    }
+    info.search_paths = search_paths;
+    info
+}
+
+/// `path.isAbsolute(segment) || /^\.\.?([\/\\]|$)/.test(segment)`.
+fn is_search_path(segment: &str) -> bool {
+    is_absolute(segment)
+        || segment == "."
+        || segment == ".."
+        || segment.starts_with("./")
+        || segment.starts_with("../")
+}
+
+/// Node's `path.isAbsolute` on the platform: a leading slash, or on Windows a drive too.
+fn is_absolute(path: &str) -> bool {
+    if path.starts_with('/') {
+        return true;
+    }
+    if cfg!(windows) {
+        let bytes = path.as_bytes();
+        return bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    }
+    false
+}
+
+/// `untildify`: `~/` and `~` alone name the home folder.
+fn untildify(segment: &str, home: Option<&Path>) -> String {
+    let Some(home) = home else {
+        return segment.to_owned();
+    };
+    let home = home.to_string_lossy().replace('\\', "/");
+    if segment == "~" {
+        home
+    } else if let Some(rest) = segment.strip_prefix("~/") {
+        format!("{}/{rest}", home.trim_end_matches('/'))
+    } else {
+        segment.to_owned()
+    }
+}
+
+/// `expandSearchPathPatterns` for one search path: the folders it names, each with its glob, the
+/// glob also with `/**` after it.
+fn expand_search_path(segment: &str, folder: Option<&Path>) -> Vec<(PathBuf, Option<String>)> {
+    let (path_portion, glob_portion) = split_glob_from_path(segment);
+    let glob_portion = glob_portion.map(|glob| normalize_glob_pattern(&glob));
+    let (path, pattern) = if is_absolute(&path_portion) {
+        (normalize(Path::new(&path_portion)), None)
+    } else {
+        let Some(folder) = folder else {
+            return Vec::new();
+        };
+        if path_portion == ".." || path_portion.starts_with("../") {
+            (normalize(&folder.join(&path_portion)), None)
+        } else {
+            let pattern = normalize_glob_pattern(&path_portion);
+            let pattern = (!pattern.is_empty() && pattern != ".").then_some(pattern);
+            (folder.to_owned(), pattern)
+        }
+    };
+    let pattern = match (pattern, glob_portion) {
+        (Some(pattern), Some(glob)) => Some(format!("{pattern}/{glob}")),
+        (pattern, glob) => pattern.or(glob),
+    };
+    match pattern {
+        Some(pattern) if !pattern.ends_with("**") => {
+            let below = format!("{pattern}/**");
+            vec![(path.clone(), Some(pattern)), (path, Some(below))]
+        }
+        pattern => vec![(path, pattern)],
+    }
+}
+
+/// `splitGlobFromPath`: the folders before the first glob character, and the rest.
+fn split_glob_from_path(search_path: &str) -> (String, Option<String>) {
+    if let Some(glob_at) = search_path.find(['*', '{', '}', '(', ')', '[', ']', '?'])
+        && let Some(slash) = search_path[..glob_at].rfind(['/', '\\'])
+    {
+        let mut path_portion = search_path[..slash].to_owned();
+        if !path_portion.contains(['/', '\\']) {
+            // The only slash: "", "C:" or "." with a slash after it.
+            path_portion.push('/');
+        }
+        return (path_portion, Some(search_path[slash + 1..].to_owned()));
+    }
+    (search_path.to_owned(), None)
+}
+
+/// `normalizeGlobPattern`: no leading `./`, no trailing slashes.
+fn normalize_glob_pattern(pattern: &str) -> String {
+    let pattern = pattern.replace('\\', "/");
+    let pattern = pattern.strip_prefix("./").unwrap_or(&pattern);
+    pattern.trim_end_matches('/').to_owned()
+}
+
+/// `expandGlobalGlob`: a glob anywhere, and anything below what it matches.
+fn expand_global_glob(pattern: &str) -> Vec<String> {
+    [format!("**/{pattern}/**"), format!("**/{pattern}")]
+        .into_iter()
+        .map(|glob| glob.replace("**/**", "**"))
+        .collect()
+}
+
+/// `glob.splitGlobAware`: splits at `separator` outside braces and brackets.
+pub fn split_glob_aware(pattern: &str, separator: char) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let (mut in_braces, mut in_brackets) = (false, false);
+    for c in pattern.chars() {
+        match c {
+            c if c == separator && !in_braces && !in_brackets => {
+                segments.push(std::mem::take(&mut current));
+                continue;
+            }
+            '{' => in_braces = true,
+            '}' => in_braces = false,
+            '[' => in_brackets = true,
+            ']' => in_brackets = false,
+            _ => {}
+        }
+        current.push(c);
+    }
+    segments.push(current);
+    segments
+}
+
+/// `path.normalize`: `.` and `..` resolved without touching the disk.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Globs matched against a path relative to the folder searched, `/` between its parts. Case is
+/// ignored on Windows, as `ignoreGlobCase` has it there.
+#[derive(Debug, Clone)]
+pub struct Globs {
+    set: GlobSet,
+    count: usize,
+}
+
+impl Globs {
+    pub fn new(patterns: &[String], ignore_case: bool) -> Self {
+        let mut builder = GlobSetBuilder::new();
+        let mut count = 0;
+        for pattern in patterns {
+            if let Ok(glob) = GlobBuilder::new(pattern)
+                .literal_separator(true)
+                .case_insensitive(ignore_case)
+                .build()
+            {
+                builder.add(glob);
+                count += 1;
+            }
+        }
+        Self {
+            set: builder.build().unwrap_or_else(|_| GlobSet::empty()),
+            count,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn is_match(&self, relative: &str) -> bool {
+        self.set.is_match(relative)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
