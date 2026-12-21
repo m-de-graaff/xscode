@@ -4,7 +4,7 @@
 //! file opens it in the editor. Changes other programs make show within a second: the folder is
 //! watched (`files.watcherExclude`) and the folders that changed are listed again
 //! (`explorerService.ts` `onDidRunOperation`/`onDidFilesChange`). The tree is VS Code's: its order (`sort.rs`), what it hides
-//! (`exclude.rs`), nested files (`nesting.rs`) and compact folders (`tree.rs`).
+//! (`search::exclude`), nested files (`nesting.rs`) and compact folders (`tree.rs`).
 //!
 //! Sizes from VS Code 1.150.0: the view's title 35 px high, 20 px in, in 11 px capitals
 //! (`paneviewlet.css`, `compositepart.css`); the folder's header 22 px (`paneview.css`); rows of
@@ -22,7 +22,6 @@
 
 pub(crate) mod dnd;
 mod edit;
-mod exclude;
 mod find;
 mod menu;
 mod names;
@@ -55,9 +54,9 @@ use crate::file_icons::{self, ICON_SIZE};
 use crate::icons;
 use crate::keymap::RunCommand;
 use crate::text_field;
-use exclude::Excludes;
 pub use menu::path_label;
 use nesting::Nester;
+use search::exclude::Excludes;
 use selection::{Selection, index_of};
 use sort::SortOptions;
 use tree::{Row, Tree, View};

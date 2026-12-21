@@ -20,6 +20,7 @@ buffer = { path = "crates/buffer" }
 editor = { path = "crates/editor" }
 encoding = { path = "crates/encoding" }
 fuzzy = { path = "crates/fuzzy" }
+search = { path = "crates/search" }
 settings = { path = "crates/settings" }
 ui = { path = "crates/ui" }
 state = { path = "crates/state" }

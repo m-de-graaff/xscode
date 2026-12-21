@@ -10,15 +10,18 @@ use gpui::{
     rgba,
 };
 use settings::{ActivityBarLocation, PanelLocation, Settings, SideBarLocation};
-use state::{Backups, LayoutState, PanelPosition, StateStore};
+use state::{
+    Backups, CommandHistory, EditorHistory, LayoutState, PanelPosition, RecentlyOpened, StateStore,
+};
 
 use crate::active_theme;
 use crate::activity_bar::{self, ActivityItem};
 use crate::context_menu::ContextMenu;
 use crate::editors::group_model::ModelOptions;
-use crate::editors::part::{DocId, EditorPart};
+use crate::editors::part::{DocId, EditorPart, GroupId};
 use crate::explorer::{Explorer, ExplorerEvent};
 use crate::files::Document;
+use crate::go_to_file::FileSearch;
 use crate::icons;
 use crate::keymap::{self, RunCommand};
 use crate::layout::{
@@ -75,6 +78,23 @@ pub struct Shell {
     pub workspace: Option<Workspace>,
     /// Whether the next file shown takes the keyboard: not when it was clicked in the explorer.
     pub editor_takes_focus: bool,
+    /// Whether the next file shown keeps its tab, when quick open says: otherwise a file that
+    /// takes the keyboard keeps it.
+    pub open_pinned: Option<bool>,
+    /// The folder's files, for Go to File.
+    pub file_search: FileSearch,
+    /// The files shown in editors, the last first: VS Code's `history.entries`.
+    pub editor_history: EditorHistory,
+    /// The text Go to File had, for `workbench.quickOpen.preserveInput`.
+    pub last_quick_open: String,
+    /// The commands run from the command palette, the last first: `commandPalette.mru`.
+    pub command_history: CommandHistory,
+    /// The text after `>`, for `workbench.commandPalette.preserveInput`.
+    pub last_command_palette: String,
+    /// File > Open Recent's folders and files: `history.recentlyOpenedPathsList`.
+    pub recently_opened: RecentlyOpened,
+    /// The editors that were active, the last first, as VS Code's `EditorsObserver` keeps them.
+    pub editor_mru: Vec<(GroupId, DocId)>,
     /// Has the focus when no editor is open, so that keys work.
     pub focus: FocusHandle,
     /// The workspace folder, in the side bar.
@@ -180,6 +200,24 @@ impl Shell {
             },
         )
         .detach();
+        let command_history = store
+            .as_ref()
+            .map(|store| {
+                store.load_command_history().unwrap_or_else(|err| {
+                    eprintln!("could not read the commands used: {err}");
+                    CommandHistory::default()
+                })
+            })
+            .unwrap_or_default();
+        let recently_opened = store
+            .as_ref()
+            .map(|store| {
+                store.load_recently_opened().unwrap_or_else(|err| {
+                    eprintln!("could not read the recently opened: {err}");
+                    RecentlyOpened::default()
+                })
+            })
+            .unwrap_or_default();
         let layout = store
             .as_ref()
             .map(|store| {
@@ -218,6 +256,14 @@ impl Shell {
             user_data_dir: None,
             workspace: None,
             editor_takes_focus: true,
+            open_pinned: None,
+            file_search: FileSearch::default(),
+            editor_history: EditorHistory::default(),
+            last_quick_open: String::new(),
+            command_history,
+            last_command_palette: String::new(),
+            recently_opened,
+            editor_mru: Vec::new(),
             focus,
         }
     }

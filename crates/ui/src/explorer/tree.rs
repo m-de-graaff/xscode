@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 
 use backend::{ChangeKind, DirEntry, FileChange, relative};
 
-use super::exclude::{Entry, Excludes, GitIgnores};
 use super::nesting::Nester;
 use super::sort::{SortItem, SortOptions, compare};
+use search::exclude::{Entry, Excludes, GitIgnores};
 
 /// What the rows depend on, besides the tree.
 pub struct View<'a> {

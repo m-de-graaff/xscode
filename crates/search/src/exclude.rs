@@ -1,4 +1,4 @@
-//! What the explorer hides: `files.exclude`, with its `when` siblings and its `!` exceptions, and
+//! What the explorer hides, and quick open leaves out: `files.exclude`, with its `when` siblings and its `!` exceptions, and
 //! with `explorer.excludeGitIgnore` what the `.gitignore` files ignore. Follows VS Code 1.150.0's
 //! `FilesFilter` (`src/vs/workbench/contrib/files/browser/views/explorerViewer.ts`) and
 //! `parseExcludeExpression` and `evaluateExcludeTreeEntry` of `src/vs/base/common/glob.ts` (MIT,

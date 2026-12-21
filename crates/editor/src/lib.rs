@@ -72,7 +72,7 @@ pub use search::{
     find_previous_match, is_multiline_regex_source, is_valid_match,
 };
 pub use sticky::{
-    FoundSticky, StickyCandidate, StickyElement, StickyJob, StickyLines, StickyRange,
+    FoundSticky, OutlineJob, StickyCandidate, StickyElement, StickyJob, StickyLines, StickyRange,
 };
 pub use view_lines::{Affinity, ViewPosition, ViewRow};
 pub use words::WordStop;

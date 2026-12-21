@@ -1,4 +1,5 @@
-//! Go to Line (Ctrl+G): a line, and a column after `,`, `:` or `#`. Follows VS Code 1.150.0's
+//! Go to Line (Ctrl+G, or `:` in quick access): a line, and a column after `,`, `:` or `#`.
+//! Follows VS Code 1.150.0's
 //! `src/vs/editor/contrib/quickAccess/browser/gotoLineQuickAccess.ts` and
 //! `editorNavigationQuickAccess.ts` (MIT, Copyright (c) Microsoft Corporation): the line comes
 //! into the middle of the view and is highlighted while it is typed, Enter puts the cursor there,
@@ -9,9 +10,11 @@ use editor::{Affinity, Editor};
 use gpui::{Context, Window};
 
 use crate::editor_view::{EditorView, Reveal};
-use crate::quick_access::Purpose;
 use crate::quick_pick::QuickItem;
 use crate::shell::Shell;
+
+/// `GO_TO_LINE_PREFIX`.
+pub const GO_TO_LINE_PREFIX: &str = ":";
 
 /// Where to go, and the row that says so.
 #[derive(Debug, PartialEq)]
@@ -141,26 +144,22 @@ impl EditorView {
 }
 
 impl Shell {
-    /// `workbench.action.gotoLine`.
+    /// `workbench.action.gotoLine`: quick access with `:`. Again, the view to give back is still
+    /// the one before the first.
     pub fn go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.active_view() else {
-            return;
-        };
-        let view = view.read(cx);
-        // Go to Line again: the view to give back is still the one before the first.
-        let restore = match self.quick_input.as_ref().map(|input| &input.purpose) {
-            Some(Purpose::GoToLine(state)) => state.clone(),
-            _ => view.view_state(),
-        };
-        let target = parse(&view.editor, "");
-        let items = vec![QuickItem::new(target.label)];
-        let pick = self.open_quick_pick("", items, Purpose::GoToLine(restore), window, cx);
-        pick.update(cx, |pick, cx| pick.set_filtering(false, cx));
+        self.quick_access(GO_TO_LINE_PREFIX, window, cx);
     }
 
-    /// The text changed: the row says what Enter does, and the line shows.
+    /// The text after `:` changed: the row says what Enter does, and the line shows.
     pub(crate) fn go_to_line_changed(&mut self, text: &str, cx: &mut Context<Self>) {
-        let (Some(view), Some(input)) = (self.active_view(), &self.quick_input) else {
+        let Some(input) = &self.quick_input else {
+            return;
+        };
+        let Some(view) = self.active_view() else {
+            let label = "Open a text editor first to go to a line or an offset.";
+            input.pick.update(cx, |pick, cx| {
+                pick.set_items(vec![QuickItem::new(label)], cx)
+            });
             return;
         };
         let target = parse(&view.read(cx).editor, text);
@@ -177,7 +176,8 @@ impl Shell {
             return;
         };
         let text = input.pick.read(cx).text(cx);
-        let Some(position) = parse(&view.read(cx).editor, &text).position else {
+        let text = text.strip_prefix(GO_TO_LINE_PREFIX).unwrap_or(&text);
+        let Some(position) = parse(&view.read(cx).editor, text).position else {
             return;
         };
         self.close_quick_pick(false, window, cx);
@@ -407,6 +407,97 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert_eq!(top(&shell, cx), 0.0);
+    }
+
+    fn text(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
+        shell.read_with(cx, |shell, cx| {
+            shell.quick_input.as_ref().unwrap().pick.read(cx).text(cx)
+        })
+    }
+
+    fn shown(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
+        shell.read_with(cx, |shell, cx| {
+            let pick = shell.quick_input.as_ref().unwrap().pick.read(cx);
+            pick.shown_labels().iter().map(|s| s.to_string()).collect()
+        })
+    }
+
+    #[gpui::test]
+    fn ctrl_g_is_quick_access_with_a_colon(cx: &mut TestAppContext) {
+        let (shell, cx) = start(&lines(500), cx);
+        cx.simulate_keystrokes("ctrl-g");
+        cx.run_until_parked();
+        assert_eq!(text(&shell, cx), ":");
+        cx.simulate_input("12");
+        cx.run_until_parked();
+        assert_eq!(
+            shown(&shell, cx),
+            ["Press 'Enter' to go to line 12 or enter colon : to add a column number."]
+        );
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(cursor(&shell, cx), Position::new(12, 1));
+    }
+
+    #[gpui::test]
+    fn a_question_mark_lists_the_providers_and_a_row_goes_to_one(cx: &mut TestAppContext) {
+        let (shell, cx) = start(&lines(500), cx);
+        cx.simulate_keystrokes("ctrl-g");
+        cx.simulate_input("400");
+        cx.run_until_parked();
+        assert!(top(&shell, cx) > 0.0);
+        // Another prefix: the line preview is taken back and help fills the pick.
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("?");
+        cx.run_until_parked();
+        assert_eq!(top(&shell, cx), 0.0);
+        assert!(shown(&shell, cx).contains(&":".to_owned()));
+        assert!(!shown(&shell, cx).contains(&"?".to_owned()));
+        let line = shell.read_with(cx, |_, _| {
+            crate::quick_access::providers::help_rows()
+                .iter()
+                .position(|row| row.prefix == ":")
+                .unwrap()
+        });
+        let pick = shell.read_with(cx, |shell, _| {
+            shell.quick_input.as_ref().unwrap().pick.clone()
+        });
+        pick.update(cx, |pick, _| pick.set_active_item(line));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(text(&shell, cx), ":");
+        assert_eq!(
+            shown(&shell, cx),
+            ["Type a line number to go to (from 1 to 500)."]
+        );
+    }
+
+    #[gpui::test]
+    fn a_prefix_typed_after_the_question_mark_goes_to_its_provider(cx: &mut TestAppContext) {
+        let (shell, cx) = start(&lines(500), cx);
+        cx.simulate_keystrokes("ctrl-g");
+        cx.simulate_keystrokes("backspace");
+        cx.simulate_input("?:");
+        cx.run_until_parked();
+        assert_eq!(text(&shell, cx), ":");
+        cx.simulate_input("7");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(cursor(&shell, cx), Position::new(7, 1));
+    }
+
+    #[gpui::test]
+    fn without_an_editor_a_colon_says_to_open_one(cx: &mut TestAppContext) {
+        cx.update(keymap::install);
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            Shell::new(Arc::new(backend::LocalBackend), None, window, cx)
+        });
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.quick_access(":", window, cx)));
+        cx.run_until_parked();
+        assert_eq!(
+            shown(&shell, cx),
+            ["Open a text editor first to go to a line or an offset."]
+        );
     }
 
     #[gpui::test]

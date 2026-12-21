@@ -7,6 +7,7 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableErro
 
 use crate::editors::EditorsState;
 use crate::layout::LayoutState;
+use crate::recent::{CommandHistory, EditorHistory, RecentlyOpened};
 use crate::window::WindowState;
 use crate::workspace::{WorkspaceId, WorkspaceState};
 
@@ -24,6 +25,12 @@ const LAYOUT: &str = "workbench.layout";
 const LAST_FOLDER: &str = "workspace.last";
 /// The editors of the window without a folder.
 const EMPTY_WINDOW: &str = "editors.emptyWindow";
+/// File > Open Recent's folders and files, VS Code's `history.recentlyOpenedPathsList`.
+const RECENTLY_OPENED: &str = "history.recentlyOpenedPathsList";
+/// The editor history of the window without a folder; a workspace's is under its id.
+const EMPTY_WINDOW_HISTORY: &str = "history.entries.emptyWindow";
+/// VS Code's `commandPalette.mru.cache` and `commandPalette.mru.counter`.
+const COMMAND_HISTORY: &str = "commandPalette.mru";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
@@ -126,6 +133,56 @@ impl StateStore {
         self.put(EMPTY_WINDOW, &bytes).map_err(StateError::from)
     }
 
+    /// File > Open Recent's folders and files; none when nothing was saved or it no longer
+    /// parses.
+    pub fn load_recently_opened(&self) -> Result<RecentlyOpened, StateError> {
+        self.load_or_default(RECENTLY_OPENED)
+    }
+
+    pub fn save_recently_opened(&self, recent: &RecentlyOpened) -> Result<(), StateError> {
+        self.save(RECENTLY_OPENED, recent)
+    }
+
+    /// The editor history of a workspace, or with `None` of the window without a folder.
+    pub fn load_editor_history(
+        &self,
+        id: Option<&WorkspaceId>,
+    ) -> Result<EditorHistory, StateError> {
+        self.load_or_default(&history_key(id))
+    }
+
+    pub fn save_editor_history(
+        &self,
+        id: Option<&WorkspaceId>,
+        history: &EditorHistory,
+    ) -> Result<(), StateError> {
+        self.save(&history_key(id), history)
+    }
+
+    /// The commands run from the command palette.
+    pub fn load_command_history(&self) -> Result<CommandHistory, StateError> {
+        self.load_or_default(COMMAND_HISTORY)
+    }
+
+    pub fn save_command_history(&self, commands: &CommandHistory) -> Result<(), StateError> {
+        self.save(COMMAND_HISTORY, commands)
+    }
+
+    fn load_or_default<T: serde::de::DeserializeOwned + Default>(
+        &self,
+        key: &str,
+    ) -> Result<T, StateError> {
+        Ok(self
+            .get(key)?
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default())
+    }
+
+    fn save<T: serde::Serialize>(&self, key: &str, value: &T) -> Result<(), StateError> {
+        let bytes = serde_json::to_vec(value)?;
+        self.put(key, &bytes).map_err(StateError::from)
+    }
+
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, redb::Error> {
         let txn = self.db.begin_read()?;
         let table = match txn.open_table(UI_STATE) {
@@ -150,6 +207,13 @@ impl StateStore {
 
 fn workspace_key(id: &WorkspaceId) -> String {
     format!("workspace.{}", id.as_str())
+}
+
+fn history_key(id: Option<&WorkspaceId>) -> String {
+    match id {
+        Some(id) => format!("history.entries.{}", id.as_str()),
+        None => EMPTY_WINDOW_HISTORY.to_owned(),
+    }
 }
 
 /// Where state is kept unless `--user-data-dir` says otherwise: `%LOCALAPPDATA%\xscode` on

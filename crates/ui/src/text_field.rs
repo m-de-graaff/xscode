@@ -144,6 +144,17 @@ impl TextField {
         cx.notify();
     }
 
+    /// Nothing selected, and the cursor after the last character.
+    pub fn cursor_at_end(&self) -> bool {
+        let (anchor, head) = self.selected();
+        anchor == head && head == self.text().chars().count()
+    }
+
+    pub fn set_placeholder(&mut self, placeholder: &str, cx: &mut Context<Self>) {
+        self.placeholder = placeholder.to_owned().into();
+        cx.notify();
+    }
+
     pub fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }
@@ -227,6 +238,9 @@ impl TextField {
         let mut context = KeyContext::default();
         for key in ["inputFocus", "textInputFocus", self.context] {
             context.add(key);
+        }
+        if self.context == "quickInputFocus" && self.cursor_at_end() {
+            context.add("cursorAtEndOfQuickInputBox");
         }
         context
     }

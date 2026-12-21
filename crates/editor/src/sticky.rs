@@ -249,6 +249,18 @@ pub struct StickyJob {
     generation: u64,
 }
 
+/// The text and its tree, for [`Editor::outline_job`].
+pub struct OutlineJob {
+    buffer: TextBuffer,
+    syntax: Snapshot,
+}
+
+impl OutlineJob {
+    pub fn run(self) -> Vec<Symbol> {
+        self.syntax.outline(&self.buffer)
+    }
+}
+
 /// The scopes a [`StickyJob`] found, for [`Editor::sticky_found`].
 #[derive(Debug)]
 pub struct FoundSticky {
@@ -333,6 +345,21 @@ impl Editor {
             limit: self.options().folding_maximum_regions,
             generation: self.sticky.generation,
         })
+    }
+
+    /// The outline of the text, to find on another thread for Go to Symbol. `None` without a
+    /// grammar, or before the text is parsed.
+    pub fn outline_job(&self) -> Option<OutlineJob> {
+        let syntax = self.syntax.as_ref()?.snapshot()?;
+        Some(OutlineJob {
+            buffer: self.buffer().clone(),
+            syntax,
+        })
+    }
+
+    /// Whether the language has a grammar, and so symbols.
+    pub fn has_outline(&self) -> bool {
+        self.syntax.is_some()
     }
 
     /// Finds the scopes now, on this thread: for tests.

@@ -1,19 +1,50 @@
 //! The quick pick in the window: one at a time, what it is for, and where the keyboard goes when
 //! it closes. As VS Code's `quickInputController.ts`, it hides when the keyboard goes elsewhere.
+//! Quick access is one pick whose text picks what fills it, as VS Code 1.150.0's
+//! `quickAccess.ts` (`src/vs/platform/quickinput/browser/`, MIT, Copyright (c) Microsoft
+//! Corporation): typing another prefix switches the provider in the same pick.
+
+pub mod providers;
 
 use crate::editors::part::{DocId, GroupId};
 use gpui::{
-    AnyElement, AppContext, Context, Entity, FocusHandle, IntoElement, Subscription, Task, Window,
+    AnyElement, AppContext, Context, Entity, FocusHandle, IntoElement, KeyContext, Subscription,
+    Task, Window,
 };
 
+use crate::go_to_file::FileRow;
+use crate::go_to_symbol::FlatSymbol;
 use crate::goto_line::ViewState;
-use crate::quick_pick::{self, CLOSE_DURATION, QuickEvent, QuickItem, QuickPick};
+use crate::keymap;
+use crate::open_recent::Recent;
+use crate::quick_pick::{self, Accept, CLOSE_DURATION, QuickEvent, QuickItem, QuickPick};
 use crate::shell::Shell;
+use providers::{Provider, help_rows, provider_for};
+
+/// Quick access: the provider the text picked, and the editor's view when it opened.
+#[derive(Default)]
+pub struct Access {
+    pub provider: Option<Provider>,
+    /// The view to give back when a provider that moves it is cancelled.
+    pub restore: Option<ViewState>,
+    /// Go to File's rows.
+    pub files: Vec<FileRow>,
+    /// Go to Symbol's symbols, once found, and the symbol of each row.
+    pub symbols: Option<Vec<FlatSymbol>>,
+    pub symbol_rows: Vec<usize>,
+    pub symbols_task: Option<Task<()>>,
+    /// What was true where the focus was before the pick took it, for the keys of commands.
+    pub key_context: Vec<KeyContext>,
+    /// The command palette's command of each row.
+    pub commands: Vec<&'static str>,
+    /// An editor provider's group and editor of each row.
+    pub editors: Vec<(GroupId, DocId)>,
+}
 
 /// What the open pick is for.
 pub enum Purpose {
-    /// Go to Line, and the view to give back on Escape.
-    GoToLine(ViewState),
+    /// Quick access, with a provider for each prefix.
+    QuickAccess(Access),
     /// The end of line item.
     Eol,
     /// The indentation item, and the tab size it asks next: with spaces, tabs, or the display
@@ -28,8 +59,8 @@ pub enum Purpose {
         reopen: bool,
         keys: Vec<&'static str>,
     },
-    /// An editor picker, and the group and editor of each row.
-    Editors(Vec<(GroupId, DocId)>),
+    /// File > Open Recent, and the folder or file of each row.
+    Recent(Vec<Recent>),
 }
 
 pub struct QuickInput {
@@ -86,32 +117,114 @@ impl Shell {
             return;
         };
         match (event, &input.purpose) {
-            (QuickEvent::Changed(text), Purpose::GoToLine(_)) => {
+            (QuickEvent::Changed(text), Purpose::QuickAccess(_)) => {
                 let text = text.clone();
-                self.go_to_line_changed(&text, cx);
+                self.quick_access_changed(&text, window, cx);
             }
-            (QuickEvent::Accepted(_), Purpose::GoToLine(_)) => self.go_to_line_accepted(window, cx),
+            (QuickEvent::Accepted(index, accept), Purpose::QuickAccess(access)) => {
+                let (index, accept) = (*index, *accept);
+                match access.provider {
+                    Some(Provider::Files) => {
+                        if let Some(index) = index {
+                            self.go_to_file_accepted(index, accept, window, cx);
+                        }
+                    }
+                    Some(Provider::Line) => self.go_to_line_accepted(window, cx),
+                    Some(Provider::Symbols) => {
+                        if let Some(index) = index {
+                            self.go_to_symbol_accepted(index, accept, false, window, cx);
+                        }
+                    }
+                    Some(Provider::Commands) => {
+                        if let Some(index) = index {
+                            self.command_accepted(index, window, cx);
+                        }
+                    }
+                    Some(provider) if provider.lists_editors() => {
+                        if let Some(editor) = index.and_then(|index| access.editors.get(index)) {
+                            let editor = *editor;
+                            if accept.background {
+                                self.editor_picked_in_background(editor, window, cx);
+                            } else {
+                                self.editor_picked(editor, window, cx);
+                            }
+                        }
+                    }
+                    Some(Provider::Views) => {
+                        if let Some(index) = index {
+                            self.view_accepted(index, window, cx);
+                        }
+                    }
+                    Some(Provider::Help) => {
+                        if let Some(row) = index.and_then(|index| help_rows().get(index).cloned()) {
+                            self.quick_access(row.prefix, window, cx);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             (
-                QuickEvent::Accepted(Some(index)),
+                QuickEvent::Accepted(Some(index), _),
                 Purpose::EncodingAction | Purpose::Encoding { .. },
             ) => {
                 let index = *index;
                 self.encoding_pick_accepted(index, window, cx);
             }
-            (QuickEvent::Accepted(Some(index)), Purpose::Editors(editors)) => {
-                if let Some(editor) = editors.get(*index).copied() {
-                    self.editor_picked(editor, window, cx);
+            (QuickEvent::Button(item, button), Purpose::QuickAccess(access))
+                if access.provider == Some(Provider::Files) =>
+            {
+                let (item, button) = (*item, *button);
+                self.go_to_file_button(item, button, window, cx);
+            }
+            (QuickEvent::Button(item, _), Purpose::QuickAccess(access))
+                if access.provider == Some(Provider::Symbols) =>
+            {
+                let item = *item;
+                self.go_to_symbol_accepted(item, Accept::default(), true, window, cx);
+            }
+            (QuickEvent::Button(item, _), Purpose::QuickAccess(access))
+                if access.provider == Some(Provider::Commands) =>
+            {
+                let item = *item;
+                self.command_button(item, cx);
+            }
+            (QuickEvent::Active(item), Purpose::QuickAccess(access))
+                if access.provider == Some(Provider::Symbols) =>
+            {
+                let item = *item;
+                self.preview_symbol(item, cx);
+            }
+            (QuickEvent::Button(item, _), Purpose::QuickAccess(access))
+                if access.provider.is_some_and(Provider::lists_editors) =>
+            {
+                if let Some(editor) = access.editors.get(*item).copied() {
+                    self.editor_row_closed(editor, window, cx);
                 }
             }
-            (QuickEvent::Accepted(Some(index)), Purpose::Language(_)) => {
+            (QuickEvent::Accepted(Some(index), _), Purpose::Recent(entries)) => {
+                if let Some(entry) = entries.get(*index).cloned() {
+                    self.recent_picked(entry, window, cx);
+                }
+            }
+            (QuickEvent::Button(item, _), Purpose::Recent(_)) => {
+                let item = *item;
+                self.recent_button(item, cx);
+            }
+            (QuickEvent::Accepted(Some(index), _), Purpose::Language(_)) => {
                 let index = *index;
                 self.language_pick_accepted(index, window, cx);
             }
-            (QuickEvent::Accepted(Some(index)), _) => {
+            (QuickEvent::Accepted(Some(index), _), _) => {
                 let index = *index;
                 self.status_pick_accepted(index, window, cx);
             }
-            (QuickEvent::Accepted(None) | QuickEvent::Changed(_), _) => {}
+            (
+                QuickEvent::Accepted(None, _)
+                | QuickEvent::Changed(_)
+                | QuickEvent::Button(..)
+                | QuickEvent::Active(_),
+                _,
+            ) => {}
             (QuickEvent::Hidden, _) => self.close_quick_pick(true, window, cx),
         }
     }
@@ -150,10 +263,117 @@ impl Shell {
 
     /// What a cancelled pick showed in the editor goes away.
     fn take_back_preview(&self, input: &QuickInput, cx: &mut Context<Self>) {
-        if let Purpose::GoToLine(state) = &input.purpose
+        if let Purpose::QuickAccess(access) = &input.purpose {
+            self.take_back_access_preview(access, cx);
+        }
+    }
+
+    fn take_back_access_preview(&self, access: &Access, cx: &mut Context<Self>) {
+        if matches!(access.provider, Some(Provider::Line | Provider::Symbols))
+            && let Some(state) = &access.restore
             && let Some(view) = self.active_view()
         {
             view.update(cx, |view, cx| view.end_preview(state, cx));
+        }
+    }
+
+    /// `quickInputService.quickAccess.show(value)`: quick access with this text in its box, in
+    /// the pick that is open if it is quick access.
+    pub fn quick_access(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let open = matches!(
+            self.quick_input.as_ref().map(|input| &input.purpose),
+            Some(Purpose::QuickAccess(_))
+        );
+        if !open {
+            let restore = self.active_view().map(|view| view.read(cx).view_state());
+            let access = Access {
+                restore,
+                key_context: window.context_stack(),
+                ..Access::default()
+            };
+            self.open_quick_pick("", Vec::new(), Purpose::QuickAccess(access), window, cx);
+        }
+        if let Some(input) = &self.quick_input {
+            input.pick.update(cx, |pick, cx| pick.set_value(value, cx));
+        }
+        self.quick_access_changed(value, window, cx);
+    }
+
+    /// The text changed: another prefix switches the provider, which then takes the text.
+    pub(crate) fn quick_access_changed(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let registration = provider_for(text);
+        let provider = registration.map(|registration| registration.provider);
+        let Some(input) = &mut self.quick_input else {
+            return;
+        };
+        let pick = input.pick.clone();
+        let Purpose::QuickAccess(access) = &mut input.purpose else {
+            return;
+        };
+        if access.provider != provider {
+            let key_context = access.key_context.clone();
+            let old = Access {
+                provider: access.provider,
+                restore: access.restore.clone(),
+                ..Access::default()
+            };
+            access.provider = provider;
+            access.symbols = None;
+            access.symbol_rows.clear();
+            access.symbols_task = None;
+            self.take_back_access_preview(&old, cx);
+            pick.update(cx, |pick, cx| {
+                pick.set_placeholder(registration.map_or("", |r| r.placeholder), cx);
+                pick.set_filter_prefix(registration.map_or("", |r| r.prefix), cx);
+                pick.set_filtering(registration.is_none_or(|r| r.filters), cx);
+                pick.set_match_description(false, cx);
+                pick.set_context_keys(registration.map_or(&[], |r| r.context_keys), cx);
+                pick.set_busy(false, cx);
+                pick.set_items(Vec::new(), cx);
+            });
+            if provider == Some(Provider::Help) {
+                let items = help_rows()
+                    .into_iter()
+                    .map(|row| {
+                        let keys = row
+                            .command
+                            .and_then(|command| keymap::label_for(command, &key_context, cx));
+                        QuickItem::new(row.label)
+                            .with_description(row.description)
+                            .with_keys(keys)
+                    })
+                    .collect();
+                pick.update(cx, |pick, cx| pick.set_items(items, cx));
+            }
+            if provider == Some(Provider::Symbols) {
+                self.go_to_symbol_opened(cx);
+            }
+            if let Some(provider) = provider.filter(|provider| provider.lists_editors()) {
+                self.fill_editor_rows(provider, cx);
+            }
+        }
+        let rest = registration.map_or(text, |r| &text[r.prefix.len()..]);
+        match provider {
+            Some(Provider::Files) => self.go_to_file_changed(rest, cx),
+            Some(Provider::Line) => self.go_to_line_changed(rest, cx),
+            Some(Provider::Symbols) => self.go_to_symbol_changed(rest, false, cx),
+            Some(Provider::Commands) => self.commands_changed(rest, cx),
+            Some(Provider::Views) => self.views_changed(rest, cx),
+            Some(Provider::Help) => {
+                // `?:` is `:`: typing a provider's prefix after `?` goes to it.
+                if let Some(other) = provider_for(rest)
+                    && !other.prefix.is_empty()
+                    && other.provider != Provider::Help
+                {
+                    self.quick_access(other.prefix, window, cx);
+                }
+            }
+            _ => {}
         }
     }
 

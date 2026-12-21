@@ -24,7 +24,7 @@ pub enum ExcludeRule {
 pub struct GlobMap(BTreeMap<String, ExcludeRule>);
 
 impl GlobMap {
-    fn of(patterns: &[&str]) -> Self {
+    pub(crate) fn of(patterns: &[&str]) -> Self {
         Self(
             patterns
                 .iter()
@@ -39,6 +39,18 @@ impl GlobMap {
 
     pub fn iter(&self) -> impl Iterator<Item = (&String, &ExcludeRule)> {
         self.0.iter()
+    }
+
+    /// These patterns with `other`'s on top, as VS Code adds `search.exclude` to `files.exclude`.
+    pub fn merged(&self, other: &GlobMap) -> GlobMap {
+        let mut map = self.0.clone();
+        map.extend(
+            other
+                .0
+                .iter()
+                .map(|(key, rule)| (key.clone(), rule.clone())),
+        );
+        GlobMap(map)
     }
 
     /// The patterns that are on.

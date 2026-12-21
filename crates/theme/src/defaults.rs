@@ -977,6 +977,51 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         ],
     ),
     (
+        "keybindingLabel.background",
+        [
+            Hex(0x8080802b),
+            Hex(0xdddddd66),
+            Hex(0x00000000),
+            Hex(0x00000000),
+        ],
+    ),
+    (
+        "keybindingLabel.foreground",
+        [
+            Hex(0xccccccff),
+            Hex(0x555555ff),
+            Hex(0xffffffff),
+            Ref("foreground"),
+        ],
+    ),
+    (
+        "keybindingLabel.border",
+        [
+            Hex(0x33333399),
+            Hex(0xcccccc66),
+            Hex(0x6fc3dfff),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
+        "keybindingLabel.bottomBorder",
+        [
+            Hex(0x44444499),
+            Hex(0xbbbbbb66),
+            Hex(0x6fc3dfff),
+            Ref("foreground"),
+        ],
+    ),
+    (
+        "progressBar.background",
+        [
+            Hex(0x0e70c0ff),
+            Hex(0x0e70c0ff),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
         "widget.shadow",
         [Hex(0x0000005c), Hex(0x00000029), Unset, Unset],
     ),

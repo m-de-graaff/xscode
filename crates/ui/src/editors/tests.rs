@@ -1497,6 +1497,144 @@ fn ctrl_k_ctrl_p_lists_the_editors_of_every_group(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_editor_pickers_row_closes_its_editor(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt", "src/c.rs"]);
+    cx.simulate_keystrokes("ctrl-k ctrl-p");
+    cx.run_until_parked();
+    assert_eq!(picker(&shell, cx).unwrap().0, ["a.txt", "b.txt", "c.rs"]);
+    // Each row has its file's icon and a close button.
+    assert!(cx.debug_bounds("quick-input-icon-1").is_some());
+    // The button shows on the row under the mouse.
+    let row = cx.debug_bounds("quick-input-row-1").unwrap();
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    click(cx, "quick-input-button-1-0");
+    assert_eq!(tabs(&shell, cx), ["a.txt", "c.rs"]);
+    assert_eq!(
+        picker(&shell, cx).unwrap(),
+        (vec!["a.txt".into(), "c.rs".into()], Some(0))
+    );
+}
+
+/// The text in the open quick pick's box.
+fn picker_text(shell: &Entity<Shell>, cx: &VisualTestContext) -> String {
+    shell.read_with(cx, |shell, cx| {
+        shell.quick_input.as_ref().unwrap().pick.read(cx).text(cx)
+    })
+}
+
+#[gpui::test]
+fn the_editor_pickers_are_quick_access_with_edt(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt", "src/c.rs"]);
+    cx.simulate_keystrokes("ctrl-k ctrl-p");
+    cx.run_until_parked();
+    assert_eq!(picker_text(&shell, cx), "edt ");
+    // The folder of each editor matches too.
+    cx.simulate_input("src");
+    cx.run_until_parked();
+    assert_eq!(picker(&shell, cx).unwrap().0, ["c.rs"]);
+    // Without `edt `, it is Go to File.
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("b");
+    cx.run_until_parked();
+    let provider = shell.read_with(cx, |shell, _| {
+        match &shell.quick_input.as_ref().unwrap().purpose {
+            crate::quick_access::Purpose::QuickAccess(access) => access.provider,
+            _ => None,
+        }
+    });
+    assert_eq!(
+        provider,
+        Some(crate::quick_access::providers::Provider::Files)
+    );
+}
+
+#[gpui::test]
+fn edt_mru_lists_every_editor_the_last_active_first(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-alt-right");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-1");
+    cx.run_until_parked();
+    // b.txt went to the second group; the first group's a.txt is active now.
+    let by_use = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        run_command(
+            shell,
+            cx,
+            "workbench.action.showAllEditorsByMostRecentlyUsed",
+        );
+        let rows = picker(shell, cx).unwrap().0;
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        rows
+    };
+    assert_eq!(by_use(&shell, cx), ["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-2");
+    cx.run_until_parked();
+    assert_eq!(by_use(&shell, cx), ["b.txt", "a.txt"]);
+    run_command(
+        &shell,
+        cx,
+        "workbench.action.showAllEditorsByMostRecentlyUsed",
+    );
+    assert_eq!(picker_text(&shell, cx), "edt mru ");
+    let separators = shell.read_with(cx, |shell, cx| {
+        let pick = shell.quick_input.as_ref().unwrap().pick.read(cx);
+        pick.shown_separators()
+            .into_iter()
+            .map(|(row, label)| (row, label.to_owned()))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        separators,
+        [(0, "Group 2".to_owned()), (1, "Group 1".to_owned())]
+    );
+}
+
+#[gpui::test]
+fn open_view_shows_the_explorer_and_its_views(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt"]);
+    run_command(&shell, cx, "workbench.action.openView");
+    assert_eq!(
+        picker(&shell, cx).unwrap().0,
+        ["Explorer", "Open Editors", "Folders"]
+    );
+    cx.simulate_input("open");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(picker(&shell, cx).is_none());
+    let focused = cx.update(|window, cx| {
+        let explorer = shell.read(cx).explorer.read(cx);
+        explorer.open_editors_focused(window)
+    });
+    assert!(focused);
+}
+
+#[gpui::test]
+fn right_in_an_editor_picker_shows_the_editor_and_keeps_the_picker(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-k ctrl-p");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.txt"));
+    assert!(picker(&shell, cx).is_some());
+    cx.simulate_keystrokes("down right");
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+    // The keyboard stayed in the box.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(picker(&shell, cx).is_none());
+}
+
+#[gpui::test]
 fn ctrl_page_down_goes_through_the_tabs_and_on_to_the_next_group(cx: &mut TestAppContext) {
     let setup = setup();
     let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);

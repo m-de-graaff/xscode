@@ -10,13 +10,15 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 
 use super::part::{DocId, GroupId};
 use crate::files::open;
 use crate::goto_line::ViewState;
+use crate::icons;
 use crate::quick_access::Purpose;
-use crate::quick_pick::QuickItem;
+use crate::quick_access::providers::Provider;
+use crate::quick_pick::{QuickButton, QuickItem, RowIcon};
 use crate::shell::Shell;
 
 /// How many places the history keeps (`HistoryService.MAX_STACK_ITEMS`).
@@ -73,6 +75,14 @@ fn push_limited<T>(stack: &mut Vec<T>, item: T, max: usize) {
     if stack.len() > max {
         stack.remove(0);
     }
+}
+
+/// Which row has the keyboard when an editor provider opens: `ItemActivation`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Activation {
+    First,
+    Second,
+    Last,
 }
 
 impl Shell {
@@ -282,12 +292,23 @@ impl Shell {
         })
     }
 
-    /// A row of an editor picker: the name, and the folder it is in.
-    fn editor_item(&self, doc: DocId) -> QuickItem {
+    /// A row of an editor picker: the file's icon, its name, the folder it is in, and a button
+    /// to close it, always shown while it has unsaved changes.
+    fn editor_item(&self, doc: DocId, cx: &App) -> QuickItem {
         let Some(document) = self.doc(doc) else {
             return QuickItem::new("");
         };
-        let item = QuickItem::new(document.name());
+        let icon_path = document
+            .path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(document.name()));
+        let item = QuickItem::new(document.name())
+            .with_icon(RowIcon::File(icon_path))
+            .with_button(QuickButton {
+                icon: icons::CLOSE,
+                tooltip: "Close Editor",
+                always_visible: document.is_dirty(cx),
+            });
         let folder = self
             .workspace
             .as_ref()
@@ -310,22 +331,58 @@ impl Shell {
         }
     }
 
-    /// Opens an editor picker. `quick_navigate`: Ctrl+Tab's, which opens the chosen editor when
-    /// Ctrl is let go.
-    fn open_editor_picker(
+    /// Quick access with an editor provider. `quick_navigate`: Ctrl+Tab's, which opens the
+    /// chosen editor when Ctrl is let go. `second`: `ItemActivation.SECOND`, the keyboard on the
+    /// second row when there is one; else on the last with `last`.
+    fn open_editors_access(
         &mut self,
-        editors: Vec<(GroupId, DocId)>,
-        separators: bool,
-        active: usize,
+        prefix: &str,
         quick_navigate: bool,
+        activate: Activation,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.quick_access(prefix, window, cx);
+        let Some(input) = &self.quick_input else {
+            return;
+        };
+        let count = match &input.purpose {
+            Purpose::QuickAccess(access) => access.editors.len(),
+            _ => 0,
+        };
+        let active = match activate {
+            Activation::First => 0,
+            Activation::Second => usize::from(count > 1),
+            Activation::Last => count.saturating_sub(1),
+        };
+        input.pick.update(cx, |pick, cx| {
+            pick.set_active_item(active);
+            pick.set_quick_navigate(quick_navigate, cx);
+            if quick_navigate {
+                pick.set_context_keys(&["inQuickOpen", "inEditorsPicker"], cx);
+            }
+        });
+    }
+
+    /// The rows of an editor provider: each editor's group and document.
+    pub(crate) fn editors_of(&self, provider: Provider) -> Vec<(GroupId, DocId)> {
+        match provider {
+            Provider::ActiveGroupEditors => self.editors_by_use(self.editors.active_group),
+            Provider::AllEditorsByUse => self.all_editors_by_use(),
+            _ => self.all_editors(),
+        }
+    }
+
+    /// Fills the pick with the rows of an editor provider, with "Group N" before each group's
+    /// when there is more than one.
+    pub(crate) fn fill_editor_rows(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        let editors = self.editors_of(provider);
+        let separators = self.editors.groups.len() > 1;
         let mut last_group = None;
         let items: Vec<QuickItem> = editors
             .iter()
             .map(|(group, doc)| {
-                let item = self.editor_item(*doc);
+                let item = self.editor_item(*doc, cx);
                 if separators && last_group != Some(*group) {
                     last_group = Some(*group);
                     let place = self.editors.ids().iter().position(|id| id == group);
@@ -335,38 +392,70 @@ impl Shell {
                 }
             })
             .collect();
-        let pick = self.open_quick_pick(
-            "Search open editors by name",
-            items,
-            Purpose::Editors(editors),
-            window,
-            cx,
-        );
-        pick.update(cx, |pick, cx| {
-            pick.set_active_item(active);
-            pick.set_quick_navigate(quick_navigate, cx);
+        let Some(input) = &mut self.quick_input else {
+            return;
+        };
+        if let Purpose::QuickAccess(access) = &mut input.purpose {
+            access.editors = editors;
+        }
+        input.pick.update(cx, |pick, cx| {
+            pick.set_match_description(true, cx);
+            pick.set_items(items, cx);
         });
     }
 
     /// `workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup`: Ctrl+Tab.
     pub fn quick_open_previous_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editors = self.editors_by_use(self.editors.active_group);
-        let active = usize::from(editors.len() > 1);
-        self.open_editor_picker(editors, false, active, true, window, cx);
+        self.open_editors_access("edt active ", true, Activation::Second, window, cx);
     }
 
     /// `workbench.action.quickOpenLeastRecentlyUsedEditorInGroup`: Ctrl+Shift+Tab.
     pub fn quick_open_least_recent_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editors = self.editors_by_use(self.editors.active_group);
-        let active = editors.len().saturating_sub(1);
-        self.open_editor_picker(editors, false, active, true, window, cx);
+        self.open_editors_access("edt active ", true, Activation::Last, window, cx);
+    }
+
+    /// `workbench.action.quickOpenPreviousRecentlyUsedEditor`.
+    pub fn quick_open_previous_editor_anywhere(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_editors_access("edt mru ", true, Activation::First, window, cx);
     }
 
     /// `workbench.action.showAllEditors`: the editors of every group, in their order.
     pub fn show_all_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editors = self.all_editors();
-        let separators = self.editors.groups.len() > 1;
-        self.open_editor_picker(editors, separators, 0, false, window, cx);
+        self.quick_access("edt ", window, cx);
+    }
+
+    /// `workbench.action.showEditorsInActiveGroup`.
+    pub fn show_editors_in_active_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_access("edt active ", window, cx);
+    }
+
+    /// `workbench.action.showAllEditorsByMostRecentlyUsed`.
+    pub fn show_all_editors_by_use(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_access("edt mru ", window, cx);
+    }
+
+    /// `EditorsObserver`'s order: every editor, the last active first. Editors never active
+    /// since they opened follow, group by group by recent use.
+    fn all_editors_by_use(&self) -> Vec<(GroupId, DocId)> {
+        let open = |(group, doc): &(GroupId, DocId)| {
+            self.editors
+                .group(*group)
+                .is_some_and(|state| state.model.contains(doc))
+        };
+        let mut editors: Vec<(GroupId, DocId)> =
+            self.editor_mru.iter().copied().filter(open).collect();
+        for group in self.editors.mru.clone() {
+            for editor in self.editors_by_use(group) {
+                if !editors.contains(&editor) {
+                    editors.push(editor);
+                }
+            }
+        }
+        editors
     }
 
     /// Every tab, group by group in the grid's order.
@@ -393,6 +482,62 @@ impl Shell {
     ) {
         self.close_quick_pick(false, window, cx);
         self.activate_editor_in(group, doc, true, window, cx);
+    }
+
+    /// Right at the end of the box: the editor shows and the picker stays, with the keyboard
+    /// (`preserveFocus: event.inBackground`).
+    pub(crate) fn editor_picked_in_background(
+        &mut self,
+        (group, doc): (GroupId, DocId),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate_editor_in(group, doc, false, window, cx);
+    }
+
+    /// The close button of a row: the editor closes, as its tab's would, and its row goes once
+    /// it has.
+    pub(crate) fn editor_row_closed(
+        &mut self,
+        (group, doc): (GroupId, DocId),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_editors(group, vec![doc], window, cx);
+    }
+
+    /// The rows of editors no longer open go from an editor picker.
+    pub(crate) fn refresh_editor_picker(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = &mut self.quick_input else {
+            return;
+        };
+        let Purpose::QuickAccess(access) = &input.purpose else {
+            return;
+        };
+        let open: Vec<bool> = access
+            .editors
+            .iter()
+            .map(|(group, doc)| {
+                self.editors
+                    .group(*group)
+                    .is_some_and(|state| state.model.contains(doc))
+            })
+            .collect();
+        if open.iter().all(|open| *open) {
+            return;
+        }
+        let pick = input.pick.clone();
+        let kept: Vec<(GroupId, DocId)> = access
+            .editors
+            .iter()
+            .zip(&open)
+            .filter(|(_, open)| **open)
+            .map(|(editor, _)| *editor)
+            .collect();
+        pick.update(cx, |pick, cx| pick.keep_items(&open, cx));
+        if let Purpose::QuickAccess(access) = &mut input.purpose {
+            access.editors = kept;
+        }
     }
 
     /// `workbench.action.nextEditor` and `previousEditor`: across the groups, round the ends.

@@ -369,6 +369,22 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::show_all_editors),
     ),
     (
+        "workbench.action.showEditorsInActiveGroup",
+        Command::Window(Shell::show_editors_in_active_group),
+    ),
+    (
+        "workbench.action.showAllEditorsByMostRecentlyUsed",
+        Command::Window(Shell::show_all_editors_by_use),
+    ),
+    (
+        "workbench.action.quickOpenPreviousRecentlyUsedEditor",
+        Command::Window(Shell::quick_open_previous_editor_anywhere),
+    ),
+    (
+        "workbench.action.openView",
+        Command::Window(Shell::open_view),
+    ),
+    (
         "workbench.action.nextEditor",
         Command::Window(Shell::next_editor),
     ),
@@ -695,10 +711,34 @@ const COMMANDS: &[(&str, Command)] = &[
         "changeEditorIndentation",
         Command::Window(Shell::change_indentation),
     ),
+    // `go_to_file.rs`.
+    (
+        "workbench.action.quickOpen",
+        Command::Window(Shell::quick_open),
+    ),
     // `goto_line.rs`.
     (
         "workbench.action.gotoLine",
         Command::Window(Shell::go_to_line),
+    ),
+    // `command_palette.rs`.
+    (
+        "workbench.action.showCommands",
+        Command::Window(Shell::show_commands),
+    ),
+    (
+        "workbench.action.clearCommandHistory",
+        Command::Window(Shell::clear_command_history),
+    ),
+    // `open_recent.rs`.
+    (
+        "workbench.action.openRecent",
+        Command::Window(Shell::open_recent),
+    ),
+    // `go_to_symbol.rs`.
+    (
+        "workbench.action.gotoSymbol",
+        Command::Window(Shell::go_to_symbol),
     ),
 ];
 
