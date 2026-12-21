@@ -259,6 +259,19 @@ pub struct SearchSummary {
     pub matches: usize,
 }
 
+/// `text` without `prefix`, their characters compared by their lowercase forms. Compared a
+/// character at a time, since a lowercase form can take more bytes than the character ('İ').
+fn strip_prefix_ignoring_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let mut rest = text.chars();
+    for expected in prefix.chars() {
+        let found = rest.next()?;
+        if !found.to_lowercase().eq(expected.to_lowercase()) {
+            return None;
+        }
+    }
+    Some(rest.as_str())
+}
+
 /// Which files the includes and excludes let through, relative to the folder searched.
 struct Filter {
     folder: Option<PathBuf>,
@@ -306,15 +319,13 @@ impl Filter {
     /// The path below `base`, `/` between its parts.
     fn relative(&self, base: &Path, path: &Path) -> Option<String> {
         if self.ignore_case {
-            let base = base.to_string_lossy().to_lowercase().replace('\\', "/");
+            let base = base.to_string_lossy().replace('\\', "/");
             let full = path.to_string_lossy().replace('\\', "/");
-            let lower = full.to_lowercase();
-            let rest = lower.strip_prefix(base.trim_end_matches('/'))?;
+            let rest = strip_prefix_ignoring_case(&full, base.trim_end_matches('/'))?;
             if !(rest.is_empty() || rest.starts_with('/')) {
                 return None;
             }
-            let at = full.len() - rest.len();
-            Some(full[at..].trim_start_matches('/').to_owned())
+            Some(rest.trim_start_matches('/').to_owned())
         } else {
             let rest = path.strip_prefix(base).ok()?;
             Some(rest.to_string_lossy().replace('\\', "/"))
@@ -409,6 +420,8 @@ pub fn search_text(
             options.use_global_ignore_files = false;
             options.use_parent_ignore_files = false;
         }
+        // A file below two of the folders to include is walked by both: search it once.
+        let walked = (filter.roots.len() > 1).then(|| Mutex::new(HashSet::new()));
         for (root, _) in &filter.roots {
             if !state.running() {
                 break;
@@ -429,7 +442,13 @@ pub fn search_text(
                         state.stop.store(true, Ordering::Relaxed);
                         return;
                     }
-                    if skip.contains(&key(path)) || !filter.allows(path) {
+                    let path_key = key(path);
+                    if skip.contains(&path_key) || !filter.allows(path) {
+                        return;
+                    }
+                    if let Some(walked) = &walked
+                        && !walked.lock().unwrap().insert(path_key)
+                    {
                         return;
                     }
                     state.search_file(path);
@@ -920,6 +939,44 @@ mod tests {
         search.includes = parse_search_paths("./src", Some(dir.path()), None);
         search.excludes = parse_search_paths("./src/deep", Some(dir.path()), None);
         assert_eq!(names(&run(&search, &[]).0), ["src/a.rs", "src/b.ts"]);
+    }
+
+    #[test]
+    fn a_file_below_two_folders_to_include_is_searched_once() {
+        let dir = folder(&[("src/a.rs", "foo"), ("src/deep/c.rs", "foo")]);
+        let mut search = search_in(dir.path(), "foo");
+        // "./src" is a glob below the folder, the other a folder of its own: both walk c.rs.
+        let deep = dir.path().join("src/deep");
+        let text = format!("./src, {}", deep.display());
+        search.includes = parse_search_paths(&text, Some(dir.path()), None);
+        assert_eq!(search.includes.search_paths.len(), 2);
+        let (found, summary) = run(&search, &[]);
+        assert_eq!(names(&found), ["src/a.rs", "src/deep/c.rs"]);
+        assert_eq!(summary.matches, 2);
+    }
+
+    #[test]
+    fn a_path_whose_lowercase_is_longer_is_below_its_folder_when_case_is_ignored() {
+        let mut search = search_in(Path::new("C:/proj"), "foo");
+        search.files.ignore_case = true;
+        let filter = Filter::new(&search);
+        // 'İ' is two bytes, its lowercase three.
+        assert_eq!(
+            filter.relative(Path::new("C:/PROJ"), Path::new("C:/proj/İnfo/a.txt")),
+            Some("İnfo/a.txt".to_owned())
+        );
+        assert_eq!(
+            filter.relative(Path::new("C:/İnfo"), Path::new("C:/info/a.txt")),
+            None
+        );
+        assert_eq!(
+            filter.relative(Path::new("C:/İnfo"), Path::new("C:/İNFO/Ⱥ/b.txt")),
+            Some("Ⱥ/b.txt".to_owned())
+        );
+        assert_eq!(
+            filter.relative(Path::new("C:/proj"), Path::new("C:/project/a.txt")),
+            None
+        );
     }
 
     #[test]
