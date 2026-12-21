@@ -116,6 +116,29 @@ mod tests {
     use crate::StateStore;
 
     #[test]
+    fn the_search_view_reads_back_and_starts_with_the_excludes_on() {
+        let state = WorkspaceState {
+            search: SearchState {
+                query: "needle".into(),
+                regex: true,
+                history: SearchHistory {
+                    search: vec!["a".into(), "needle".into()],
+                    ..SearchHistory::default()
+                },
+                ..SearchState::default()
+            },
+            ..WorkspaceState::default()
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        assert_eq!(
+            serde_json::from_str::<WorkspaceState>(&json).unwrap(),
+            state
+        );
+        let old: WorkspaceState = serde_json::from_str(r#"{ "scroll_top": 1.0 }"#).unwrap();
+        assert!(old.search.use_excludes);
+    }
+
+    #[test]
     fn the_id_is_vscodes_md5_of_the_path_and_the_birth_time() {
         // `createHash('md5').update('d:\\dev\\xscode').update('1734567890123')`.
         let id = WorkspaceId::for_folder_path(r"d:\dev\xscode", Some(1_734_567_890_123));
@@ -173,6 +196,7 @@ mod tests {
                 preserve_case: true,
             },
             editors: None,
+            search: SearchState::default(),
         };
         store.save_workspace(&a, &state).unwrap();
         assert_eq!(store.load_workspace(&a).unwrap(), state);

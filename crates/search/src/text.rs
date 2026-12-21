@@ -970,6 +970,17 @@ mod tests {
         assert_eq!(total, 4);
         assert!(summary.limit_hit);
         assert_eq!(summary.matches, 4);
+        // A file that fills the limit exactly does not hit it; the next file with a match does.
+        search.max_results = Some(3);
+        let (found, summary) = run(&search, &[]);
+        assert_eq!(
+            found
+                .iter()
+                .map(|(_, result)| result.count())
+                .sum::<usize>(),
+            3
+        );
+        assert!(summary.limit_hit);
         search.max_results = Some(6);
         let (_, summary) = run(&search, &[]);
         assert!(!summary.limit_hit);

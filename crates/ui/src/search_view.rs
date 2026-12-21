@@ -9,9 +9,11 @@
 // Running the search adds to the histories and keeps them, from the next task on.
 #[allow(dead_code)]
 pub mod history;
+pub mod message;
 // The view shows the results from the results tree on; until then they are only tested.
 #[allow(dead_code)]
 pub mod results;
+mod run;
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
@@ -1118,16 +1120,11 @@ mod tests {
         cx.simulate_modifiers_change(Modifiers::none());
         cx.run_until_parked();
         assert!(view(&shell, cx, |view, _, _| view.preserve_case));
-        use SearchViewEvent::{QueryChanged, ReplaceChanged};
+        // The toggles search again at once.
+        use SearchViewEvent::{ReplaceChanged, Submit};
         assert_eq!(
             seen.borrow()[3..],
-            [
-                QueryChanged,
-                QueryChanged,
-                QueryChanged,
-                QueryChanged,
-                ReplaceChanged
-            ]
+            [Submit, Submit, Submit, Submit, ReplaceChanged]
         );
     }
 
