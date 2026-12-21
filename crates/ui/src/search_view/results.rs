@@ -250,6 +250,13 @@ pub struct Row {
     pub collapsed: bool,
 }
 
+/// A match's id, never given before in this run of the app: a replace that ends after the next
+/// search began removes its matches by id, and must not remove the next search's.
+fn next_match_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The results of a search.
 #[derive(Debug, Clone, Default)]
 pub struct SearchResults {
@@ -257,7 +264,6 @@ pub struct SearchResults {
     pub folder: Option<PathBuf>,
     files: Vec<FileMatches>,
     by_path: HashMap<PathBuf, usize>,
-    next_id: u64,
     /// Each file's names below the folder, or from the root for a file outside it, and whether
     /// it is inside.
     parts: Vec<(bool, Vec<String>)>,
@@ -311,9 +317,8 @@ impl SearchResults {
                 .map(|line| line.trim_end_matches('\r').to_owned())
                 .collect();
             for location in &found.ranges {
-                self.next_id += 1;
                 matches.push(ResultMatch::new(
-                    self.next_id,
+                    next_match_id(),
                     lines.clone(),
                     location.preview,
                     location.source,
@@ -897,6 +902,29 @@ mod tests {
                 SearchSortOrder::Type
             ),
             Ordering::Less
+        );
+    }
+
+    #[test]
+    fn a_new_search_gives_its_matches_ids_no_earlier_search_gave() {
+        // A replace that ends after the next search began removes its matches by id: it must not
+        // remove the next search's.
+        let ids = || {
+            let mut results = SearchResults::default();
+            results.add(raw(
+                "/a",
+                vec![found("x x", &[one_line(0, 0, 1), one_line(0, 2, 3)])],
+            ));
+            let file = results.file(Path::new("/a")).unwrap();
+            file.matches
+                .iter()
+                .map(|found| found.id)
+                .collect::<Vec<_>>()
+        };
+        let (first, second) = (ids(), ids());
+        assert!(
+            first.iter().all(|id| !second.contains(id)),
+            "{first:?} {second:?}"
         );
     }
 
