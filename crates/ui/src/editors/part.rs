@@ -677,6 +677,11 @@ impl Shell {
     /// follow.
     pub(crate) fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.record_navigation(cx);
+        if let Some(doc) = self.editors.active_editor() {
+            let active = (self.editors.active_group, doc);
+            self.editor_mru.retain(|editor| *editor != active);
+            self.editor_mru.insert(0, active);
+        }
         if let Some(path) = self.active_doc().and_then(|doc| doc.path.clone()) {
             self.remember_file(&path);
         }

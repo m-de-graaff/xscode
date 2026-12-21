@@ -36,6 +36,8 @@ pub struct Access {
     pub key_context: Vec<KeyContext>,
     /// The command palette's command of each row.
     pub commands: Vec<&'static str>,
+    /// An editor provider's group and editor of each row.
+    pub editors: Vec<(GroupId, DocId)>,
 }
 
 /// What the open pick is for.
@@ -56,8 +58,6 @@ pub enum Purpose {
         reopen: bool,
         keys: Vec<&'static str>,
     },
-    /// An editor picker, and the group and editor of each row.
-    Editors(Vec<(GroupId, DocId)>),
 }
 
 pub struct QuickInput {
@@ -137,12 +137,27 @@ impl Shell {
                             self.command_accepted(index, window, cx);
                         }
                     }
+                    Some(provider) if provider.lists_editors() => {
+                        if let Some(editor) = index.and_then(|index| access.editors.get(index)) {
+                            let editor = *editor;
+                            if accept.background {
+                                self.editor_picked_in_background(editor, window, cx);
+                            } else {
+                                self.editor_picked(editor, window, cx);
+                            }
+                        }
+                    }
+                    Some(Provider::Views) => {
+                        if let Some(index) = index {
+                            self.view_accepted(index, window, cx);
+                        }
+                    }
                     Some(Provider::Help) => {
                         if let Some(row) = index.and_then(|index| help_rows().get(index).cloned()) {
                             self.quick_access(row.prefix, window, cx);
                         }
                     }
-                    None => {}
+                    _ => {}
                 }
             }
             (
@@ -151,15 +166,6 @@ impl Shell {
             ) => {
                 let index = *index;
                 self.encoding_pick_accepted(index, window, cx);
-            }
-            (QuickEvent::Accepted(Some(index), accept), Purpose::Editors(editors)) => {
-                if let Some(editor) = editors.get(*index).copied() {
-                    if accept.background {
-                        self.editor_picked_in_background(editor, window, cx);
-                    } else {
-                        self.editor_picked(editor, window, cx);
-                    }
-                }
             }
             (QuickEvent::Button(item, button), Purpose::QuickAccess(access))
                 if access.provider == Some(Provider::Files) =>
@@ -185,8 +191,10 @@ impl Shell {
                 let item = *item;
                 self.preview_symbol(item, cx);
             }
-            (QuickEvent::Button(item, _), Purpose::Editors(editors)) => {
-                if let Some(editor) = editors.get(*item).copied() {
+            (QuickEvent::Button(item, _), Purpose::QuickAccess(access))
+                if access.provider.is_some_and(Provider::lists_editors) =>
+            {
+                if let Some(editor) = access.editors.get(*item).copied() {
                     self.editor_row_closed(editor, window, cx);
                 }
             }
@@ -311,6 +319,7 @@ impl Shell {
                 pick.set_placeholder(registration.map_or("", |r| r.placeholder), cx);
                 pick.set_filter_prefix(registration.map_or("", |r| r.prefix), cx);
                 pick.set_filtering(registration.is_none_or(|r| r.filters), cx);
+                pick.set_match_description(false, cx);
                 pick.set_context_keys(registration.map_or(&[], |r| r.context_keys), cx);
                 pick.set_busy(false, cx);
                 pick.set_items(Vec::new(), cx);
@@ -332,6 +341,9 @@ impl Shell {
             if provider == Some(Provider::Symbols) {
                 self.go_to_symbol_opened(cx);
             }
+            if let Some(provider) = provider.filter(|provider| provider.lists_editors()) {
+                self.fill_editor_rows(provider, cx);
+            }
         }
         let rest = registration.map_or(text, |r| &text[r.prefix.len()..]);
         match provider {
@@ -339,6 +351,7 @@ impl Shell {
             Some(Provider::Line) => self.go_to_line_changed(rest, cx),
             Some(Provider::Symbols) => self.go_to_symbol_changed(rest, false, cx),
             Some(Provider::Commands) => self.commands_changed(rest, cx),
+            Some(Provider::Views) => self.views_changed(rest, cx),
             Some(Provider::Help) => {
                 // `?:` is `:`: typing a provider's prefix after `?` goes to it.
                 if let Some(other) = provider_for(rest)
@@ -348,7 +361,7 @@ impl Shell {
                     self.quick_access(other.prefix, window, cx);
                 }
             }
-            None => {}
+            _ => {}
         }
     }
 

@@ -142,6 +142,12 @@ impl Explorer {
 
     /// `workbench.files.action.focusOpenEditorsView`: shows the view, open, with the keyboard
     /// on the active editor's row.
+    /// Whether the Open Editors view has the keyboard.
+    #[cfg(test)]
+    pub(crate) fn open_editors_focused(&self, window: &Window) -> bool {
+        self.open_editors.focus.is_focused(window)
+    }
+
     pub fn show_open_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let editors = &mut self.open_editors;
         editors.shown = true;

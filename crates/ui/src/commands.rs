@@ -369,6 +369,22 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::show_all_editors),
     ),
     (
+        "workbench.action.showEditorsInActiveGroup",
+        Command::Window(Shell::show_editors_in_active_group),
+    ),
+    (
+        "workbench.action.showAllEditorsByMostRecentlyUsed",
+        Command::Window(Shell::show_all_editors_by_use),
+    ),
+    (
+        "workbench.action.quickOpenPreviousRecentlyUsedEditor",
+        Command::Window(Shell::quick_open_previous_editor_anywhere),
+    ),
+    (
+        "workbench.action.openView",
+        Command::Window(Shell::open_view),
+    ),
+    (
         "workbench.action.nextEditor",
         Command::Window(Shell::next_editor),
     ),

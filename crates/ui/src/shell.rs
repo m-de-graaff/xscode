@@ -16,7 +16,7 @@ use crate::active_theme;
 use crate::activity_bar::{self, ActivityItem};
 use crate::context_menu::ContextMenu;
 use crate::editors::group_model::ModelOptions;
-use crate::editors::part::{DocId, EditorPart};
+use crate::editors::part::{DocId, EditorPart, GroupId};
 use crate::explorer::{Explorer, ExplorerEvent};
 use crate::files::Document;
 use crate::go_to_file::FileSearch;
@@ -89,6 +89,8 @@ pub struct Shell {
     pub command_history: CommandHistory,
     /// The text after `>`, for `workbench.commandPalette.preserveInput`.
     pub last_command_palette: String,
+    /// The editors that were active, the last first, as VS Code's `EditorsObserver` keeps them.
+    pub editor_mru: Vec<(GroupId, DocId)>,
     /// Has the focus when no editor is open, so that keys work.
     pub focus: FocusHandle,
     /// The workspace folder, in the side bar.
@@ -247,6 +249,7 @@ impl Shell {
             last_quick_open: String::new(),
             command_history,
             last_command_palette: String::new(),
+            editor_mru: Vec::new(),
             focus,
         }
     }

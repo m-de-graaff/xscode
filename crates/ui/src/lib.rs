@@ -39,6 +39,7 @@ mod tab_bar;
 mod text_field;
 mod title_bar;
 mod user_files;
+mod view_quick_access;
 mod window_icon;
 mod window_state;
 mod workbench_layout;

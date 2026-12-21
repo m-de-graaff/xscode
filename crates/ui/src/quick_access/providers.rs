@@ -17,6 +17,24 @@ pub enum Provider {
     Symbols,
     /// `>`: the command palette.
     Commands,
+    /// `edt active `: the editors of the active group, by most recent use.
+    ActiveGroupEditors,
+    /// `edt `: every editor, group by group.
+    AllEditors,
+    /// `edt mru `: every editor, by most recent use.
+    AllEditorsByUse,
+    /// `view `: the views.
+    Views,
+}
+
+impl Provider {
+    /// Whether it lists the open editors.
+    pub fn lists_editors(self) -> bool {
+        matches!(
+            self,
+            Provider::ActiveGroupEditors | Provider::AllEditors | Provider::AllEditorsByUse
+        )
+    }
 }
 
 /// A line of the help provider.
@@ -112,6 +130,54 @@ pub const PROVIDERS: &[Registration] = &[
         filters: false,
         context_keys: &["inQuickOpen", "inCommandsPicker"],
     },
+    Registration {
+        provider: Provider::ActiveGroupEditors,
+        prefix: "edt active ",
+        placeholder: "Type the name of an editor to open it.",
+        help: &[HelpEntry {
+            prefix: None,
+            description: "Show Editors in Active Group by Most Recently Used",
+            command: Some("workbench.action.showEditorsInActiveGroup"),
+        }],
+        filters: true,
+        context_keys: &["inQuickOpen"],
+    },
+    Registration {
+        provider: Provider::AllEditors,
+        prefix: "edt ",
+        placeholder: "Type the name of an editor to open it.",
+        help: &[HelpEntry {
+            prefix: None,
+            description: "Show All Opened Editors By Appearance",
+            command: Some("workbench.action.showAllEditors"),
+        }],
+        filters: true,
+        context_keys: &["inQuickOpen"],
+    },
+    Registration {
+        provider: Provider::AllEditorsByUse,
+        prefix: "edt mru ",
+        placeholder: "Type the name of an editor to open it.",
+        help: &[HelpEntry {
+            prefix: None,
+            description: "Show All Opened Editors By Most Recently Used",
+            command: Some("workbench.action.showAllEditorsByMostRecentlyUsed"),
+        }],
+        filters: true,
+        context_keys: &["inQuickOpen"],
+    },
+    Registration {
+        provider: Provider::Views,
+        prefix: "view ",
+        placeholder: "Type the name of a view, output channel or terminal to open.",
+        help: &[HelpEntry {
+            prefix: None,
+            description: "Open View",
+            command: Some("workbench.action.openView"),
+        }],
+        filters: false,
+        context_keys: &["inQuickOpen"],
+    },
 ];
 
 /// `getQuickAccessProvider`: the provider for the text in the box.
@@ -180,6 +246,11 @@ mod tests {
         assert_eq!(provider("?:"), Some(Provider::Help));
         assert_eq!(provider(":12"), Some(Provider::Line));
         assert_eq!(provider("@:"), Some(Provider::Symbols));
+        assert_eq!(provider("edt a"), Some(Provider::AllEditors));
+        assert_eq!(provider("edt active a"), Some(Provider::ActiveGroupEditors));
+        assert_eq!(provider("edt mru "), Some(Provider::AllEditorsByUse));
+        assert_eq!(provider("edt"), Some(Provider::Files));
+        assert_eq!(provider("view "), Some(Provider::Views));
         assert_eq!(provider(""), Some(Provider::Files));
         assert_eq!(provider("main.rs:12"), Some(Provider::Files));
     }
