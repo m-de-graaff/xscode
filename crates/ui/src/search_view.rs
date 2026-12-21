@@ -7,6 +7,8 @@
 //! in, the replace input 6 px below the search input. Its results are [`results::SearchResults`].
 
 pub mod history;
+#[cfg(test)]
+mod large_search;
 pub mod list;
 pub mod message;
 pub mod replace;
