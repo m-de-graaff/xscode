@@ -96,7 +96,7 @@ impl Shell {
 
     /// The texts of the open editors, searched in place of their files: untitled ones under
     /// their names.
-    fn open_texts(&self, cx: &Context<Self>) -> Vec<OpenText> {
+    pub(crate) fn open_texts(&self, cx: &Context<Self>) -> Vec<OpenText> {
         self.documents
             .iter()
             // A Search editor's results are not searched.

@@ -697,6 +697,12 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::Always,
     },
     PaletteCommand {
+        id: "workbench.action.quickTextSearch",
+        category: Some("Search"),
+        title: "Quick Search",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
         id: "workbench.action.replaceInFiles",
         category: Some("Search"),
         title: "Replace in Files",

@@ -878,6 +878,11 @@ const COMMANDS: &[(&str, Command)] = &[
         "workbench.action.quickOpen",
         Command::Window(Shell::quick_open),
     ),
+    // `quick_text_search.rs`.
+    (
+        "workbench.action.quickTextSearch",
+        Command::Window(Shell::quick_text_search),
+    ),
     // `goto_line.rs`.
     (
         "workbench.action.gotoLine",

@@ -25,6 +25,8 @@ pub enum Provider {
     AllEditorsByUse,
     /// `view `: the views.
     Views,
+    /// `%`: text in the folder's files.
+    TextSearch,
 }
 
 impl Provider {
@@ -177,6 +179,18 @@ pub const PROVIDERS: &[Registration] = &[
         }],
         filters: false,
         context_keys: &["inQuickOpen"],
+    },
+    Registration {
+        provider: Provider::TextSearch,
+        prefix: "%",
+        placeholder: "Search for text in your workspace files.",
+        help: &[HelpEntry {
+            prefix: None,
+            description: "Search for Text",
+            command: Some("workbench.action.quickTextSearch"),
+        }],
+        filters: false,
+        context_keys: &["inQuickOpen", "inTextSearchPicker"],
     },
 ];
 
