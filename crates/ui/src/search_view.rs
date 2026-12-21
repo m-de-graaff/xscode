@@ -6,21 +6,28 @@
 //! and below, the button that shows the replace input 16 px wide at the left, the inputs 18 px
 //! in, the replace input 6 px below the search input. Its results are [`results::SearchResults`].
 
+// Running the search adds to the histories and keeps them, from the next task on.
+#[allow(dead_code)]
 pub mod history;
 // The view shows the results from the results tree on; until then they are only tested.
 #[allow(dead_code)]
 pub mod results;
 
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rgba, svg,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyContext, ParentElement, Render, Stateful,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rgba, svg,
 };
+use search::TextQuery;
 use state::SideBarView;
 
 use crate::active_theme;
+use crate::colors::Colors;
+use crate::find_widget::{self, Icon};
 use crate::icons;
 use crate::shell::Shell;
-use crate::text_field::TextField;
+use crate::text_field::{FieldEvent, TextField};
+use history::InputHistory;
 
 const TITLE_HEIGHT: f32 = 35.0;
 const TITLE_PADDING: f32 = 20.0;
@@ -34,7 +41,50 @@ const TOGGLE_REPLACE_WIDTH: f32 = 16.0;
 const INPUT_LEFT: f32 = 18.0;
 const INPUT_HEIGHT: f32 = 26.0;
 const REPLACE_GAP: f32 = 6.0;
-const CHEVRON_SIZE: f32 = 16.0;
+const ICON_SIZE: f32 = 16.0;
+/// `.monaco-custom-toggle`, 2 px apart.
+const TOGGLE_SIZE: f32 = 20.0;
+const TOGGLE_GAP: f32 = 2.0;
+/// The Replace All button, 4 px right of the replace input (`.replace-container .monaco-action-bar`).
+const ACTION_GAP: f32 = 4.0;
+const ACTION_HEIGHT: f32 = 25.0;
+/// `.query-details`: at least a line high, the `...` button 25 by 16 px, 2 px past the right.
+const DETAILS_MIN_HEIGHT: f32 = 13.0;
+const MORE_WIDTH: f32 = 25.0;
+const MORE_HEIGHT: f32 = 16.0;
+const MORE_RIGHT: f32 = -2.0;
+/// The files to include and exclude: 25 px inputs under 11 px labels with 4 px above.
+const PATTERN_HEIGHT: f32 = 25.0;
+const LABEL_PADDING: f32 = 4.0;
+
+/// What the view tells the window: the query changed (Search on type), the replace text changed
+/// (the previews), Replace All was clicked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchViewEvent {
+    QueryChanged,
+    ReplaceChanged,
+    ReplaceAll,
+}
+
+/// The toggles of the search and replace inputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchToggle {
+    MatchCase,
+    WholeWord,
+    Regex,
+    PreserveCase,
+    OnlyOpenEditors,
+    UseExcludes,
+}
+
+/// Which input has the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchInput {
+    Query,
+    Replace,
+    Includes,
+    Excludes,
+}
 
 /// The Search view.
 pub struct SearchView {
@@ -42,28 +92,126 @@ pub struct SearchView {
     /// The search input, and the replace input below it.
     pub query: Entity<TextField>,
     pub replace: Entity<TextField>,
+    /// `files to include` and `files to exclude`.
+    pub includes: Entity<TextField>,
+    pub excludes: Entity<TextField>,
     /// The replace input shows.
     pub replace_shown: bool,
+    /// The files to include and exclude show (`...`).
+    pub details_shown: bool,
+    pub match_case: bool,
+    pub whole_word: bool,
     /// The search input is a regular expression: text put in it from the editor is escaped.
     pub is_regex: bool,
+    pub preserve_case: bool,
+    /// `Search only in Open Editors` and `Use Exclude Settings and Ignore Files`.
+    pub only_open_editors: bool,
+    pub use_excludes: bool,
+    /// There are results to replace: Replace All is enabled.
+    pub has_results: bool,
+    /// What was typed in each input before, for Up and Down.
+    pub query_history: InputHistory,
+    pub replace_history: InputHistory,
+    pub include_history: InputHistory,
+    pub exclude_history: InputHistory,
 }
+
+impl EventEmitter<SearchViewEvent> for SearchView {}
 
 impl SearchView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let query = cx.new(|cx| TextField::new("Search", "searchInputBoxFocus", cx));
-        let replace = cx.new(|cx| TextField::new("Replace", "replaceInputBoxFocus", cx));
+        let field = |cx: &mut Context<Self>, placeholder: &str, context, event| {
+            let field = cx.new(|cx| TextField::new(placeholder, context, cx));
+            cx.subscribe(&field, move |_, _, change: &FieldEvent, cx| {
+                if matches!(change, FieldEvent::Changed) {
+                    cx.emit(event);
+                }
+            })
+            .detach();
+            field
+        };
+        let query = field(
+            cx,
+            "Search",
+            "searchInputBoxFocus",
+            SearchViewEvent::QueryChanged,
+        );
+        let replace = field(
+            cx,
+            "Replace",
+            "replaceInputBoxFocus",
+            SearchViewEvent::ReplaceChanged,
+        );
+        let includes = field(
+            cx,
+            "e.g. *.ts, src/**/include",
+            "patternIncludesInputBoxFocus",
+            SearchViewEvent::QueryChanged,
+        );
+        let excludes = field(
+            cx,
+            "e.g. *.ts, src/**/exclude",
+            "patternExclusionsInputBoxFocus",
+            SearchViewEvent::QueryChanged,
+        );
         Self {
             focus: cx.focus_handle(),
             query,
             replace,
+            includes,
+            excludes,
             replace_shown: false,
+            details_shown: false,
+            match_case: false,
+            whole_word: false,
             is_regex: false,
+            preserve_case: false,
+            only_open_editors: false,
+            use_excludes: true,
+            has_results: false,
+            query_history: InputHistory::default(),
+            replace_history: InputHistory::default(),
+            include_history: InputHistory::default(),
+            exclude_history: InputHistory::default(),
         }
     }
 
     /// `searchWidget.toggleReplace(show)`: shows or hides the replace input, or switches it.
     pub fn toggle_replace(&mut self, show: Option<bool>, cx: &mut Context<Self>) {
         self.replace_shown = show.unwrap_or(!self.replace_shown);
+        cx.notify();
+    }
+
+    #[allow(dead_code)]
+    /// `setReplaceAllActionState`: Replace All is enabled while there are results.
+    pub fn set_has_results(&mut self, has_results: bool, cx: &mut Context<Self>) {
+        self.has_results = has_results;
+        cx.notify();
+    }
+
+    /// `toggleQueryDetails`: shows or hides the files to include and exclude, or switches them.
+    pub fn toggle_query_details(&mut self, show: Option<bool>, cx: &mut Context<Self>) {
+        self.details_shown = show.unwrap_or(!self.details_shown);
+        cx.notify();
+    }
+
+    /// Alt+C, Alt+W, Alt+R, Alt+P and the two toggles of the files: each changes the query but
+    /// Preserve Case, which changes the replacements.
+    pub fn toggle(&mut self, toggle: SearchToggle, cx: &mut Context<Self>) {
+        let flag = match toggle {
+            SearchToggle::MatchCase => &mut self.match_case,
+            SearchToggle::WholeWord => &mut self.whole_word,
+            SearchToggle::Regex => &mut self.is_regex,
+            SearchToggle::PreserveCase => &mut self.preserve_case,
+            SearchToggle::OnlyOpenEditors => &mut self.only_open_editors,
+            SearchToggle::UseExcludes => &mut self.use_excludes,
+        };
+        *flag = !*flag;
+        cx.emit(if toggle == SearchToggle::PreserveCase {
+            SearchViewEvent::ReplaceChanged
+        } else {
+            SearchViewEvent::QueryChanged
+        });
         cx.notify();
     }
 
@@ -74,7 +222,134 @@ impl SearchView {
         } else {
             text.to_owned()
         };
-        self.query.update(cx, |field, cx| field.set_text(&text, cx));
+        self.set_input(SearchInput::Query, &text, cx);
+    }
+
+    // Running the search uses these two, from the next task on.
+    #[allow(dead_code)]
+    /// The query of the search input and its toggles: `search.smartCase` makes a query in lower
+    /// case match any case.
+    pub fn text_query(&self, smart_case: bool, cx: &App) -> TextQuery {
+        TextQuery::new(
+            &self.query.read(cx).text(),
+            self.is_regex,
+            self.match_case,
+            self.whole_word,
+            smart_case,
+        )
+    }
+
+    fn field(&self, input: SearchInput) -> &Entity<TextField> {
+        match input {
+            SearchInput::Query => &self.query,
+            SearchInput::Replace => &self.replace,
+            SearchInput::Includes => &self.includes,
+            SearchInput::Excludes => &self.excludes,
+        }
+    }
+
+    /// Text put in an input: what typing there would tell the window, with the cursor at its end.
+    pub fn set_input(&mut self, input: SearchInput, text: &str, cx: &mut Context<Self>) {
+        let field = self.field(input).clone();
+        if field.read(cx).text() == text {
+            return;
+        }
+        field.update(cx, |field, cx| {
+            field.set_text(text, cx);
+            let end = text.chars().count();
+            field.select_chars(end..end, cx);
+        });
+        cx.emit(if input == SearchInput::Replace {
+            SearchViewEvent::ReplaceChanged
+        } else {
+            SearchViewEvent::QueryChanged
+        });
+    }
+
+    /// The input with the keyboard.
+    pub fn focused_input(&self, window: &Window, cx: &App) -> Option<SearchInput> {
+        [
+            SearchInput::Query,
+            SearchInput::Replace,
+            SearchInput::Includes,
+            SearchInput::Excludes,
+        ]
+        .into_iter()
+        .find(|input| self.field(*input).read(cx).is_focused(window))
+    }
+
+    /// The inputs that show, in order.
+    fn shown_inputs(&self) -> Vec<SearchInput> {
+        let mut inputs = vec![SearchInput::Query];
+        if self.replace_shown {
+            inputs.push(SearchInput::Replace);
+        }
+        if self.details_shown {
+            inputs.extend([SearchInput::Includes, SearchInput::Excludes]);
+        }
+        inputs
+    }
+
+    /// `search.focus.nextInputBox` and `previousInputBox` (Ctrl+Down, Ctrl+Up): the keyboard
+    /// goes to the next input that shows, or the one before. Returns whether it moved.
+    pub fn focus_next_input(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(input) = self.focused_input(window, cx) else {
+            return false;
+        };
+        let inputs = self.shown_inputs();
+        let Some(at) = inputs.iter().position(|shown| *shown == input) else {
+            return false;
+        };
+        let next = if forward {
+            inputs.get(at + 1)
+        } else {
+            at.checked_sub(1).and_then(|at| inputs.get(at))
+        };
+        let Some(next) = next else {
+            return false;
+        };
+        self.field(*next)
+            .clone()
+            .update(cx, |field, cx| field.focus_and_select(window, cx));
+        true
+    }
+
+    /// `history.showPrevious` and `history.showNext` (Up and Down) in the input with the
+    /// keyboard.
+    pub fn show_history(&mut self, previous: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.focused_input(window, cx) else {
+            return;
+        };
+        let value = self.field(input).read(cx).text();
+        let history = match input {
+            SearchInput::Query => &mut self.query_history,
+            SearchInput::Replace => &mut self.replace_history,
+            SearchInput::Includes => &mut self.include_history,
+            SearchInput::Excludes => &mut self.exclude_history,
+        };
+        let shown = if previous {
+            history.show_previous(&value)
+        } else {
+            Some(history.show_next(&value))
+        };
+        if let Some(text) = shown {
+            self.set_input(input, &text, cx);
+        }
+    }
+
+    #[allow(dead_code)]
+    /// `onSearchSubmit`: a search ran, and its inputs go in their histories.
+    pub fn add_to_history(&mut self, cx: &App) {
+        self.query_history.add(&self.query.read(cx).text(), false);
+        self.include_history
+            .add(&self.includes.read(cx).text(), false);
+        self.exclude_history
+            .add(&self.excludes.read(cx).text(), false);
     }
 
     /// `searchWidget.focus(select, focusReplace)`: the replace input takes the keyboard when it
@@ -92,11 +367,334 @@ impl SearchView {
         };
         field.update(cx, |field, cx| field.focus_and_select(window, cx));
     }
+
+    /// `closeReplaceInFilesWidget` (Escape in the replace input): hides it, and the keyboard
+    /// goes to the search input.
+    pub fn close_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_replace(Some(false), cx);
+        self.focus_input(false, window, cx);
+    }
+
+    fn key_context(&self) -> KeyContext {
+        let mut context = KeyContext::default();
+        context.add("searchViewletFocus");
+        if self.replace_shown {
+            context.add("replaceActive");
+        }
+        context
+    }
 }
 
 impl Focusable for SearchView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// An input with its toggles inside, at the right.
+fn input_box(
+    name: &'static str,
+    field: &Entity<TextField>,
+    height: f32,
+    toggles: Vec<AnyElement>,
+    focused: bool,
+    colors: &Colors,
+) -> Div {
+    let border = if focused {
+        colors.focus_border
+    } else {
+        colors.input_border
+    };
+    div()
+        .debug_selector(move || name.into())
+        .key_context("historyNavigationWidgetFocus")
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(height))
+        .pl(px(4.0))
+        .pr(px(2.0))
+        .rounded(px(2.0))
+        .bg(rgba(colors.input_bg))
+        .border_1()
+        .border_color(rgba(border))
+        .child(field.clone())
+        .children(toggles)
+}
+
+/// A toggle in an input, drawn as the find widget's.
+fn toggle_button(
+    name: &'static str,
+    checked: bool,
+    shape: impl IntoElement,
+    colors: &Colors,
+) -> Stateful<Div> {
+    div()
+        .id(name)
+        .debug_selector(move || name.into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(TOGGLE_SIZE))
+        .ml(px(TOGGLE_GAP))
+        .rounded(px(3.0))
+        .border_1()
+        .border_color(rgba(if checked {
+            colors.option_active_border
+        } else {
+            0
+        }))
+        .when(checked, |toggle| toggle.bg(rgba(colors.option_active_bg)))
+        .hover({
+            let hover = colors.option_hover;
+            move |style| style.bg(rgba(hover))
+        })
+        .child(shape)
+}
+
+fn shape(data: &'static str, color: u32) -> impl IntoElement {
+    svg()
+        .data(data.as_bytes())
+        .size(px(ICON_SIZE))
+        .flex_none()
+        .text_color(rgba(color))
+}
+
+impl SearchView {
+    fn toggle_element(
+        &self,
+        name: &'static str,
+        toggle: SearchToggle,
+        checked: bool,
+        icon: impl IntoElement,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        toggle_button(name, checked, icon, colors)
+            .on_click(cx.listener(move |view, _, _, cx| view.toggle(toggle, cx)))
+            .into_any_element()
+    }
+
+    fn option_color(checked: bool, colors: &Colors) -> u32 {
+        if checked {
+            colors.option_active_fg
+        } else {
+            colors.icon
+        }
+    }
+
+    fn render_widget(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let colors = active_theme::colors(cx);
+        let color = |checked| Self::option_color(checked, &colors);
+        let find_toggles = vec![
+            self.toggle_element(
+                "search-match-case",
+                SearchToggle::MatchCase,
+                self.match_case,
+                find_widget::icon(Icon::CaseSensitive, color(self.match_case)),
+                &colors,
+                cx,
+            ),
+            self.toggle_element(
+                "search-whole-word",
+                SearchToggle::WholeWord,
+                self.whole_word,
+                find_widget::icon(Icon::WholeWord, color(self.whole_word)),
+                &colors,
+                cx,
+            ),
+            self.toggle_element(
+                "search-regex",
+                SearchToggle::Regex,
+                self.is_regex,
+                find_widget::icon(Icon::Regex, color(self.is_regex)),
+                &colors,
+                cx,
+            ),
+        ];
+        let focused = |field: &Entity<TextField>| field.read(&*cx).is_focused(window);
+        let query_focused = focused(&self.query);
+        let replace_focused = focused(&self.replace);
+        let includes_focused = focused(&self.includes);
+        let excludes_focused = focused(&self.excludes);
+        let query = input_box(
+            "search-input",
+            &self.query,
+            INPUT_HEIGHT,
+            find_toggles,
+            query_focused,
+            &colors,
+        )
+        .ml(px(INPUT_LEFT));
+        let chevron = if self.replace_shown {
+            icons::CHEVRON_DOWN
+        } else {
+            icons::CHEVRON_RIGHT
+        };
+        let toggle_replace = div()
+            .id("search-toggle-replace")
+            .debug_selector(|| "search-toggle-replace".into())
+            .absolute()
+            .left_0()
+            .top_0()
+            .bottom_0()
+            .w(px(TOGGLE_REPLACE_WIDTH))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(3.0))
+            .hover(move |style| style.bg(rgba(colors.toolbar_hover)))
+            .on_click(cx.listener(|view, _, _, cx| view.toggle_replace(None, cx)))
+            .child(shape(chevron, colors.icon));
+        let replace_row = self.replace_shown.then(|| {
+            let preserve_case = vec![self.toggle_element(
+                "search-preserve-case",
+                SearchToggle::PreserveCase,
+                self.preserve_case,
+                find_widget::icon(Icon::CaseUpper, color(self.preserve_case)),
+                &colors,
+                cx,
+            )];
+            let enabled = self.has_results;
+            let replace_all = div()
+                .id("search-replace-all")
+                .debug_selector(|| "search-replace-all".into())
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .ml(px(ACTION_GAP))
+                .size(px(TOGGLE_SIZE))
+                .rounded(px(5.0))
+                .when(enabled, |button| {
+                    button
+                        .hover(move |style| style.bg(rgba(colors.toolbar_hover)))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SearchViewEvent::ReplaceAll)))
+                })
+                .child(find_widget::icon(
+                    Icon::ReplaceAll,
+                    if enabled {
+                        colors.icon
+                    } else {
+                        colors.icon_disabled
+                    },
+                ));
+            div()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .ml(px(INPUT_LEFT))
+                .child(
+                    input_box(
+                        "search-replace-input",
+                        &self.replace,
+                        INPUT_HEIGHT,
+                        preserve_case,
+                        replace_focused,
+                        &colors,
+                    )
+                    .flex_1()
+                    .min_w(px(0.0)),
+                )
+                .child(
+                    div()
+                        .h(px(ACTION_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .child(replace_all),
+                )
+        });
+        let search_widget = div()
+            .relative()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(REPLACE_GAP))
+            .child(toggle_replace)
+            .child(query)
+            .children(replace_row);
+        let more = div()
+            .id("search-toggle-details")
+            .debug_selector(|| "search-toggle-details".into())
+            .absolute()
+            .top_0()
+            .right(px(MORE_RIGHT))
+            .w(px(MORE_WIDTH))
+            .h(px(MORE_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|view, _, _, cx| view.toggle_query_details(None, cx)))
+            .child(shape(icons::ELLIPSIS, colors.icon));
+        let label = |text: &'static str| {
+            div()
+                .pt(px(LABEL_PADDING))
+                .text_size(px(SMALL_FONT))
+                .text_color(rgba(colors.side_bar_fg))
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(text)
+        };
+        let files = self.details_shown.then(|| {
+            let open_editors = vec![self.toggle_element(
+                "search-only-open-editors",
+                SearchToggle::OnlyOpenEditors,
+                self.only_open_editors,
+                shape(icons::BOOK_OPEN, color(self.only_open_editors)),
+                &colors,
+                cx,
+            )];
+            let use_excludes = vec![self.toggle_element(
+                "search-use-excludes",
+                SearchToggle::UseExcludes,
+                self.use_excludes,
+                shape(icons::FUNNEL_X, color(self.use_excludes)),
+                &colors,
+                cx,
+            )];
+            div()
+                .flex()
+                .flex_col()
+                .pb(px(LABEL_PADDING))
+                .child(label("files to include"))
+                .child(input_box(
+                    "search-includes",
+                    &self.includes,
+                    PATTERN_HEIGHT,
+                    open_editors,
+                    includes_focused,
+                    &colors,
+                ))
+                .child(label("files to exclude"))
+                .child(input_box(
+                    "search-excludes",
+                    &self.excludes,
+                    PATTERN_HEIGHT,
+                    use_excludes,
+                    excludes_focused,
+                    &colors,
+                ))
+        });
+        let details = div()
+            .debug_selector(|| "search-details".into())
+            .relative()
+            .flex_none()
+            .min_h(px(DETAILS_MIN_HEIGHT))
+            .ml(px(INPUT_LEFT))
+            .child(more)
+            .children(files);
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .ml(px(WIDGET_LEFT))
+            .mr(px(WIDGET_RIGHT))
+            .py(px(WIDGET_PADDING))
+            .child(search_widget)
+            .child(details)
     }
 }
 
@@ -112,69 +710,10 @@ impl Render for SearchView {
             .text_size(px(SMALL_FONT))
             .text_color(rgba(colors.side_bar_title_fg))
             .child("SEARCH");
-        let input = |name: &'static str, field: &Entity<TextField>| {
-            let border = if field.read(cx).is_focused(window) {
-                colors.focus_border
-            } else {
-                colors.input_border
-            };
-            div()
-                .debug_selector(move || name.into())
-                .flex_none()
-                .flex()
-                .items_center()
-                .ml(px(INPUT_LEFT))
-                .h(px(INPUT_HEIGHT))
-                .pl(px(4.0))
-                .pr(px(2.0))
-                .rounded(px(2.0))
-                .bg(rgba(colors.input_bg))
-                .border_1()
-                .border_color(rgba(border))
-                .child(field.clone())
-        };
-        let chevron = if self.replace_shown {
-            icons::CHEVRON_DOWN
-        } else {
-            icons::CHEVRON_RIGHT
-        };
-        let toggle_replace = div()
-            .id("search-toggle-replace")
-            .debug_selector(|| "search-toggle-replace".into())
-            .absolute()
-            .left_0()
-            .top(px(WIDGET_PADDING))
-            .bottom(px(WIDGET_PADDING))
-            .w(px(TOGGLE_REPLACE_WIDTH))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(3.0))
-            .hover(move |style| style.bg(rgba(colors.toolbar_hover)))
-            .on_click(cx.listener(|view, _, _, cx| view.toggle_replace(None, cx)))
-            .child(
-                svg()
-                    .data(chevron.as_bytes())
-                    .size(px(CHEVRON_SIZE))
-                    .text_color(rgba(colors.icon)),
-            );
-        let widget = div()
-            .relative()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .ml(px(WIDGET_LEFT))
-            .mr(px(WIDGET_RIGHT))
-            .py(px(WIDGET_PADDING))
-            .gap(px(REPLACE_GAP))
-            .child(toggle_replace)
-            .child(input("search-input", &self.query))
-            .when(self.replace_shown, |widget| {
-                widget.child(input("search-replace-input", &self.replace))
-            });
+        let widget = self.render_widget(window, cx);
         div()
             .debug_selector(|| "search-view".into())
-            .key_context("searchViewletFocus")
+            .key_context(self.key_context())
             .track_focus(&self.focus)
             .size_full()
             .flex()
@@ -184,7 +723,7 @@ impl Render for SearchView {
     }
 }
 
-/// The commands that open the Search view.
+/// The commands of the Search view.
 impl Shell {
     /// `workbench.view.search`: shows the Search view and puts the keyboard in its search input.
     pub fn show_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -235,6 +774,67 @@ impl Shell {
         }
         let allow_word = allow_word && self.settings.search.seed_with_nearest_word;
         self.active_view()?.read(cx).editor.search_seed(allow_word)
+    }
+
+    /// `toggleSearchCaseSensitive` (Alt+C), `toggleSearchWholeWord` (Alt+W),
+    /// `toggleSearchRegex` (Alt+R) and `toggleSearchPreserveCase` (Alt+P).
+    pub fn toggle_search_case_sensitive(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_search(SearchToggle::MatchCase, cx);
+    }
+
+    pub fn toggle_search_whole_word(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_search(SearchToggle::WholeWord, cx);
+    }
+
+    pub fn toggle_search_regex(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_search(SearchToggle::Regex, cx);
+    }
+
+    pub fn toggle_search_preserve_case(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_search(SearchToggle::PreserveCase, cx);
+    }
+
+    fn toggle_search(&mut self, toggle: SearchToggle, cx: &mut Context<Self>) {
+        self.search_view
+            .update(cx, |view, cx| view.toggle(toggle, cx));
+    }
+
+    /// `workbench.action.search.toggleQueryDetails` (Ctrl+Shift+J).
+    pub fn toggle_query_details(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.search_view
+            .update(cx, |view, cx| view.toggle_query_details(None, cx));
+    }
+
+    /// `closeReplaceInFilesWidget` (Escape in the replace input).
+    pub fn close_replace_in_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_view
+            .update(cx, |view, cx| view.close_replace(window, cx));
+    }
+
+    /// `search.focus.nextInputBox` (Ctrl+Down).
+    pub fn focus_next_search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_view.update(cx, |view, cx| {
+            view.focus_next_input(true, window, cx);
+        });
+    }
+
+    /// `search.focus.previousInputBox` (Ctrl+Up).
+    pub fn focus_previous_search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_view.update(cx, |view, cx| {
+            view.focus_next_input(false, window, cx);
+        });
+    }
+
+    /// `history.showPrevious` (Up) in the Search view's inputs.
+    pub fn show_previous_in_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_view
+            .update(cx, |view, cx| view.show_history(true, window, cx));
+    }
+
+    /// `history.showNext` (Down).
+    pub fn show_next_in_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_view
+            .update(cx, |view, cx| view.show_history(false, window, cx));
     }
 
     /// A click on the Search item: hides the side bar while it shows the Search view.

@@ -701,6 +701,36 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::Always,
     },
     PaletteCommand {
+        id: "toggleSearchCaseSensitive",
+        category: Some("Search"),
+        title: "Toggle Case Sensitive",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "toggleSearchWholeWord",
+        category: Some("Search"),
+        title: "Toggle Whole Word",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "toggleSearchRegex",
+        category: Some("Search"),
+        title: "Toggle Regex",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "toggleSearchPreserveCase",
+        category: Some("Search"),
+        title: "Toggle Preserve Case",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "workbench.action.search.toggleQueryDetails",
+        category: Some("Search"),
+        title: "Toggle Search Details",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
         id: "workbench.action.focusSideBar",
         category: Some("View"),
         title: "Focus into Primary Side Bar",

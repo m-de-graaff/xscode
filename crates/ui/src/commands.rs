@@ -665,6 +665,46 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::replace_in_files),
     ),
     (
+        "toggleSearchCaseSensitive",
+        Command::Window(Shell::toggle_search_case_sensitive),
+    ),
+    (
+        "toggleSearchWholeWord",
+        Command::Window(Shell::toggle_search_whole_word),
+    ),
+    (
+        "toggleSearchRegex",
+        Command::Window(Shell::toggle_search_regex),
+    ),
+    (
+        "toggleSearchPreserveCase",
+        Command::Window(Shell::toggle_search_preserve_case),
+    ),
+    (
+        "workbench.action.search.toggleQueryDetails",
+        Command::Window(Shell::toggle_query_details),
+    ),
+    (
+        "closeReplaceInFilesWidget",
+        Command::Window(Shell::close_replace_in_files),
+    ),
+    (
+        "search.focus.nextInputBox",
+        Command::Window(Shell::focus_next_search_input),
+    ),
+    (
+        "search.focus.previousInputBox",
+        Command::Window(Shell::focus_previous_search_input),
+    ),
+    (
+        "history.showPrevious",
+        Command::Window(Shell::show_previous_in_history),
+    ),
+    (
+        "history.showNext",
+        Command::Window(Shell::show_next_in_history),
+    ),
+    (
         "workbench.action.togglePanel",
         Command::Window(Shell::toggle_panel),
     ),
