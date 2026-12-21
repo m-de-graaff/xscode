@@ -1497,6 +1497,46 @@ fn ctrl_k_ctrl_p_lists_the_editors_of_every_group(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_editor_pickers_row_closes_its_editor(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt", "src/c.rs"]);
+    cx.simulate_keystrokes("ctrl-k ctrl-p");
+    cx.run_until_parked();
+    assert_eq!(picker(&shell, cx).unwrap().0, ["a.txt", "b.txt", "c.rs"]);
+    // Each row has its file's icon and a close button.
+    assert!(cx.debug_bounds("quick-input-icon-1").is_some());
+    // The button shows on the row under the mouse.
+    let row = cx.debug_bounds("quick-input-row-1").unwrap();
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    click(cx, "quick-input-button-1-0");
+    assert_eq!(tabs(&shell, cx), ["a.txt", "c.rs"]);
+    assert_eq!(
+        picker(&shell, cx).unwrap(),
+        (vec!["a.txt".into(), "c.rs".into()], Some(0))
+    );
+}
+
+#[gpui::test]
+fn right_in_an_editor_picker_shows_the_editor_and_keeps_the_picker(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);
+    cx.simulate_keystrokes("ctrl-k ctrl-p");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.txt"));
+    assert!(picker(&shell, cx).is_some());
+    cx.simulate_keystrokes("down right");
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+    // The keyboard stayed in the box.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(picker(&shell, cx).is_none());
+}
+
+#[gpui::test]
 fn ctrl_page_down_goes_through_the_tabs_and_on_to_the_next_group(cx: &mut TestAppContext) {
     let setup = setup();
     let (shell, cx) = start(cx, &setup, &["a.txt", "b.txt"]);

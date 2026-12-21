@@ -90,28 +90,40 @@ impl Shell {
                 let text = text.clone();
                 self.go_to_line_changed(&text, cx);
             }
-            (QuickEvent::Accepted(_), Purpose::GoToLine(_)) => self.go_to_line_accepted(window, cx),
+            (QuickEvent::Accepted(..), Purpose::GoToLine(_)) => {
+                self.go_to_line_accepted(window, cx)
+            }
             (
-                QuickEvent::Accepted(Some(index)),
+                QuickEvent::Accepted(Some(index), _),
                 Purpose::EncodingAction | Purpose::Encoding { .. },
             ) => {
                 let index = *index;
                 self.encoding_pick_accepted(index, window, cx);
             }
-            (QuickEvent::Accepted(Some(index)), Purpose::Editors(editors)) => {
+            (QuickEvent::Accepted(Some(index), accept), Purpose::Editors(editors)) => {
                 if let Some(editor) = editors.get(*index).copied() {
-                    self.editor_picked(editor, window, cx);
+                    if accept.background {
+                        self.editor_picked_in_background(editor, window, cx);
+                    } else {
+                        self.editor_picked(editor, window, cx);
+                    }
                 }
             }
-            (QuickEvent::Accepted(Some(index)), Purpose::Language(_)) => {
+            (QuickEvent::Button(item), Purpose::Editors(editors)) => {
+                if let Some(editor) = editors.get(*item).copied() {
+                    self.editor_row_closed(editor, window, cx);
+                }
+            }
+            (QuickEvent::Accepted(Some(index), _), Purpose::Language(_)) => {
                 let index = *index;
                 self.language_pick_accepted(index, window, cx);
             }
-            (QuickEvent::Accepted(Some(index)), _) => {
+            (QuickEvent::Accepted(Some(index), _), _) => {
                 let index = *index;
                 self.status_pick_accepted(index, window, cx);
             }
-            (QuickEvent::Accepted(None) | QuickEvent::Changed(_), _) => {}
+            (QuickEvent::Accepted(None, _) | QuickEvent::Changed(_) | QuickEvent::Button(_), _) => {
+            }
             (QuickEvent::Hidden, _) => self.close_quick_pick(true, window, cx),
         }
     }

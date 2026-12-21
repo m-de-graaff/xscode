@@ -789,6 +789,7 @@ impl Shell {
                 for id in ids {
                     shell.remove_from_group(group, id, window, cx);
                 }
+                shell.refresh_editor_picker(cx);
             });
         });
     }

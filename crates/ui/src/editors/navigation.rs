@@ -10,13 +10,14 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 
 use super::part::{DocId, GroupId};
 use crate::files::open;
 use crate::goto_line::ViewState;
+use crate::icons;
 use crate::quick_access::Purpose;
-use crate::quick_pick::QuickItem;
+use crate::quick_pick::{QuickButton, QuickItem, RowIcon};
 use crate::shell::Shell;
 
 /// How many places the history keeps (`HistoryService.MAX_STACK_ITEMS`).
@@ -282,12 +283,23 @@ impl Shell {
         })
     }
 
-    /// A row of an editor picker: the name, and the folder it is in.
-    fn editor_item(&self, doc: DocId) -> QuickItem {
+    /// A row of an editor picker: the file's icon, its name, the folder it is in, and a button
+    /// to close it, always shown while it has unsaved changes.
+    fn editor_item(&self, doc: DocId, cx: &App) -> QuickItem {
         let Some(document) = self.doc(doc) else {
             return QuickItem::new("");
         };
-        let item = QuickItem::new(document.name());
+        let icon_path = document
+            .path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(document.name()));
+        let item = QuickItem::new(document.name())
+            .with_icon(RowIcon::File(icon_path))
+            .with_button(QuickButton {
+                icon: icons::CLOSE,
+                tooltip: "Close Editor",
+                always_visible: document.is_dirty(cx),
+            });
         let folder = self
             .workspace
             .as_ref()
@@ -325,7 +337,7 @@ impl Shell {
         let items: Vec<QuickItem> = editors
             .iter()
             .map(|(group, doc)| {
-                let item = self.editor_item(*doc);
+                let item = self.editor_item(*doc, cx);
                 if separators && last_group != Some(*group) {
                     last_group = Some(*group);
                     let place = self.editors.ids().iter().position(|id| id == group);
@@ -393,6 +405,58 @@ impl Shell {
     ) {
         self.close_quick_pick(false, window, cx);
         self.activate_editor_in(group, doc, true, window, cx);
+    }
+
+    /// Right at the end of the box: the editor shows and the picker stays, with the keyboard
+    /// (`preserveFocus: event.inBackground`).
+    pub(crate) fn editor_picked_in_background(
+        &mut self,
+        (group, doc): (GroupId, DocId),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate_editor_in(group, doc, false, window, cx);
+    }
+
+    /// The close button of a row: the editor closes, as its tab's would, and its row goes once
+    /// it has.
+    pub(crate) fn editor_row_closed(
+        &mut self,
+        (group, doc): (GroupId, DocId),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_editors(group, vec![doc], window, cx);
+    }
+
+    /// The rows of editors no longer open go from an editor picker.
+    pub(crate) fn refresh_editor_picker(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = &mut self.quick_input else {
+            return;
+        };
+        let Purpose::Editors(editors) = &input.purpose else {
+            return;
+        };
+        let open: Vec<bool> = editors
+            .iter()
+            .map(|(group, doc)| {
+                self.editors
+                    .group(*group)
+                    .is_some_and(|state| state.model.contains(doc))
+            })
+            .collect();
+        if open.iter().all(|open| *open) {
+            return;
+        }
+        let pick = input.pick.clone();
+        let kept: Vec<(GroupId, DocId)> = editors
+            .iter()
+            .zip(&open)
+            .filter(|(_, open)| **open)
+            .map(|(editor, _)| *editor)
+            .collect();
+        pick.update(cx, |pick, cx| pick.keep_items(&open, cx));
+        input.purpose = Purpose::Editors(kept);
     }
 
     /// `workbench.action.nextEditor` and `previousEditor`: across the groups, round the ends.
