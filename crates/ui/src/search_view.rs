@@ -7,6 +7,7 @@
 //! in, the replace input 6 px below the search input. Its results are [`results::SearchResults`].
 
 pub mod history;
+pub mod list;
 pub mod message;
 // The view shows the results from the results tree on; until then they are only tested.
 #[allow(dead_code)]

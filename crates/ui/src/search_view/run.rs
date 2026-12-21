@@ -229,7 +229,7 @@ impl Shell {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fs;
     use std::path::Path;
     use std::rc::Rc;
@@ -242,13 +242,13 @@ mod tests {
     use super::*;
     use crate::search_view::SearchView;
 
-    struct Setup {
-        user: TempDir,
-        project: TempDir,
+    pub(crate) struct Setup {
+        pub user: TempDir,
+        pub project: TempDir,
     }
 
     /// A folder with `hello` four times in three files, and once in a file of its own kind.
-    fn setup() -> Setup {
+    pub(crate) fn setup() -> Setup {
         let project = tempdir().unwrap();
         fs::create_dir(project.path().join("src")).unwrap();
         fs::write(project.path().join("a.txt"), "hello world\nhello again\n").unwrap();
@@ -260,7 +260,7 @@ mod tests {
         }
     }
 
-    fn start<'a>(
+    pub(crate) fn start<'a>(
         cx: &'a mut TestAppContext,
         setup: &Setup,
     ) -> (Entity<Shell>, &'a mut VisualTestContext) {
@@ -281,7 +281,7 @@ mod tests {
         (shell, cx)
     }
 
-    fn view<R>(
+    pub(crate) fn view<R>(
         shell: &Entity<Shell>,
         cx: &mut VisualTestContext,
         read: impl FnOnce(&SearchView, &gpui::App) -> R,
@@ -290,7 +290,7 @@ mod tests {
     }
 
     /// Files and matches found.
-    fn found(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (usize, usize) {
+    pub(crate) fn found(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (usize, usize) {
         view(shell, cx, |view, _| (view.found.files, view.found.matches))
     }
 
@@ -306,7 +306,7 @@ mod tests {
         })
     }
 
-    fn press_alt(keys: &str, cx: &mut VisualTestContext) {
+    pub(crate) fn press_alt(keys: &str, cx: &mut VisualTestContext) {
         let alt = Modifiers {
             alt: true,
             ..Modifiers::none()
