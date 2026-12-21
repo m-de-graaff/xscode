@@ -695,6 +695,11 @@ const COMMANDS: &[(&str, Command)] = &[
         "changeEditorIndentation",
         Command::Window(Shell::change_indentation),
     ),
+    // `go_to_file.rs`.
+    (
+        "workbench.action.quickOpen",
+        Command::Window(Shell::quick_open),
+    ),
     // `goto_line.rs`.
     (
         "workbench.action.gotoLine",

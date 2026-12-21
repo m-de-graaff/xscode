@@ -101,6 +101,17 @@ impl Shell {
         }
     }
 
+    /// `SIDE_GROUP`: the group beside the active one in `workbench.editor.openSideBySideDirection`,
+    /// made when there is none.
+    pub(crate) fn side_group(&mut self) -> GroupId {
+        let direction = self.side_by_side();
+        self.group_beside(direction).unwrap_or_else(|| {
+            let active = self.editors.active_group;
+            let sizing = self.settings.editors.split_sizing;
+            self.editors.add_group(active, direction, sizing)
+        })
+    }
+
     /// The group beside the active one, the one used last when several are.
     fn group_beside(&self, direction: Direction) -> Option<GroupId> {
         let active = self.editors.active_group;

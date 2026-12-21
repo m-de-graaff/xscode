@@ -977,6 +977,15 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         ],
     ),
     (
+        "progressBar.background",
+        [
+            Hex(0x0e70c0ff),
+            Hex(0x0e70c0ff),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
         "widget.shadow",
         [Hex(0x0000005c), Hex(0x00000029), Unset, Unset],
     ),

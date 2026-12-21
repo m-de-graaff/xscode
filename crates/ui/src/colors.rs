@@ -520,6 +520,8 @@ pub struct Colors {
     pub description_fg: u32,
     pub picker_group_fg: u32,
     pub picker_group_border: u32,
+    /// The bar that moves while results are still coming.
+    pub progress_bar_bg: u32,
     pub widget_shadow: u32,
     pub widget_border_outer: u32,
     /// The find widget.
@@ -676,6 +678,7 @@ impl Colors {
             description_fg: opaque(TEXT_MUTED),
             picker_group_fg: opaque(TEXT_LINK),
             picker_group_border: opaque(BORDER_DEFAULT),
+            progress_bar_bg: opaque(BORDER_ACTIVE),
             widget_shadow: MODAL_OVERLAY,
             widget_border_outer: opaque(BORDER_DEFAULT),
             option_active_bg: opaque(SURFACE_SELECTED),
@@ -855,6 +858,7 @@ impl Colors {
             description_fg: color("descriptionForeground"),
             picker_group_fg: color("pickerGroup.foreground"),
             picker_group_border: color("pickerGroup.border"),
+            progress_bar_bg: color("progressBar.background"),
             widget_shadow: color("widget.shadow"),
             widget_border_outer: color("widget.border"),
             option_active_bg: color("inputOption.activeBackground"),

@@ -14,7 +14,8 @@ use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext, BoxShadow, Context, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, HighlightStyle, InteractiveElement, IntoElement, Modifiers,
     MouseButton, ParentElement, Render, ScrollEvent, SharedString, StatefulInteractiveElement,
-    Styled, StyledText, Subscription, Window, div, point, prelude::FluentBuilder, px, rgba, svg,
+    Styled, StyledText, Subscription, Window, div, point, prelude::FluentBuilder, px, relative,
+    rgba, svg,
 };
 use theme::ItemKind;
 
@@ -105,11 +106,19 @@ impl QuickItem {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Accept {
     pub background: bool,
+    /// Ctrl was held: quick open keeps the editor, or opens it to the side.
+    pub ctrl: bool,
+    /// Alt was held: quick open opens to the side.
+    pub alt: bool,
 }
 
 impl Accept {
-    fn with(_modifiers: Modifiers) -> Self {
-        Self::default()
+    fn with(modifiers: Modifiers) -> Self {
+        Self {
+            background: false,
+            ctrl: modifiers.control,
+            alt: modifiers.alt,
+        }
     }
 }
 
@@ -118,8 +127,8 @@ pub enum QuickEvent {
     Changed(String),
     /// Enter or a click, on this item of the list given; `None` when no row is shown.
     Accepted(Option<usize>, Accept),
-    /// A row's button: the item.
-    Button(usize),
+    /// A row's button: the item, and which of its buttons.
+    Button(usize, usize),
     /// Escape, or the keyboard went elsewhere.
     Hidden,
 }
@@ -155,6 +164,10 @@ pub struct QuickPick {
     /// What the text starts with that does not filter: the prefix of quick access, as its
     /// `filterValue`.
     filter_prefix: &'static str,
+    /// Keys the bindings of the pick look for, as `inFilesPicker`.
+    context_keys: &'static [&'static str],
+    /// Results are still coming: the progress bar runs.
+    busy: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -189,6 +202,8 @@ impl QuickPick {
             id,
             quick_navigate: false,
             filter_prefix: "",
+            context_keys: &[],
+            busy: false,
             _subscriptions: vec![changed],
         };
         pick.filter("");
@@ -222,6 +237,20 @@ impl QuickPick {
     pub fn set_placeholder(&mut self, placeholder: &str, cx: &mut Context<Self>) {
         self.field
             .update(cx, |field, cx| field.set_placeholder(placeholder, cx));
+    }
+
+    /// Keys for the bindings of this pick: `inQuickOpen`, `inFilesPicker` and the like.
+    pub fn set_context_keys(&mut self, keys: &'static [&'static str], cx: &mut Context<Self>) {
+        self.context_keys = keys;
+        cx.notify();
+    }
+
+    /// Shows or hides the moving bar of results still coming.
+    pub fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
+        if self.busy != busy {
+            self.busy = busy;
+            cx.notify();
+        }
     }
 
     /// The text filters without this prefix.
@@ -417,6 +446,10 @@ impl QuickPick {
         if !QUICK_INPUT_COMMANDS.contains(&id) {
             return false;
         }
+        // Ctrl+P again in quick open: the next row, and letting go of Ctrl opens it.
+        if id.ends_with("InFilePicker") {
+            self.quick_navigate = true;
+        }
         let count = self.shown.len();
         let page = MAX_ROWS.saturating_sub(1).max(1);
         let last = count.saturating_sub(1);
@@ -460,7 +493,10 @@ impl QuickPick {
                 return true;
             }
             "quickInput.acceptInBackground" => {
-                let accept = Accept { background: true };
+                let accept = Accept {
+                    background: true,
+                    ..Accept::default()
+                };
                 cx.emit(QuickEvent::Accepted(self.active_item(), accept));
                 return true;
             }
@@ -566,7 +602,7 @@ impl QuickPick {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.stop_propagation();
-                    cx.emit(QuickEvent::Button(index));
+                    cx.emit(QuickEvent::Button(index, button));
                 }))
                 .child(
                     svg()
@@ -755,14 +791,16 @@ impl Render for QuickPick {
             inset: false,
         };
         // `widget.border` is none but in high contrast.
+        let progress = self
+            .busy
+            .then(|| progress_bar(colors.progress_bar_bg, self.id));
         let widget_border =
             (colors.widget_border_outer & 0xff != 0).then_some(colors.widget_border_outer);
         let mut context = gpui::KeyContext::default();
         context.add("inQuickInput");
         context.set("quickInputType", "quickPick");
-        if self.quick_navigate {
-            context.add("inQuickOpen");
-            context.add("inEditorsPicker");
+        for key in self.context_keys {
+            context.add(*key);
         }
         let quick_navigate = self.quick_navigate;
         div()
@@ -810,8 +848,32 @@ impl Render for QuickPick {
                         .child(self.field.clone()),
                 ),
             )
+            .child(
+                div()
+                    .relative()
+                    .h(px(2.0))
+                    .w_full()
+                    .overflow_hidden()
+                    .children(progress),
+            )
             .children(list)
     }
+}
+
+/// `ProgressBar.infinite()`: a piece of bar that runs from left to right again and again.
+fn progress_bar(color: u32, id: usize) -> impl IntoElement {
+    div()
+        .debug_selector(|| "quick-input-progress".into())
+        .absolute()
+        .top_0()
+        .h(px(2.0))
+        .w(relative(0.02))
+        .bg(rgba(color))
+        .with_animation(
+            ("quick-input-progress", id),
+            Animation::new(Duration::from_secs(4)).repeat(),
+            |bar, delta| bar.left(relative(delta * 1.2 - 0.1)).w(relative(0.1)),
+        )
 }
 
 /// The line above a group that is not the first.
@@ -962,7 +1024,7 @@ mod tests {
                     QuickEvent::Accepted(item, accept) => {
                         format!("accepted {item:?} background {}", accept.background)
                     }
-                    QuickEvent::Button(item) => format!("button {item}"),
+                    QuickEvent::Button(item, _) => format!("button {item}"),
                     QuickEvent::Hidden => "hidden".into(),
                 };
                 kept.borrow_mut().push(text);

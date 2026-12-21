@@ -357,6 +357,9 @@ impl Shell {
         pick.update(cx, |pick, cx| {
             pick.set_active_item(active);
             pick.set_quick_navigate(quick_navigate, cx);
+            if quick_navigate {
+                pick.set_context_keys(&["inQuickOpen", "inEditorsPicker"], cx);
+            }
         });
     }
 

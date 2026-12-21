@@ -10,7 +10,7 @@ use gpui::{
     rgba,
 };
 use settings::{ActivityBarLocation, PanelLocation, Settings, SideBarLocation};
-use state::{Backups, LayoutState, PanelPosition, StateStore};
+use state::{Backups, EditorHistory, LayoutState, PanelPosition, StateStore};
 
 use crate::active_theme;
 use crate::activity_bar::{self, ActivityItem};
@@ -19,6 +19,7 @@ use crate::editors::group_model::ModelOptions;
 use crate::editors::part::{DocId, EditorPart};
 use crate::explorer::{Explorer, ExplorerEvent};
 use crate::files::Document;
+use crate::go_to_file::FileSearch;
 use crate::icons;
 use crate::keymap::{self, RunCommand};
 use crate::layout::{
@@ -75,6 +76,15 @@ pub struct Shell {
     pub workspace: Option<Workspace>,
     /// Whether the next file shown takes the keyboard: not when it was clicked in the explorer.
     pub editor_takes_focus: bool,
+    /// Whether the next file shown keeps its tab, when quick open says: otherwise a file that
+    /// takes the keyboard keeps it.
+    pub open_pinned: Option<bool>,
+    /// The folder's files, for Go to File.
+    pub file_search: FileSearch,
+    /// The files shown in editors, the last first: VS Code's `history.entries`.
+    pub editor_history: EditorHistory,
+    /// The text Go to File had, for `workbench.quickOpen.preserveInput`.
+    pub last_quick_open: String,
     /// Has the focus when no editor is open, so that keys work.
     pub focus: FocusHandle,
     /// The workspace folder, in the side bar.
@@ -218,6 +228,10 @@ impl Shell {
             user_data_dir: None,
             workspace: None,
             editor_takes_focus: true,
+            open_pinned: None,
+            file_search: FileSearch::default(),
+            editor_history: EditorHistory::default(),
+            last_quick_open: String::new(),
             focus,
         }
     }

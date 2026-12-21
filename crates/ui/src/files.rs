@@ -258,6 +258,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        for path in paths {
+            self.editor_history.remove(path);
+        }
         let gone: Vec<DocId> = self
             .documents
             .iter()
@@ -285,6 +288,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.editor_history.rename(from, to);
         let moved: Vec<(DocId, PathBuf)> = self
             .documents
             .iter()

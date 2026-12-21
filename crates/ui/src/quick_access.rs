@@ -11,6 +11,7 @@ use gpui::{
     AnyElement, AppContext, Context, Entity, FocusHandle, IntoElement, Subscription, Task, Window,
 };
 
+use crate::go_to_file::FileRow;
 use crate::goto_line::ViewState;
 use crate::quick_pick::{self, CLOSE_DURATION, QuickEvent, QuickItem, QuickPick};
 use crate::shell::Shell;
@@ -21,6 +22,8 @@ pub struct Access {
     pub provider: Option<Provider>,
     /// The view to give back when a provider that moves it is cancelled.
     pub restore: Option<ViewState>,
+    /// Go to File's rows.
+    pub files: Vec<FileRow>,
 }
 
 /// What the open pick is for.
@@ -103,9 +106,14 @@ impl Shell {
                 let text = text.clone();
                 self.quick_access_changed(&text, window, cx);
             }
-            (QuickEvent::Accepted(index, _), Purpose::QuickAccess(access)) => {
-                let index = *index;
+            (QuickEvent::Accepted(index, accept), Purpose::QuickAccess(access)) => {
+                let (index, accept) = (*index, *accept);
                 match access.provider {
+                    Some(Provider::Files) => {
+                        if let Some(index) = index {
+                            self.go_to_file_accepted(index, accept, window, cx);
+                        }
+                    }
                     Some(Provider::Line) => self.go_to_line_accepted(window, cx),
                     Some(Provider::Help) => {
                         if let Some(row) = index.and_then(|index| help_rows().get(index).cloned()) {
@@ -131,7 +139,13 @@ impl Shell {
                     }
                 }
             }
-            (QuickEvent::Button(item), Purpose::Editors(editors)) => {
+            (QuickEvent::Button(item, button), Purpose::QuickAccess(access))
+                if access.provider == Some(Provider::Files) =>
+            {
+                let (item, button) = (*item, *button);
+                self.go_to_file_button(item, button, window, cx);
+            }
+            (QuickEvent::Button(item, _), Purpose::Editors(editors)) => {
                 if let Some(editor) = editors.get(*item).copied() {
                     self.editor_row_closed(editor, window, cx);
                 }
@@ -144,8 +158,10 @@ impl Shell {
                 let index = *index;
                 self.status_pick_accepted(index, window, cx);
             }
-            (QuickEvent::Accepted(None, _) | QuickEvent::Changed(_) | QuickEvent::Button(_), _) => {
-            }
+            (
+                QuickEvent::Accepted(None, _) | QuickEvent::Changed(_) | QuickEvent::Button(..),
+                _,
+            ) => {}
             (QuickEvent::Hidden, _) => self.close_quick_pick(true, window, cx),
         }
     }
@@ -210,6 +226,7 @@ impl Shell {
             let access = Access {
                 provider: None,
                 restore,
+                files: Vec::new(),
             };
             self.open_quick_pick("", Vec::new(), Purpose::QuickAccess(access), window, cx);
         }
@@ -239,6 +256,7 @@ impl Shell {
             let old = Access {
                 provider: access.provider,
                 restore: access.restore.clone(),
+                files: Vec::new(),
             };
             access.provider = provider;
             self.take_back_access_preview(&old, cx);
@@ -246,6 +264,8 @@ impl Shell {
                 pick.set_placeholder(registration.map_or("", |r| r.placeholder), cx);
                 pick.set_filter_prefix(registration.map_or("", |r| r.prefix), cx);
                 pick.set_filtering(registration.is_none_or(|r| r.filters), cx);
+                pick.set_context_keys(registration.map_or(&[], |r| r.context_keys), cx);
+                pick.set_busy(false, cx);
                 pick.set_items(Vec::new(), cx);
             });
             if provider == Some(Provider::Help) {
@@ -258,6 +278,7 @@ impl Shell {
         }
         let rest = registration.map_or(text, |r| &text[r.prefix.len()..]);
         match provider {
+            Some(Provider::Files) => self.go_to_file_changed(rest, cx),
             Some(Provider::Line) => self.go_to_line_changed(rest, cx),
             Some(Provider::Help) => {
                 // `?:` is `:`: typing a provider's prefix after `?` goes to it.

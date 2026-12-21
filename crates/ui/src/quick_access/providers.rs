@@ -7,6 +7,8 @@
 /// What fills the pick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
+    /// No prefix: Go to File.
+    Files,
     /// `?`: the providers, to pick one.
     Help,
     /// `:`: Go to Line.
@@ -30,12 +32,27 @@ pub struct Registration {
     pub prefix: &'static str,
     pub placeholder: &'static str,
     pub help: &'static [HelpEntry],
-    /// Whether the text filters the provider's rows; Go to Line shows its one row.
+    /// Whether the pick filters the provider's rows: Go to Line shows its one row, and Go to
+    /// File scores its own.
     pub filters: bool,
+    /// Keys for the bindings of the pick, as `inFilesPicker`.
+    pub context_keys: &'static [&'static str],
 }
 
 /// The providers, longest prefix first, as `registerQuickAccessProvider` sorts them.
 pub const PROVIDERS: &[Registration] = &[
+    Registration {
+        provider: Provider::Files,
+        prefix: "",
+        placeholder: "Search files by name (append : to go to line or @ to go to symbol)",
+        help: &[HelpEntry {
+            prefix: None,
+            description: "Go to File",
+            command: Some("workbench.action.quickOpen"),
+        }],
+        filters: false,
+        context_keys: &["inQuickOpen", "inFilesPicker"],
+    },
     Registration {
         provider: Provider::Help,
         prefix: "?",
@@ -46,6 +63,7 @@ pub const PROVIDERS: &[Registration] = &[
             command: None,
         }],
         filters: true,
+        context_keys: &["inQuickOpen"],
     },
     Registration {
         provider: Provider::Line,
@@ -57,6 +75,7 @@ pub const PROVIDERS: &[Registration] = &[
             command: Some("workbench.action.gotoLine"),
         }],
         filters: false,
+        context_keys: &["inQuickOpen"],
     },
 ];
 
@@ -125,6 +144,8 @@ mod tests {
         assert_eq!(provider("?"), Some(Provider::Help));
         assert_eq!(provider("?:"), Some(Provider::Help));
         assert_eq!(provider(":12"), Some(Provider::Line));
+        assert_eq!(provider(""), Some(Provider::Files));
+        assert_eq!(provider("main.rs:12"), Some(Provider::Files));
     }
 
     #[test]

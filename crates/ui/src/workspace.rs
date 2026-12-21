@@ -13,7 +13,7 @@ use gpui::{
     Point, WeakEntity, Window,
 };
 use settings::HotExit;
-use state::{Backups, EditorsState, FindState, WorkspaceId, WorkspaceState};
+use state::{Backups, EditorHistory, EditorsState, FindState, WorkspaceId, WorkspaceState};
 
 use crate::context_menu::{ContextMenu, MenuEntry, MenuEvent};
 use crate::editor_view::EditorView;
@@ -126,6 +126,15 @@ impl Shell {
         if let Some(workspace) = &mut self.workspace {
             workspace.find = kept.find;
         }
+        self.editor_history = match &self.store {
+            Some(store) => store
+                .load_editor_history(self.workspace.as_ref().map(|w| &w.id))
+                .unwrap_or_else(|err| {
+                    eprintln!("could not read the editor history: {err}");
+                    EditorHistory::default()
+                }),
+            None => EditorHistory::default(),
+        };
         if let Some(dir) = &self.user_data_dir
             && self.backups.is_some()
         {
@@ -143,6 +152,7 @@ impl Shell {
             explorer.set_root(root, &kept.expanded, kept.scroll_top, cx)
         });
         self.read_folder_settings(window, cx);
+        self.index_files(cx);
         self.update_title(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -170,6 +180,10 @@ impl Shell {
         let Some(store) = &self.store else {
             return;
         };
+        let id = self.workspace.as_ref().map(|workspace| &workspace.id);
+        if let Err(err) = store.save_editor_history(id, &self.editor_history) {
+            eprintln!("could not keep the editor history: {err}");
+        }
         let Some(workspace) = &self.workspace else {
             if let Err(err) = store.save_empty_window(editors.as_ref()) {
                 eprintln!("could not keep the editors of the window: {err}");
@@ -232,6 +246,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.open_file_changed(changes, window, cx);
+        self.file_index_changed(changes, cx);
         let Some(workspace) = &self.workspace else {
             return;
         };

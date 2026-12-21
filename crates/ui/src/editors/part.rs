@@ -430,8 +430,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let pinned = self.open_pinned.take();
         let options = OpenOptions {
-            pinned: focus || !self.settings.editors.enable_preview,
+            pinned: pinned.unwrap_or(focus || !self.settings.editors.enable_preview),
             active: true,
             ..OpenOptions::default()
         };
@@ -676,6 +677,9 @@ impl Shell {
     /// follow.
     pub(crate) fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.record_navigation(cx);
+        if let Some(path) = self.active_doc().and_then(|doc| doc.path.clone()) {
+            self.remember_file(&path);
+        }
         self.update_title(window, cx);
         let shown = self.active_doc().and_then(|doc| doc.path.clone());
         self.explorer
