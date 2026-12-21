@@ -150,6 +150,11 @@ impl TextField {
         anchor == head && head == self.text().chars().count()
     }
 
+    pub fn set_placeholder(&mut self, placeholder: &str, cx: &mut Context<Self>) {
+        self.placeholder = placeholder.to_owned().into();
+        cx.notify();
+    }
+
     pub fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }

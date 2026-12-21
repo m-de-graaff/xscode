@@ -152,6 +152,9 @@ pub struct QuickPick {
     pub id: usize,
     /// Ctrl+Tab's editor picker: letting go of Ctrl accepts (`quickNavigate`).
     quick_navigate: bool,
+    /// What the text starts with that does not filter: the prefix of quick access, as its
+    /// `filterValue`.
+    filter_prefix: &'static str,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -185,6 +188,7 @@ impl QuickPick {
             wheel_rest: 0.0,
             id,
             quick_navigate: false,
+            filter_prefix: "",
             _subscriptions: vec![changed],
         };
         pick.filter("");
@@ -201,6 +205,31 @@ impl QuickPick {
 
     pub fn text(&self, cx: &App) -> String {
         self.field.read(cx).text()
+    }
+
+    /// Puts this text in the box with the cursor after it. Unlike typing, it does not emit
+    /// `Changed`: who sets it acts on it.
+    pub fn set_value(&mut self, text: &str, cx: &mut Context<Self>) {
+        let length = text.chars().count();
+        self.field.update(cx, |field, cx| {
+            field.set_text(text, cx);
+            field.select_chars(length..length, cx);
+        });
+        self.filter(text);
+        cx.notify();
+    }
+
+    pub fn set_placeholder(&mut self, placeholder: &str, cx: &mut Context<Self>) {
+        self.field
+            .update(cx, |field, cx| field.set_placeholder(placeholder, cx));
+    }
+
+    /// The text filters without this prefix.
+    pub fn set_filter_prefix(&mut self, prefix: &'static str, cx: &mut Context<Self>) {
+        self.filter_prefix = prefix;
+        let text = self.text(cx);
+        self.filter(&text);
+        cx.notify();
     }
 
     /// Keeps the items marked `true`, and the keyboard on the row it was on, or the last.
@@ -283,7 +312,7 @@ impl QuickPick {
     /// `matchOnDescription`; the rows that match are sorted by their score. A picker that filters
     /// its own items shows them as given. The first row gets the keyboard.
     fn filter(&mut self, text: &str) {
-        let query = text.trim();
+        let query = text.strip_prefix(self.filter_prefix).unwrap_or(text).trim();
         self.filtered = self.filtering && !query.is_empty();
         self.shown = if !self.filtered {
             self.items

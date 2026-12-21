@@ -1,5 +1,10 @@
 //! The quick pick in the window: one at a time, what it is for, and where the keyboard goes when
 //! it closes. As VS Code's `quickInputController.ts`, it hides when the keyboard goes elsewhere.
+//! Quick access is one pick whose text picks what fills it, as VS Code 1.150.0's
+//! `quickAccess.ts` (`src/vs/platform/quickinput/browser/`, MIT, Copyright (c) Microsoft
+//! Corporation): typing another prefix switches the provider in the same pick.
+
+pub mod providers;
 
 use crate::editors::part::{DocId, GroupId};
 use gpui::{
@@ -9,11 +14,19 @@ use gpui::{
 use crate::goto_line::ViewState;
 use crate::quick_pick::{self, CLOSE_DURATION, QuickEvent, QuickItem, QuickPick};
 use crate::shell::Shell;
+use providers::{Provider, help_rows, provider_for};
+
+/// Quick access: the provider the text picked, and the editor's view when it opened.
+pub struct Access {
+    pub provider: Option<Provider>,
+    /// The view to give back when a provider that moves it is cancelled.
+    pub restore: Option<ViewState>,
+}
 
 /// What the open pick is for.
 pub enum Purpose {
-    /// Go to Line, and the view to give back on Escape.
-    GoToLine(ViewState),
+    /// Quick access, with a provider for each prefix.
+    QuickAccess(Access),
     /// The end of line item.
     Eol,
     /// The indentation item, and the tab size it asks next: with spaces, tabs, or the display
@@ -86,12 +99,21 @@ impl Shell {
             return;
         };
         match (event, &input.purpose) {
-            (QuickEvent::Changed(text), Purpose::GoToLine(_)) => {
+            (QuickEvent::Changed(text), Purpose::QuickAccess(_)) => {
                 let text = text.clone();
-                self.go_to_line_changed(&text, cx);
+                self.quick_access_changed(&text, window, cx);
             }
-            (QuickEvent::Accepted(..), Purpose::GoToLine(_)) => {
-                self.go_to_line_accepted(window, cx)
+            (QuickEvent::Accepted(index, _), Purpose::QuickAccess(access)) => {
+                let index = *index;
+                match access.provider {
+                    Some(Provider::Line) => self.go_to_line_accepted(window, cx),
+                    Some(Provider::Help) => {
+                        if let Some(row) = index.and_then(|index| help_rows().get(index).cloned()) {
+                            self.quick_access(row.prefix, window, cx);
+                        }
+                    }
+                    None => {}
+                }
             }
             (
                 QuickEvent::Accepted(Some(index), _),
@@ -162,10 +184,91 @@ impl Shell {
 
     /// What a cancelled pick showed in the editor goes away.
     fn take_back_preview(&self, input: &QuickInput, cx: &mut Context<Self>) {
-        if let Purpose::GoToLine(state) = &input.purpose
+        if let Purpose::QuickAccess(access) = &input.purpose {
+            self.take_back_access_preview(access, cx);
+        }
+    }
+
+    fn take_back_access_preview(&self, access: &Access, cx: &mut Context<Self>) {
+        if access.provider == Some(Provider::Line)
+            && let Some(state) = &access.restore
             && let Some(view) = self.active_view()
         {
             view.update(cx, |view, cx| view.end_preview(state, cx));
+        }
+    }
+
+    /// `quickInputService.quickAccess.show(value)`: quick access with this text in its box, in
+    /// the pick that is open if it is quick access.
+    pub fn quick_access(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let open = matches!(
+            self.quick_input.as_ref().map(|input| &input.purpose),
+            Some(Purpose::QuickAccess(_))
+        );
+        if !open {
+            let restore = self.active_view().map(|view| view.read(cx).view_state());
+            let access = Access {
+                provider: None,
+                restore,
+            };
+            self.open_quick_pick("", Vec::new(), Purpose::QuickAccess(access), window, cx);
+        }
+        if let Some(input) = &self.quick_input {
+            input.pick.update(cx, |pick, cx| pick.set_value(value, cx));
+        }
+        self.quick_access_changed(value, window, cx);
+    }
+
+    /// The text changed: another prefix switches the provider, which then takes the text.
+    pub(crate) fn quick_access_changed(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let registration = provider_for(text);
+        let provider = registration.map(|registration| registration.provider);
+        let Some(input) = &mut self.quick_input else {
+            return;
+        };
+        let pick = input.pick.clone();
+        let Purpose::QuickAccess(access) = &mut input.purpose else {
+            return;
+        };
+        if access.provider != provider {
+            let old = Access {
+                provider: access.provider,
+                restore: access.restore.clone(),
+            };
+            access.provider = provider;
+            self.take_back_access_preview(&old, cx);
+            pick.update(cx, |pick, cx| {
+                pick.set_placeholder(registration.map_or("", |r| r.placeholder), cx);
+                pick.set_filter_prefix(registration.map_or("", |r| r.prefix), cx);
+                pick.set_filtering(registration.is_none_or(|r| r.filters), cx);
+                pick.set_items(Vec::new(), cx);
+            });
+            if provider == Some(Provider::Help) {
+                let items = help_rows()
+                    .into_iter()
+                    .map(|row| QuickItem::new(row.label).with_description(row.description))
+                    .collect();
+                pick.update(cx, |pick, cx| pick.set_items(items, cx));
+            }
+        }
+        let rest = registration.map_or(text, |r| &text[r.prefix.len()..]);
+        match provider {
+            Some(Provider::Line) => self.go_to_line_changed(rest, cx),
+            Some(Provider::Help) => {
+                // `?:` is `:`: typing a provider's prefix after `?` goes to it.
+                if let Some(other) = provider_for(rest)
+                    && !other.prefix.is_empty()
+                    && other.provider != Provider::Help
+                {
+                    self.quick_access(other.prefix, window, cx);
+                }
+            }
+            None => {}
         }
     }
 
