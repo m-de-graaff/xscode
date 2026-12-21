@@ -240,7 +240,8 @@ fn a_new_search_editor_searches_what_is_typed_in_it(cx: &mut TestAppContext) {
     let (inputs, editor) = active(&shell, cx);
     assert_eq!(
         text(&editor, cx),
-        "1 result - 1 file\n\na.txt:\n  2: hello again\n"
+        // With `defaultNumberOfContextLines` 1, the line before the match.
+        "1 result - 1 file\n\na.txt:\n  1  hello world\n  2: hello again\n"
     );
     assert_eq!(tab_name(&shell, cx).0, "Search: again");
     // Alt+C goes to the Search editor's toggle, not the Search view's.
@@ -278,8 +279,8 @@ fn a_double_click_on_a_result_opens_its_file_there(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     let (_, editor) = active(&shell, cx);
-    // `  2: hello again`: "again" from column 12.
-    let at = text_point(&editor, 4, 13, cx);
+    // `  2: hello again`, under its context line: "again" from column 12.
+    let at = text_point(&editor, 5, 13, cx);
     double_click(at, cx);
     let opened = cx.update(|_, cx| {
         let shell = shell.read(cx);
@@ -353,11 +354,221 @@ fn the_matches_are_marked_until_the_text_is_edited(cx: &mut TestAppContext) {
     let (_, editor) = active(&shell, cx);
     let marked =
         |cx: &mut VisualTestContext| cx.update(|_, cx| editor.read(cx).search_matches_shown());
-    assert_eq!(marked(cx), [Range::new(4, 12, 4, 17)]);
+    assert_eq!(marked(cx), [Range::new(5, 12, 5, 17)]);
     cx.update(|window, cx| editor.update(cx, |view, cx| window.focus(&view.focus, cx)));
     cx.simulate_input("x");
     cx.run_until_parked();
     assert!(marked(cx).is_empty());
     // An edit makes it unsaved.
     assert!(tab_name(&shell, cx).1);
+}
+
+#[test]
+fn context_lines_go_around_the_matches_as_vs_code_writes_them() {
+    let mut results = SearchResults::new(Some(PathBuf::from("/w")));
+    let mut found = file(
+        "/w/a.txt",
+        &[(2, "three", &[(0, 5)]), (9, "ten", &[(0, 3)])],
+    );
+    found.context = [(1, "two"), (3, "four"), (8, "nine"), (10, "eleven")]
+        .into_iter()
+        .map(|(line, text)| search::ContextLine {
+            line,
+            text: text.to_owned(),
+        })
+        .collect();
+    results.add(found);
+    let serialized = serialize_results(
+        &results,
+        SearchSortOrder::Default,
+        false,
+        Some(Path::new("/w")),
+    );
+    assert_eq!(
+        serialized.text,
+        "2 results - 1 file\n\na.txt:\n   2  two\n   3: three\n   4  four\n\n   9  nine\n  10: ten\n  11  eleven\n"
+    );
+    assert_eq!(
+        serialized.match_ranges,
+        [Range::new(5, 7, 5, 12), Range::new(9, 7, 9, 10)]
+    );
+}
+
+#[test]
+fn the_settings_are_written_at_the_top_of_the_file() {
+    let config = SearchConfig {
+        query: "a\\b\nc".to_owned(),
+        files_to_include: "src".to_owned(),
+        is_regex: true,
+        is_case_sensitive: true,
+        only_open_editors: true,
+        context_lines: 2,
+        ..SearchConfig::default()
+    };
+    let header = serialize_config(&config);
+    assert_eq!(
+        header,
+        "# Query: a\\\\b\\nc\n# Flags: CaseSensitive RegExp OpenEditors\n# Including: src\n# ContextLines: 2\n"
+    );
+    let lines: Vec<&str> = header.split('\n').collect();
+    let parsed = parse_config(&lines).unwrap();
+    assert_eq!(
+        parsed,
+        SearchConfig {
+            show_includes_excludes: true,
+            ..config
+        }
+    );
+    // Without a flag that needs it, `OpenEditors` is not written.
+    let plain = SearchConfig {
+        only_open_editors: true,
+        ..SearchConfig::default()
+    };
+    assert_eq!(serialize_config(&plain), "# Query: \n");
+    assert!(parse_config(&["# Query: a\\b"]).is_err());
+}
+
+#[test]
+fn a_saved_search_is_its_settings_then_its_results() {
+    let text = "# Query: hello\r\n# Flags: WordMatch IgnoreExcludeSettings\r\n\r\n1 result - 1 file\r\n\r\na.txt:\r\n  1: hello\r\n";
+    let (config, body) = parse_serialized(text).unwrap();
+    assert_eq!(config.query, "hello");
+    assert!(config.match_whole_word && !config.use_exclude_settings_and_ignore_files);
+    assert!(config.show_includes_excludes);
+    assert_eq!(body, "1 result - 1 file\n\na.txt:\n  1: hello\n");
+}
+
+#[test]
+fn a_saved_search_is_named_after_its_query() {
+    assert_eq!(suggested_file_name("hello"), "hello.code-search");
+    assert_eq!(suggested_file_name("fn (a|b)*"), "fn _a_b_.code-search");
+    assert_eq!(suggested_file_name(""), "Search.code-search");
+    assert_eq!(
+        saved_editor_name(Path::new("/w/hello.code-search")),
+        "Search: hello"
+    );
+}
+
+#[gpui::test]
+fn alt_l_and_alt_equals_change_the_context_lines(cx: &mut TestAppContext) {
+    let setup = setup();
+    fs::write(
+        setup.project.path().join("c.txt"),
+        "1\n2\n3\nfind\n5\n6\n7\n",
+    )
+    .unwrap();
+    let (shell, cx) = start(cx, &setup);
+    run(&shell, "search.action.openNewEditor", cx);
+    cx.simulate_input("find");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let (inputs, editor) = active(&shell, cx);
+    assert_eq!(
+        text(&editor, cx),
+        "1 result - 1 file\n\nc.txt:\n  3  3\n  4: find\n  5  5\n"
+    );
+    cx.simulate_keystrokes("alt-l");
+    cx.run_until_parked();
+    assert_eq!(
+        text(&editor, cx),
+        "1 result - 1 file\n\nc.txt:\n  4: find\n"
+    );
+    // From the number the input kept: 1 + 1.
+    cx.simulate_keystrokes("alt-=");
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| inputs.read(cx).context_shown));
+    assert_eq!(
+        text(&editor, cx),
+        "1 result - 1 file\n\nc.txt:\n  2  2\n  3  3\n  4: find\n  5  5\n  6  6\n"
+    );
+}
+
+#[gpui::test]
+fn a_search_editor_is_saved_with_its_settings_and_opens_again(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup);
+    run(&shell, "search.action.openNewEditor", cx);
+    cx.simulate_input("again");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let save_name = cx.update(|_, cx| shell.read(cx).active_doc().unwrap().save_name(cx));
+    assert_eq!(save_name, "again.code-search");
+    let path = setup.project.path().join("again.code-search");
+    let (_, editor) = active(&shell, cx);
+    cx.update(|window, cx| editor.update(cx, |view, cx| window.focus(&view.focus, cx)));
+    cx.simulate_keystrokes("ctrl-s");
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    cx.run_until_parked();
+    let saved = "# Query: again\n# ContextLines: 1\n\n1 result - 1 file\n\na.txt:\n  1  hello world\n  2: hello again\n";
+    assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+    assert_eq!(tab_name(&shell, cx), ("Search: again".to_owned(), false));
+    // Closed and opened again, it is a Search editor with its query and its results.
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open(path.clone(), window, cx)));
+    cx.run_until_parked();
+    let (inputs, editor) = active(&shell, cx);
+    let (query, context) = cx.update(|_, cx| {
+        let inputs = inputs.read(cx);
+        (inputs.query.read(cx).text(), inputs.context_line_count(cx))
+    });
+    assert_eq!((query.as_str(), context), ("again", 1));
+    assert_eq!(
+        text(&editor, cx),
+        "1 result - 1 file\n\na.txt:\n  1  hello world\n  2: hello again\n"
+    );
+    assert_eq!(tab_name(&shell, cx), ("Search: again".to_owned(), false));
+}
+
+#[gpui::test]
+fn find_in_files_searches_in_a_search_editor_with_search_mode(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup);
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.settings.search.mode = settings::SearchMode::ReuseEditor;
+        })
+    });
+    cx.simulate_keystrokes("ctrl-shift-f");
+    cx.run_until_parked();
+    let (first, _) = active(&shell, cx);
+    cx.simulate_input("again");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    // `reuseEditor` comes back to it; `newEditor` opens another.
+    cx.simulate_keystrokes("ctrl-shift-f");
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx).0, first);
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.settings.search.mode = settings::SearchMode::NewEditor;
+        })
+    });
+    cx.simulate_keystrokes("ctrl-shift-f");
+    cx.run_until_parked();
+    assert_ne!(active(&shell, cx).0, first);
+}
+
+#[gpui::test]
+fn with_no_context_lines_alt_enter_shows_the_views_own_results(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup);
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.settings.search.search_editor.context_lines = Some(0);
+        })
+    });
+    cx.simulate_input("again");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    // A file changed since the search: the editor shows what the view found, not a new search.
+    fs::write(setup.project.path().join("notes.md"), "again\n").unwrap();
+    cx.simulate_keystrokes("alt-enter");
+    cx.run_until_parked();
+    let (inputs, editor) = active(&shell, cx);
+    assert_eq!(
+        text(&editor, cx),
+        "1 result - 1 file\n\na.txt:\n  2: hello again\n"
+    );
+    assert!(!cx.update(|_, cx| inputs.read(cx).context_shown));
 }
