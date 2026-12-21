@@ -190,6 +190,123 @@ mod tests {
     }
 
     #[test]
+    fn the_search_views_defaults_are_vscodes() {
+        let search = SearchOptions::default();
+        assert_eq!(search.max_results, Some(20_000));
+        assert!(!search.smart_case);
+        assert!(search.search_on_type);
+        assert_eq!(search.search_on_type_debounce, 300);
+        assert_eq!(search.sort_order, SearchSortOrder::Default);
+        assert_eq!(search.default_view_mode, SearchViewMode::List);
+        assert_eq!(search.collapse_results, CollapseResults::AlwaysExpand);
+        assert!(!search.show_line_numbers);
+        assert_eq!(search.actions_position, ActionsPosition::Right);
+        assert!(!search.seed_with_nearest_word && !search.seed_on_focus);
+        assert_eq!(search.mode, SearchMode::View);
+        assert!(!search.quick_access_preserve_input);
+        assert_eq!(search.max_threads, None);
+        let editor = search.search_editor;
+        assert_eq!(editor.context_lines, Some(1));
+        assert_eq!(editor.double_click, SearchEditorDoubleClick::GoToLocation);
+        assert!(!editor.reuse_prior_configuration && !editor.focus_results_on_search);
+    }
+
+    #[test]
+    fn every_search_view_setting_is_read() {
+        let settings = Settings::parse(
+            r#"{
+                "search.maxResults": null,
+                "search.smartCase": true,
+                "search.searchOnType": false,
+                "search.searchOnTypeDebouncePeriod": 50,
+                "search.sortOrder": "countDescending",
+                "search.defaultViewMode": "tree",
+                "search.collapseResults": "auto",
+                "search.showLineNumbers": true,
+                "search.actionsPosition": "auto",
+                "search.seedWithNearestWord": true,
+                "search.seedOnFocus": true,
+                "search.mode": "newEditor",
+                "search.quickAccess.preserveInput": true,
+                "search.ripgrep.maxThreads": 4,
+                "search.searchEditor.defaultNumberOfContextLines": 3,
+                "search.searchEditor.doubleClickBehaviour": "openLocationToSide",
+                "search.searchEditor.reusePriorSearchConfiguration": true,
+                "search.searchEditor.focusResultsOnSearch": true,
+            }"#,
+        )
+        .unwrap();
+        let search = &settings.search;
+        assert_eq!(search.max_results, None);
+        assert!(search.smart_case && !search.search_on_type);
+        assert_eq!(search.search_on_type_debounce, 50);
+        assert_eq!(search.sort_order, SearchSortOrder::CountDescending);
+        assert_eq!(search.default_view_mode, SearchViewMode::Tree);
+        assert_eq!(search.collapse_results, CollapseResults::Auto);
+        assert!(search.show_line_numbers);
+        assert_eq!(search.actions_position, ActionsPosition::Auto);
+        assert!(search.seed_with_nearest_word && search.seed_on_focus);
+        assert_eq!(search.mode, SearchMode::NewEditor);
+        assert!(search.quick_access_preserve_input);
+        assert_eq!(search.max_threads, Some(4));
+        let editor = search.search_editor;
+        assert_eq!(editor.context_lines, Some(3));
+        assert_eq!(
+            editor.double_click,
+            SearchEditorDoubleClick::OpenLocationToSide
+        );
+        assert!(editor.reuse_prior_configuration && editor.focus_results_on_search);
+
+        // The other sort orders and modes, and values that are not valid.
+        let read = |text: &str| Settings::parse(text).unwrap().search;
+        assert_eq!(
+            read(r#"{ "search.sortOrder": "fileNames" }"#).sort_order,
+            SearchSortOrder::FileNames
+        );
+        assert_eq!(
+            read(r#"{ "search.sortOrder": "type" }"#).sort_order,
+            SearchSortOrder::Type
+        );
+        assert_eq!(
+            read(r#"{ "search.sortOrder": "modified" }"#).sort_order,
+            SearchSortOrder::Modified
+        );
+        assert_eq!(
+            read(r#"{ "search.sortOrder": "countAscending" }"#).sort_order,
+            SearchSortOrder::CountAscending
+        );
+        assert_eq!(
+            read(r#"{ "search.sortOrder": "sideways" }"#).sort_order,
+            SearchSortOrder::Default
+        );
+        assert_eq!(
+            read(r#"{ "search.mode": "reuseEditor" }"#).mode,
+            SearchMode::ReuseEditor
+        );
+        assert_eq!(
+            read(r#"{ "search.collapseResults": "alwaysCollapse" }"#).collapse_results,
+            CollapseResults::AlwaysCollapse
+        );
+        assert_eq!(read(r#"{ "search.maxResults": 5 }"#).max_results, Some(5));
+        assert_eq!(
+            read(r#"{ "search.ripgrep.maxThreads": 0 }"#).max_threads,
+            None
+        );
+        assert_eq!(
+            read(r#"{ "search.searchEditor.defaultNumberOfContextLines": null }"#)
+                .search_editor
+                .context_lines,
+            None
+        );
+        assert_eq!(
+            read(r#"{ "search.searchEditor.doubleClickBehaviour": "selectWord" }"#)
+                .search_editor
+                .double_click,
+            SearchEditorDoubleClick::SelectWord
+        );
+    }
+
+    #[test]
     fn search_exclude_goes_on_top_of_files_exclude() {
         let settings = Settings::parse(
             r#"{
