@@ -17,6 +17,6 @@ pub use language_ids::{
     Association, LanguageIds, PLAINTEXT_LANGUAGE_ID, UNKNOWN_LANGUAGE_ID, first_line, language_id,
     language_name, languages,
 };
-pub use outline::Symbol;
+pub use outline::{Symbol, SymbolKind};
 pub use scopes::Scope;
 pub use syntax::{ParseJob, Parsed, Syntax};

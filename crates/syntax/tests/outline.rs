@@ -2,7 +2,7 @@
 //! whose names sticky scroll pins.
 
 use buffer::{Eol, TextBuffer};
-use syntax::{Language, Symbol, Syntax};
+use syntax::{Language, Symbol, SymbolKind, Syntax};
 
 /// The symbols of a text, one per line, indented by depth: the line of the name, its text, and
 /// the lines of the whole symbol.
@@ -339,4 +339,158 @@ fn a_very_deep_tree_does_not_overflow_the_stack() {
             "{language:?}: {found:?}"
         );
     }
+}
+
+/// The name, kind and place of each symbol, as Go to Symbol shows them.
+fn named(language: Language, lines: &[&str]) -> Vec<(String, SymbolKind, usize, usize)> {
+    let buffer = TextBuffer::new(&lines.join("\n"), Eol::Lf);
+    let mut syntax = Syntax::new(language);
+    let job = syntax.parse_job(&buffer).expect("a parse to run");
+    syntax.parsed(job.run());
+    let snapshot = syntax.snapshot().expect("a tree that matches the text");
+    let mut found = Vec::new();
+    fn walk(symbols: &[Symbol], out: &mut Vec<(String, SymbolKind, usize, usize)>) {
+        for symbol in symbols {
+            out.push((
+                symbol.label.clone(),
+                symbol.kind,
+                symbol.name,
+                symbol.name_column,
+            ));
+            walk(&symbol.children, out);
+        }
+    }
+    walk(&snapshot.outline(&buffer), &mut found);
+    found
+}
+
+fn kinds(found: &[(String, SymbolKind, usize, usize)]) -> Vec<(&str, SymbolKind)> {
+    found
+        .iter()
+        .map(|(label, kind, _, _)| (label.as_str(), *kind))
+        .collect()
+}
+
+#[test]
+fn rust_names_and_kinds_are_rust_analyzers() {
+    let found = named(
+        Language::Rust,
+        &[
+            "struct Point { x: i32 }",
+            "enum Shape { Circle }",
+            "trait Draw { fn draw(&self); }",
+            "impl Draw for Point { fn draw(&self) {} }",
+            "impl Point {}",
+            "mod geometry {}",
+            "type Id = u32;",
+            "const MAX: u32 = 1;",
+            "static NAME: &str = \"a\";",
+            "macro_rules! square { () => {} }",
+            "union Bits { a: u32 }",
+            "extern \"C\" { fn abs(x: i32) -> i32; }",
+        ],
+    );
+    assert_eq!(
+        kinds(&found),
+        [
+            ("Point", SymbolKind::Struct),
+            ("x", SymbolKind::Field),
+            ("Shape", SymbolKind::Enum),
+            ("Circle", SymbolKind::EnumMember),
+            ("Draw", SymbolKind::Interface),
+            ("draw", SymbolKind::Function),
+            ("impl Draw for Point", SymbolKind::Object),
+            ("draw", SymbolKind::Function),
+            ("impl Point", SymbolKind::Object),
+            ("geometry", SymbolKind::Module),
+            ("Id", SymbolKind::TypeParameter),
+            ("MAX", SymbolKind::Constant),
+            ("NAME", SymbolKind::Constant),
+            ("square", SymbolKind::Function),
+            ("Bits", SymbolKind::Struct),
+            ("a", SymbolKind::Field),
+            ("extern \"C\"", SymbolKind::Namespace),
+            ("abs", SymbolKind::Function),
+        ]
+    );
+    // The name's place: `Point` on line 1 at column 8.
+    assert_eq!((found[0].2, found[0].3), (1, 8));
+}
+
+#[test]
+fn typescript_names_and_kinds_are_documentsymbols() {
+    let found = named(
+        Language::TypeScript,
+        &[
+            "export class Shape {",
+            "    constructor(private readonly id: string) {}",
+            "    get area(): number { return 0; }",
+            "    draw(): void {}",
+            "    size = 1;",
+            "}",
+            "interface Named { name: string; greet(): void; new (): Named; (): void; [key: string]: unknown; }",
+            "enum Color { Red }",
+            "namespace Space {}",
+            "function main() {}",
+            "const answer = 42;",
+            "describe('shapes', () => { const inner = 1; });",
+            "const config = { 'a-b': 1 };",
+        ],
+    );
+    assert_eq!(
+        kinds(&found),
+        [
+            ("Shape", SymbolKind::Class),
+            ("constructor", SymbolKind::Constructor),
+            ("id", SymbolKind::Property),
+            ("area", SymbolKind::Property),
+            ("draw", SymbolKind::Method),
+            ("size", SymbolKind::Property),
+            ("Named", SymbolKind::Interface),
+            ("name", SymbolKind::Property),
+            ("greet", SymbolKind::Method),
+            ("new()", SymbolKind::Constructor),
+            ("()", SymbolKind::Variable),
+            ("[]", SymbolKind::Variable),
+            ("Color", SymbolKind::Enum),
+            ("Red", SymbolKind::Variable),
+            ("Space", SymbolKind::Module),
+            ("main", SymbolKind::Function),
+            ("answer", SymbolKind::Variable),
+            ("describe('shapes') callback", SymbolKind::Function),
+            ("inner", SymbolKind::Variable),
+            ("config", SymbolKind::Variable),
+            ("a-b", SymbolKind::Variable),
+        ]
+    );
+}
+
+#[test]
+fn json_names_are_keys_and_kinds_the_types_of_values() {
+    let found = named(
+        Language::Json,
+        &[
+            "{",
+            "  \"name\": \"xscode\",",
+            "  \"version\": 1,",
+            "  \"private\": true,",
+            "  \"files\": [\"a\", { \"b\": null }],",
+            "  \"scripts\": {}",
+            "}",
+        ],
+    );
+    assert_eq!(
+        kinds(&found),
+        [
+            ("name", SymbolKind::String),
+            ("version", SymbolKind::Number),
+            ("private", SymbolKind::Boolean),
+            ("files", SymbolKind::Array),
+            ("0", SymbolKind::String),
+            ("1", SymbolKind::Module),
+            ("b", SymbolKind::Variable),
+            ("scripts", SymbolKind::Module),
+        ]
+    );
+    assert_eq!((found[0].2, found[0].3), (2, 3));
 }

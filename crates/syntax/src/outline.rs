@@ -10,6 +10,10 @@
 //!   Apache-2.0), without locals, as its `documentSymbol.search.excludeLocals` default has it.
 //! - JSON as vscode-json-languageservice's `findDocumentSymbols2` (MIT, Copyright (c) Microsoft
 //!   Corporation).
+//!
+//! Each symbol has the name and the kind Go to Symbol shows: TypeScript's navtree kinds as
+//! `getSymbolKind` of `documentSymbol.ts` maps them, rust-analyzer's as its `to_proto` does, and
+//! JSON's by the type of the value.
 
 use std::cell::Cell;
 
@@ -19,16 +23,53 @@ use tree_sitter::Node;
 use crate::Language;
 use crate::folds::{Snapshot, lines_of};
 
-/// A symbol of the outline. Lines are from 1.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A symbol of the outline. Lines and columns are from 1.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Symbol {
     /// The first and the last line of all of it: its `range`.
     pub start: usize,
     pub end: usize,
     /// The line its name starts on: its `selectionRange`.
     pub name: usize,
+    /// The column its name starts at, in characters.
+    pub name_column: usize,
+    /// What Go to Symbol shows.
+    pub label: String,
+    pub kind: SymbolKind,
     /// In the order of the text.
     pub children: Vec<Symbol>,
+}
+
+/// The LSP's `SymbolKind`, which VS Code's `languages.SymbolKind` follows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SymbolKind {
+    File,
+    Module,
+    Namespace,
+    Package,
+    Class,
+    Method,
+    Property,
+    Field,
+    Constructor,
+    Enum,
+    Interface,
+    Function,
+    #[default]
+    Variable,
+    Constant,
+    String,
+    Number,
+    Boolean,
+    Array,
+    Object,
+    Key,
+    Null,
+    EnumMember,
+    Struct,
+    Event,
+    Operator,
+    TypeParameter,
 }
 
 /// The most symbols of a JSON text: the `json.maxItemsComputed` default.
@@ -54,14 +95,14 @@ impl Snapshot {
                 }
                 .children(root, &mut items);
                 for item in items {
-                    item.into_symbols(&mut symbols);
+                    item.into_symbols(buffer, &mut symbols);
                 }
             }
             Language::Json => {
                 let mut left = MAX_JSON_SYMBOLS;
                 // Comments around the value are named children of the root too.
                 if let Some(value) = named_children(root).find(|node| node.kind() != "comment") {
-                    json_children(value, &mut symbols, &mut left, 0);
+                    json_children(value, buffer, &mut symbols, &mut left, 0);
                 }
             }
         }
@@ -69,13 +110,54 @@ impl Snapshot {
     }
 }
 
-fn symbol(node: Node, name: Node, children: Vec<Symbol>) -> Symbol {
+fn symbol(
+    node: Node,
+    name: Node,
+    label: String,
+    kind: SymbolKind,
+    buffer: &TextBuffer,
+    children: Vec<Symbol>,
+) -> Symbol {
     let (start, end) = lines_of(&node);
     Symbol {
         start,
         end,
         name: name.start_position().row + 1,
+        name_column: column_of(name, buffer),
+        label,
+        kind,
         children,
+    }
+}
+
+/// The column of a node's start, in characters from 1.
+fn column_of(node: Node, buffer: &TextBuffer) -> usize {
+    let line_start = node.start_byte() - node.start_position().column;
+    let mut before = String::new();
+    for chunk in buffer.byte_chunks(line_start..node.start_byte()) {
+        before.push_str(chunk);
+    }
+    before.chars().count() + 1
+}
+
+fn text_of(node: &Node, buffer: &TextBuffer) -> String {
+    let mut text = String::new();
+    for chunk in buffer.byte_chunks(node.byte_range()) {
+        text.push_str(chunk);
+    }
+    text
+}
+
+/// A string literal's text without its quotes; anything else as it is written.
+fn unquoted(node: &Node, buffer: &TextBuffer) -> String {
+    let text = text_of(node, buffer);
+    let quoted = text.len() >= 2
+        && matches!(text.as_bytes()[0], b'"' | b'\'' | b'`')
+        && text.as_bytes()[text.len() - 1] == text.as_bytes()[0];
+    if quoted {
+        text[1..text.len() - 1].to_owned()
+    } else {
+        text
     }
 }
 
@@ -122,16 +204,67 @@ fn rust_children(node: Node, buffer: &TextBuffer, out: &mut Vec<Symbol>, depth: 
             Some(name) => {
                 let mut children = Vec::new();
                 rust_children(child, buffer, &mut children, depth + 1);
-                out.push(symbol(child, name, children));
+                let (label, kind) = rust_label_and_kind(child, name, buffer);
+                out.push(symbol(child, name, label, kind, buffer, children));
             }
             None => rust_children(child, buffer, out, depth + 1),
         }
     }
 }
 
+/// rust-analyzer's label of a node, and `to_proto::structure_node_kind` of its kind: functions
+/// are functions in an `impl` too, macros functions, type aliases type parameters, statics
+/// constants, an `impl` an object and an `extern` block a namespace.
+fn rust_label_and_kind(node: Node, name: Node, buffer: &TextBuffer) -> (String, SymbolKind) {
+    let kind = match node.kind() {
+        "function_item" | "function_signature_item" | "macro_definition" => SymbolKind::Function,
+        "struct_item" | "union_item" => SymbolKind::Struct,
+        "enum_item" => SymbolKind::Enum,
+        "enum_variant" => SymbolKind::EnumMember,
+        "trait_item" => SymbolKind::Interface,
+        "mod_item" => SymbolKind::Module,
+        "type_item" => SymbolKind::TypeParameter,
+        "field_declaration" => SymbolKind::Field,
+        "static_item" | "const_item" => SymbolKind::Constant,
+        "impl_item" => SymbolKind::Object,
+        "foreign_mod_item" => SymbolKind::Namespace,
+        _ => SymbolKind::Variable,
+    };
+    let label = match node.kind() {
+        "impl_item" => {
+            let target = text_of(&name, buffer);
+            match node.child_by_field_name("trait") {
+                Some(trait_) => format!("impl {} for {target}", text_of(&trait_, buffer)),
+                None => format!("impl {target}"),
+            }
+        }
+        "foreign_mod_item" => format!("extern {}", text_of(&name, buffer)),
+        _ => text_of(&name, buffer),
+    };
+    (label, kind)
+}
+
 // JSON: `findDocumentSymbols2`.
 
-fn json_children(value: Node, out: &mut Vec<Symbol>, left: &mut usize, depth: usize) {
+/// `getSymbolKind` of the value's type.
+fn json_kind(value: Option<Node>) -> SymbolKind {
+    match value.map(|value| value.kind()) {
+        Some("object") => SymbolKind::Module,
+        Some("array") => SymbolKind::Array,
+        Some("string") => SymbolKind::String,
+        Some("number") => SymbolKind::Number,
+        Some("true" | "false") => SymbolKind::Boolean,
+        _ => SymbolKind::Variable,
+    }
+}
+
+fn json_children(
+    value: Node,
+    buffer: &TextBuffer,
+    out: &mut Vec<Symbol>,
+    left: &mut usize,
+    depth: usize,
+) {
     if depth == MAX_DEPTH {
         return;
     }
@@ -152,16 +285,29 @@ fn json_children(value: Node, out: &mut Vec<Symbol>, left: &mut usize, depth: us
             .collect(),
         _ => Vec::new(),
     };
-    for (node, name, value) in entries {
+    let array = value.kind() == "array";
+    for (index, (node, name, value)) in entries.into_iter().enumerate() {
         if *left == 0 {
             return;
         }
         *left -= 1;
         let mut children = Vec::new();
         if let Some(value) = value {
-            json_children(value, &mut children, left, depth + 1);
+            json_children(value, buffer, &mut children, left, depth + 1);
         }
-        out.push(symbol(node, name, children));
+        let label = if array {
+            index.to_string()
+        } else {
+            unquoted(&name, buffer)
+        };
+        out.push(symbol(
+            node,
+            name,
+            label,
+            json_kind(value),
+            buffer,
+            children,
+        ));
     }
 }
 
@@ -178,11 +324,11 @@ struct Item<'tree> {
 
 impl Item<'_> {
     /// `convertNavTree`: an item without a name shows when one of its children does.
-    fn into_symbols(self, out: &mut Vec<Symbol>) -> bool {
+    fn into_symbols(self, buffer: &TextBuffer, out: &mut Vec<Symbol>) -> bool {
         let mut children = Vec::new();
         let mut shown = self.named;
         for child in self.children {
-            shown |= child.into_symbols(&mut children);
+            shown |= child.into_symbols(buffer, &mut children);
         }
         if shown {
             // A name outside the range is not used.
@@ -193,11 +339,128 @@ impl Item<'_> {
                         && name.end_byte() <= self.node.end_byte()
                 })
                 .unwrap_or(self.node);
-            let mut symbol = symbol(self.node, name, children);
+            let (label, kind) = ts_label_and_kind(self.node, self.name, self.named, buffer);
+            let mut symbol = symbol(self.node, name, label, kind, buffer, children);
             symbol.start = first_line(self.node);
             out.push(symbol);
         }
         shown
+    }
+}
+
+/// `getItemName` and `getNodeKind` of an item, as `getSymbolKind` maps the kind.
+fn ts_label_and_kind(
+    node: Node,
+    name: Option<Node>,
+    named: bool,
+    buffer: &TextBuffer,
+) -> (String, SymbolKind) {
+    let has_token = |token: &str| {
+        (0..node.child_count())
+            .filter_map(|index| node.child(index))
+            .any(|child| !child.is_named() && child.kind() == token)
+    };
+    let kind = match node.kind() {
+        "method_definition" => {
+            let constructor = name.is_none()
+                || node
+                    .child_by_field_name("name")
+                    .is_some_and(|name| text_of(&name, buffer) == "constructor");
+            if constructor {
+                SymbolKind::Constructor
+            } else if has_token("get") || has_token("set") {
+                SymbolKind::Property
+            } else {
+                SymbolKind::Method
+            }
+        }
+        "method_signature" | "abstract_method_signature" => SymbolKind::Method,
+        "property_signature"
+        | "public_field_definition"
+        | "required_parameter"
+        | "optional_parameter" => SymbolKind::Property,
+        "function_declaration"
+        | "generator_function_declaration"
+        | "function_signature"
+        | "arrow_function"
+        | "function_expression"
+        | "generator_function" => SymbolKind::Function,
+        "class_declaration" | "abstract_class_declaration" | "class" => SymbolKind::Class,
+        "interface_declaration" => SymbolKind::Interface,
+        "enum_declaration" => SymbolKind::Enum,
+        "module" | "internal_module" | "ambient_declaration" => SymbolKind::Module,
+        "construct_signature" => SymbolKind::Constructor,
+        "export_statement" => match node.child_by_field_name("value").map(|v| v.kind()) {
+            Some("function_expression" | "generator_function") => SymbolKind::Function,
+            Some("class") => SymbolKind::Class,
+            _ => SymbolKind::Variable,
+        },
+        _ => SymbolKind::Variable,
+    };
+    let label = match node.kind() {
+        _ if !named => match node.kind() {
+            "class" => "<class>".to_owned(),
+            _ => "<function>".to_owned(),
+        },
+        "method_definition" if kind == SymbolKind::Constructor => "constructor".to_owned(),
+        "index_signature" => "[]".to_owned(),
+        "call_signature" => "()".to_owned(),
+        "construct_signature" => "new()".to_owned(),
+        "ambient_declaration" => "global".to_owned(),
+        "export_statement" if name.is_none() => {
+            if has_token("=") {
+                "export=".to_owned()
+            } else {
+                "default".to_owned()
+            }
+        }
+        "arrow_function" | "function_expression" | "generator_function" | "class"
+            if name.is_none() =>
+        {
+            callback_name(node, buffer).unwrap_or_else(|| "<function>".to_owned())
+        }
+        "spread_element" => text_of(&node, buffer),
+        _ => match name {
+            Some(name) if name.kind() == "computed_property_name" => text_of(&name, buffer),
+            Some(name) => unquoted(&name, buffer),
+            None => "<unknown>".to_owned(),
+        },
+    };
+    (label, kind)
+}
+
+/// `getFunctionOrClassName` of a callback: `describe('a') callback`, with the string arguments
+/// of the call as they are written.
+fn callback_name(node: Node, buffer: &TextBuffer) -> Option<String> {
+    let arguments = node
+        .parent()
+        .filter(|parent| parent.kind() == "arguments")?;
+    let call = arguments
+        .parent()
+        .filter(|call| call.kind() == "call_expression")?;
+    let called = called_name(call.child_by_field_name("function")?, buffer)?;
+    let strings: Vec<String> = named_children(arguments)
+        .filter(|argument| matches!(argument.kind(), "string" | "template_string"))
+        .map(|argument| text_of(&argument, buffer))
+        .collect();
+    Some(format!("{called}({}) callback", strings.join(", ")))
+}
+
+/// `getCalledExpressionName`: a name, or `a.b` of a property access.
+fn called_name(node: Node, buffer: &TextBuffer) -> Option<String> {
+    match node.kind() {
+        "identifier" => Some(text_of(&node, buffer)),
+        "member_expression" => {
+            let right = text_of(&node.child_by_field_name("property")?, buffer);
+            match node
+                .child_by_field_name("object")
+                .and_then(|object| called_name(object, buffer))
+            {
+                Some(left) => Some(format!("{left}.{right}")),
+                None => Some(right),
+            }
+        }
+        _ => None,
     }
 }
 

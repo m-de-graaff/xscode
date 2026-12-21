@@ -42,6 +42,7 @@ fn symbol(start: usize, end: usize, name: usize, children: Vec<Symbol>) -> Symbo
         end,
         name,
         children,
+        ..Symbol::default()
     }
 }
 
