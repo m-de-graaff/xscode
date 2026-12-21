@@ -7,6 +7,411 @@
 //! the pattern (look-around, backreferences). `fixRegexNewline`, `fixNewline` and
 //! `unicodeEscapesToPCRE2` are ported from the same file.
 
+use std::fmt;
+
+use grep_matcher::{ByteSet, LineMatchKind, LineTerminator, Match, Matcher, NoCaptures, NoError};
+use regex_syntax::ast::{self, Ast, ClassSet, ClassSetItem, LiteralKind, SpecialLiteralKind};
+
+/// What the search view asks for: the text and its three toggles.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TextQuery {
+    pub pattern: String,
+    pub is_regex: bool,
+    pub is_case_sensitive: bool,
+    pub is_word_match: bool,
+    /// The pattern can match across lines: `queryBuilder.ts` sets it for a regular expression
+    /// that names a line break, or text that holds one.
+    pub is_multiline: bool,
+}
+
+impl TextQuery {
+    /// A query as `QueryBuilder.text` makes it: `is_multiline` from the pattern, and with
+    /// `search.smartCase` a pattern without capitals ignores case.
+    pub fn new(
+        pattern: &str,
+        is_regex: bool,
+        match_case: bool,
+        whole_word: bool,
+        smart_case: bool,
+    ) -> Self {
+        let is_case_sensitive = if smart_case && !match_case {
+            if is_regex {
+                regex_has_capital(pattern)
+            } else {
+                pattern.chars().any(char::is_uppercase)
+            }
+        } else {
+            match_case
+        };
+        let is_multiline = if is_regex {
+            is_multiline_regex_source(pattern)
+        } else {
+            pattern.contains('\n')
+        };
+        Self {
+            pattern: pattern.to_owned(),
+            is_regex,
+            is_case_sensitive,
+            is_word_match: whole_word,
+            is_multiline,
+        }
+    }
+}
+
+/// `strings.isMultilineRegexSource`: the pattern names `\n`, `\r` or `\W`.
+pub fn is_multiline_regex_source(search: &str) -> bool {
+    if search.is_empty() {
+        return false;
+    }
+    let chars: Vec<char> = search.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\n' {
+            return true;
+        }
+        if chars[i] == '\\' {
+            i += 1;
+            if i >= chars.len() {
+                break;
+            }
+            if matches!(chars[i], 'n' | 'r' | 'W') {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `strings.containsUppercaseCharacter(pattern, true)`: a capital outside an escape.
+fn regex_has_capital(pattern: &str) -> bool {
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            chars.next();
+        } else if c.is_uppercase() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Why a query could not be searched for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryError(pub String);
+
+impl fmt::Display for QueryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for QueryError {}
+
+/// The compiled query: Rust's regex engine, or PCRE2 for what it cannot take.
+#[derive(Debug, Clone)]
+pub enum TextMatcher {
+    Rust(grep_regex::RegexMatcher),
+    Pcre2(grep_pcre2::RegexMatcher),
+}
+
+impl TextMatcher {
+    /// Compiles the query as `getRgArgs` has ripgrep do it.
+    pub fn new(query: &TextQuery) -> Result<Self, QueryError> {
+        let mut pattern = query.pattern.clone();
+        let mut is_regex = query.is_regex;
+        // ripgrep takes `--` for its separator; VS Code searches for it as a regular expression.
+        if pattern == "--" {
+            is_regex = true;
+            pattern = "\\-\\-".to_owned();
+        }
+        if query.is_multiline && !is_regex {
+            pattern = escape_regex(&pattern);
+            is_regex = true;
+        }
+        if is_regex {
+            pattern = unicode_escapes_to_pcre2(&pattern);
+        }
+        let fixed_strings;
+        if query.is_word_match {
+            pattern = whole_word_source(&pattern, is_regex);
+            fixed_strings = false;
+        } else if is_regex {
+            pattern = fix_newline(&fix_regex_newline(&pattern));
+            fixed_strings = false;
+        } else {
+            fixed_strings = true;
+        }
+        let mut rust = grep_regex::RegexMatcherBuilder::new();
+        rust.case_insensitive(!query.is_case_sensitive)
+            .multi_line(true)
+            .crlf(true)
+            .fixed_strings(fixed_strings);
+        if !query.is_multiline {
+            rust.line_terminator(Some(b'\n'));
+        }
+        let rust_error = match rust.build(&pattern) {
+            Ok(matcher) => return Ok(Self::Rust(matcher)),
+            Err(err) => err,
+        };
+        if fixed_strings {
+            return Err(QueryError(rust_error.to_string()));
+        }
+        let mut pcre2 = grep_pcre2::RegexMatcherBuilder::new();
+        pcre2
+            .caseless(!query.is_case_sensitive)
+            .multi_line(true)
+            .crlf(true)
+            .utf(true)
+            .ucp(true)
+            .jit_if_available(true);
+        pcre2
+            .build(&pattern)
+            .map(Self::Pcre2)
+            // The first engine's message: it is the one ripgrep shows when both fail.
+            .map_err(|_| QueryError(rust_error.to_string()))
+    }
+
+    /// Whether PCRE2 took the pattern.
+    pub fn is_pcre2(&self) -> bool {
+        matches!(self, Self::Pcre2(_))
+    }
+}
+
+impl Matcher for TextMatcher {
+    type Captures = NoCaptures;
+    type Error = NoError;
+
+    fn find_at(&self, haystack: &[u8], at: usize) -> Result<Option<Match>, NoError> {
+        Ok(match self {
+            Self::Rust(matcher) => matcher.find_at(haystack, at).unwrap_or(None),
+            Self::Pcre2(matcher) => matcher.find_at(haystack, at).unwrap_or(None),
+        })
+    }
+
+    fn new_captures(&self) -> Result<NoCaptures, NoError> {
+        Ok(NoCaptures::new())
+    }
+
+    fn non_matching_bytes(&self) -> Option<&ByteSet> {
+        match self {
+            Self::Rust(matcher) => matcher.non_matching_bytes(),
+            Self::Pcre2(matcher) => matcher.non_matching_bytes(),
+        }
+    }
+
+    fn line_terminator(&self) -> Option<LineTerminator> {
+        match self {
+            Self::Rust(matcher) => matcher.line_terminator(),
+            Self::Pcre2(matcher) => matcher.line_terminator(),
+        }
+    }
+
+    fn find_candidate_line(&self, haystack: &[u8]) -> Result<Option<LineMatchKind>, NoError> {
+        Ok(match self {
+            Self::Rust(matcher) => matcher.find_candidate_line(haystack).unwrap_or(None),
+            Self::Pcre2(matcher) => matcher.find_candidate_line(haystack).unwrap_or(None),
+        })
+    }
+}
+
+/// `strings.escapeRegExpCharacters`.
+pub fn escape_regex(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        if "\\{}*+?|^$.[]()".contains(c) {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped
+}
+
+/// `createRegExp(pattern, isRegex, { wholeWord: true }).source`: `\b` on each side that starts
+/// or ends with a word character.
+fn whole_word_source(pattern: &str, is_regex: bool) -> String {
+    let mut source = if is_regex {
+        pattern.to_owned()
+    } else {
+        escape_regex(pattern)
+    };
+    let is_word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    if is_word(source.chars().next()) {
+        source.insert_str(0, "\\b");
+    }
+    if is_word(source.chars().last()) {
+        source.push_str("\\b");
+    }
+    source
+}
+
+/// `unicodeEscapesToPCRE2`: `\u1234` and `\u{1234}` become `\x{1234}`, which both engines take.
+pub fn unicode_escapes_to_pcre2(pattern: &str) -> String {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut out = String::with_capacity(pattern.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '\\' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        // A backslash: `\\` stays as it is, `\u` with four hex digits (or four in braces) turns.
+        let Some(&next) = chars.get(i + 1) else {
+            out.push('\\');
+            break;
+        };
+        if next == 'u' || next == 'U' {
+            let hex = |from: usize| -> Option<String> {
+                let digits: String = chars.get(from..from + 4)?.iter().collect();
+                digits
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric())
+                    .then_some(digits)
+            };
+            if let Some(digits) = hex(i + 2) {
+                out.push_str(&format!("\\x{{{digits}}}"));
+                i += 6;
+                continue;
+            }
+            if chars.get(i + 2) == Some(&'{')
+                && let Some(digits) = hex(i + 3)
+                && chars.get(i + 7) == Some(&'}')
+            {
+                out.push_str(&format!("\\x{{{digits}}}"));
+                i += 8;
+                continue;
+            }
+        }
+        out.push('\\');
+        out.push(next);
+        i += 2;
+    }
+    out
+}
+
+/// `fixNewline`: a line break in the text matches `\r\n` too.
+pub fn fix_newline(pattern: &str) -> String {
+    pattern.replace('\n', "\\r?\\n")
+}
+
+/// `fixRegexNewline`: each `\n` of a regular expression matches `\r\n` too, with the care that a
+/// character class and a quantifier need. A pattern that does not parse is left as it is, as is a
+/// `\n` in a lookbehind (which `regex-syntax` does not parse either).
+pub fn fix_regex_newline(pattern: &str) -> String {
+    let Ok(ast) = ast::parse::Parser::new().parse(pattern) else {
+        return pattern.to_owned();
+    };
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    collect_newline_fixes(pattern, &ast, false, &mut edits);
+    edits.sort_by_key(|edit| edit.0);
+    let mut output = String::with_capacity(pattern.len() + 8 * edits.len());
+    let mut emitted = 0;
+    for (start, end, text) in edits {
+        if start < emitted {
+            continue;
+        }
+        output.push_str(&pattern[emitted..start]);
+        output.push_str(&text);
+        emitted = end;
+    }
+    output.push_str(&pattern[emitted..]);
+    output
+}
+
+fn is_line_feed(kind: &LiteralKind) -> bool {
+    matches!(kind, LiteralKind::Special(SpecialLiteralKind::LineFeed))
+}
+
+/// Walks the pattern. `quantified`: the node is the operand of a quantifier.
+fn collect_newline_fixes(
+    pattern: &str,
+    node: &Ast,
+    quantified: bool,
+    edits: &mut Vec<(usize, usize, String)>,
+) {
+    match node {
+        Ast::Literal(literal) if is_line_feed(&literal.kind) => {
+            let text = if quantified { "(?:\\r?\\n)" } else { "\\r?\\n" };
+            edits.push((
+                literal.span.start.offset,
+                literal.span.end.offset,
+                text.into(),
+            ));
+        }
+        Ast::ClassBracketed(class) => {
+            let ClassSet::Item(ClassSetItem::Union(union)) = &class.kind else {
+                if let ClassSet::Item(ClassSetItem::Literal(literal)) = &class.kind
+                    && is_line_feed(&literal.kind)
+                {
+                    fix_class(pattern, class, literal, quantified, edits);
+                }
+                return;
+            };
+            let line_feed = union.items.iter().find_map(|item| match item {
+                ClassSetItem::Literal(literal) if is_line_feed(&literal.kind) => Some(literal),
+                _ => None,
+            });
+            if let Some(literal) = line_feed {
+                fix_class(pattern, class, literal, quantified, edits);
+            }
+        }
+        Ast::Repetition(repetition) => {
+            collect_newline_fixes(pattern, &repetition.ast, true, edits);
+        }
+        // A group passes on whether it is quantified: VS Code looks at the nearest quantifier.
+        Ast::Group(group) => collect_newline_fixes(pattern, &group.ast, quantified, edits),
+        Ast::Concat(concat) => {
+            for ast in &concat.asts {
+                collect_newline_fixes(pattern, ast, quantified, edits);
+            }
+        }
+        Ast::Alternation(alternation) => {
+            for ast in &alternation.asts {
+                collect_newline_fixes(pattern, ast, quantified, edits);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A `\n` in a bracket expression: `[a-z\n]` becomes `(?:[a-z]|\r?\n)`, `[^a-z\n]` becomes
+/// `(?!\r?\n|[a-z])`, or `[^a-z]` (`.` when nothing is left) when quantified.
+fn fix_class(
+    pattern: &str,
+    class: &ast::ClassBracketed,
+    literal: &ast::Literal,
+    quantified: bool,
+    edits: &mut Vec<(usize, usize, String)>,
+) {
+    let (start, end) = (class.span.start.offset, class.span.end.offset);
+    let (char_start, char_end) = (literal.span.start.offset, literal.span.end.offset);
+    let open = if class.negated { 2 } else { 1 };
+    let other = format!(
+        "{}{}",
+        &pattern[start + open..char_start],
+        &pattern[char_end..end - 1]
+    );
+    let text = if class.negated {
+        if quantified {
+            if other.is_empty() {
+                ".".to_owned()
+            } else {
+                format!("[^{other}]")
+            }
+        } else if other.is_empty() {
+            "(?!\\r?\\n)".to_owned()
+        } else {
+            format!("(?!\\r?\\n|[{other}])")
+        }
+    } else if other.is_empty() {
+        "\\r?\\n".to_owned()
+    } else {
+        format!("(?:[{other}]|\\r?\\n)")
+    };
+    edits.push((start, end, text));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
