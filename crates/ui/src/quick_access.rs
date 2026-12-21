@@ -16,6 +16,7 @@ use crate::go_to_file::FileRow;
 use crate::go_to_symbol::FlatSymbol;
 use crate::goto_line::ViewState;
 use crate::keymap;
+use crate::open_recent::Recent;
 use crate::quick_pick::{self, Accept, CLOSE_DURATION, QuickEvent, QuickItem, QuickPick};
 use crate::shell::Shell;
 use providers::{Provider, help_rows, provider_for};
@@ -58,6 +59,8 @@ pub enum Purpose {
         reopen: bool,
         keys: Vec<&'static str>,
     },
+    /// File > Open Recent, and the folder or file of each row.
+    Recent(Vec<Recent>),
 }
 
 pub struct QuickInput {
@@ -197,6 +200,15 @@ impl Shell {
                 if let Some(editor) = access.editors.get(*item).copied() {
                     self.editor_row_closed(editor, window, cx);
                 }
+            }
+            (QuickEvent::Accepted(Some(index), _), Purpose::Recent(entries)) => {
+                if let Some(entry) = entries.get(*index).cloned() {
+                    self.recent_picked(entry, window, cx);
+                }
+            }
+            (QuickEvent::Button(item, _), Purpose::Recent(_)) => {
+                let item = *item;
+                self.recent_button(item, cx);
             }
             (QuickEvent::Accepted(Some(index), _), Purpose::Language(_)) => {
                 let index = *index;

@@ -217,6 +217,7 @@ impl Shell {
             if let Ok(Ok(Some(paths))) = chosen.await
                 && let Some(path) = paths.into_iter().next()
             {
+                let _ = shell.update(cx, |shell, _| shell.remember_recent_file(&path));
                 open(&shell, path, false, cx).await;
             }
         });

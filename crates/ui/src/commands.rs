@@ -730,6 +730,11 @@ const COMMANDS: &[(&str, Command)] = &[
         "workbench.action.clearCommandHistory",
         Command::Window(Shell::clear_command_history),
     ),
+    // `open_recent.rs`.
+    (
+        "workbench.action.openRecent",
+        Command::Window(Shell::open_recent),
+    ),
     // `go_to_symbol.rs`.
     (
         "workbench.action.gotoSymbol",

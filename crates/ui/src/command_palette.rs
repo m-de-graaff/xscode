@@ -821,6 +821,36 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::Editor,
     },
     PaletteCommand {
+        id: "workbench.action.showEditorsInActiveGroup",
+        category: Some("View"),
+        title: "Show Editors in Active Group By Most Recently Used",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "workbench.action.showAllEditorsByMostRecentlyUsed",
+        category: Some("View"),
+        title: "Show All Editors By Most Recently Used",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "workbench.action.quickOpenPreviousRecentlyUsedEditor",
+        category: Some("View"),
+        title: "Quick Open Previous Recently Used Editor",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "workbench.action.openView",
+        category: Some("View"),
+        title: "Open View",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "workbench.action.openRecent",
+        category: Some("File"),
+        title: "Open Recent...",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
         id: "workbench.action.gotoSymbol",
         category: None,
         title: "Go to Symbol in Editor...",

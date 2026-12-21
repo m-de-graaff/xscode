@@ -48,6 +48,8 @@ pub enum RowIcon {
     File(PathBuf),
     /// One of the workbench's icons, as a symbol's kind.
     Lucide(&'static str),
+    /// A folder's icon, as Open Recent's.
+    Folder(PathBuf),
 }
 
 /// A button at the right of a row, shown on the row with the keyboard and the one under the
@@ -476,7 +478,7 @@ impl QuickPick {
             return false;
         }
         // Ctrl+P again in quick open: the next row, and letting go of Ctrl opens it.
-        if id.ends_with("InFilePicker") {
+        if id.ends_with("InFilePicker") || id.ends_with("InRecentFilesPicker") {
             self.quick_navigate = true;
         }
         let count = self.shown.len();
@@ -495,10 +497,12 @@ impl QuickPick {
         self.active = match id {
             "quickInput.next"
             | "workbench.action.quickOpenNavigateNextInEditorPicker"
-            | "workbench.action.quickOpenNavigateNextInFilePicker" => next_row,
+            | "workbench.action.quickOpenNavigateNextInFilePicker"
+            | "workbench.action.quickOpenNavigateNextInRecentFilesPicker" => next_row,
             "quickInput.previous"
             | "workbench.action.quickOpenNavigatePreviousInEditorPicker"
-            | "workbench.action.quickOpenNavigatePreviousInFilePicker" => previous_row,
+            | "workbench.action.quickOpenNavigatePreviousInFilePicker"
+            | "workbench.action.quickOpenNavigatePreviousInRecentFilesPicker" => previous_row,
             "quickInput.nextSeparatorWithQuickAccessFallback" if self.quick_navigate => next_row,
             "quickInput.previousSeparatorWithQuickAccessFallback" if self.quick_navigate => {
                 previous_row
@@ -576,6 +580,10 @@ impl QuickPick {
             RowIcon::File(path) => {
                 let language = file_icons::language_id(path, None);
                 let item = file_icons::describe(path, ItemKind::File, false, Some(language));
+                file_icons::icon(&item, window, cx)?.into_any_element()
+            }
+            RowIcon::Folder(path) => {
+                let item = file_icons::describe(path, ItemKind::Folder, false, None);
                 file_icons::icon(&item, window, cx)?.into_any_element()
             }
             RowIcon::Lucide(icon) => svg()
@@ -792,6 +800,8 @@ pub const QUICK_INPUT_COMMANDS: &[&str] = &[
     "workbench.action.quickOpenNavigatePreviousInEditorPicker",
     "workbench.action.quickOpenNavigateNextInFilePicker",
     "workbench.action.quickOpenNavigatePreviousInFilePicker",
+    "workbench.action.quickOpenNavigateNextInRecentFilesPicker",
+    "workbench.action.quickOpenNavigatePreviousInRecentFilesPicker",
     "quickInput.next",
     "quickInput.previous",
     "quickInput.pageNext",

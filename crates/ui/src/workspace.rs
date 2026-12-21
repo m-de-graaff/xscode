@@ -92,6 +92,9 @@ impl Shell {
             Some(folder) => self.use_folder(Some(folder), window, cx),
             None => self.empty_window_editors(),
         };
+        if let Some(file) = &file {
+            self.remember_recent_file(file);
+        }
         self.open_or_restore(file, kept, window, cx);
     }
 
@@ -125,6 +128,9 @@ impl Shell {
         };
         if let Some(workspace) = &mut self.workspace {
             workspace.find = kept.find;
+        }
+        if let Some(folder) = self.workspace.as_ref().map(|w| w.folder.clone()) {
+            self.remember_recent_folder(&folder);
         }
         self.editor_history = match &self.store {
             Some(store) => store

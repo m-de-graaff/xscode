@@ -10,7 +10,9 @@ use gpui::{
     rgba,
 };
 use settings::{ActivityBarLocation, PanelLocation, Settings, SideBarLocation};
-use state::{Backups, CommandHistory, EditorHistory, LayoutState, PanelPosition, StateStore};
+use state::{
+    Backups, CommandHistory, EditorHistory, LayoutState, PanelPosition, RecentlyOpened, StateStore,
+};
 
 use crate::active_theme;
 use crate::activity_bar::{self, ActivityItem};
@@ -89,6 +91,8 @@ pub struct Shell {
     pub command_history: CommandHistory,
     /// The text after `>`, for `workbench.commandPalette.preserveInput`.
     pub last_command_palette: String,
+    /// File > Open Recent's folders and files: `history.recentlyOpenedPathsList`.
+    pub recently_opened: RecentlyOpened,
     /// The editors that were active, the last first, as VS Code's `EditorsObserver` keeps them.
     pub editor_mru: Vec<(GroupId, DocId)>,
     /// Has the focus when no editor is open, so that keys work.
@@ -205,6 +209,15 @@ impl Shell {
                 })
             })
             .unwrap_or_default();
+        let recently_opened = store
+            .as_ref()
+            .map(|store| {
+                store.load_recently_opened().unwrap_or_else(|err| {
+                    eprintln!("could not read the recently opened: {err}");
+                    RecentlyOpened::default()
+                })
+            })
+            .unwrap_or_default();
         let layout = store
             .as_ref()
             .map(|store| {
@@ -249,6 +262,7 @@ impl Shell {
             last_quick_open: String::new(),
             command_history,
             last_command_palette: String::new(),
+            recently_opened,
             editor_mru: Vec::new(),
             focus,
         }
