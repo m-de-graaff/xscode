@@ -33,6 +33,7 @@ mod quick_access;
 mod quick_pick;
 mod sashes;
 mod scroll_test;
+mod search_editor;
 mod search_view;
 mod shell;
 mod status_bar;
