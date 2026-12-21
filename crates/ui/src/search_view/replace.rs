@@ -275,6 +275,8 @@ impl Shell {
                 let open = shell.update(cx, |shell, cx| shell.replace_in_open_file(&file, cx));
                 let Ok(open) = open else { return };
                 let replaced = match open {
+                    // Nothing replaced: the file keeps its unsaved edits, unsaved.
+                    Some((_, ids, _, _)) if ids.is_empty() => ids,
                     Some((doc, ids, before, after)) => {
                         undo.files.push(Undo::Open { doc, before, after });
                         if shell
@@ -722,6 +724,45 @@ mod tests {
         cx.simulate_keystrokes("ctrl-z");
         cx.run_until_parked();
         assert_eq!(text(cx), "hello world\nhello again\n");
+    }
+
+    #[gpui::test]
+    fn an_open_file_with_nothing_left_to_replace_is_not_saved(cx: &mut TestAppContext) {
+        let setup = setup();
+        let (shell, cx) = start(cx, &setup);
+        let path = setup.project.path().join("a.txt");
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.open_file_selecting(path.clone(), None, true, false, false, window, cx);
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show_search(window, cx)));
+        search("hello", cx);
+        // Unsaved edits take away every match the search found in the open file.
+        cx.update(|_, cx| {
+            let view = shell.read(cx).active_view().unwrap();
+            view.update(cx, |view, cx| {
+                view.editor.edit(&[
+                    Edit::new(Range::new(1, 1, 1, 2), "j".to_owned()),
+                    Edit::new(Range::new(2, 1, 2, 2), "j".to_owned()),
+                ]);
+                view.changed(crate::editor_view::Reveal::Nothing, cx);
+            });
+        });
+        replace_with(&shell, "bye", cx);
+        focus_row(&shell, RowKey::File(path.clone()), cx);
+        run(&shell, "search.action.replaceAllInFile", cx);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "hello world\nhello again\n"
+        );
+        let undo = view(&shell, cx, |view, _| {
+            view.last_replace
+                .as_ref()
+                .map_or(0, |undo| undo.files.len())
+        });
+        assert_eq!(undo, 0);
     }
 
     #[gpui::test]
