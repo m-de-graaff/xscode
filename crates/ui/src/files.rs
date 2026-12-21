@@ -767,6 +767,15 @@ async fn may_discard_for_reopen(
     ask(cx, message, Some(detail), &buttons).await == 0
 }
 
+/// Saves a file the window changed itself, as Replace in Files does.
+pub(crate) async fn save_doc(
+    shell: &WeakEntity<Shell>,
+    id: DocId,
+    cx: &mut AsyncWindowContext,
+) -> bool {
+    save(shell, id, false, cx).await
+}
+
 /// Saves the file, under another name with `save_as`. Returns whether everything is saved: false
 /// after a cancelled question, and when the text changed during the save.
 async fn save(

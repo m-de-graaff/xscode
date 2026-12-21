@@ -8,6 +8,534 @@
 //! A match whose text is no longer there is left as it is.
 //! MIT, Copyright (c) Microsoft Corporation.
 
+use std::ops::Not;
+use std::path::{Path, PathBuf};
+
+use backend::{Expected, FileStat, WriteOptions};
+use buffer::{Edit, Range};
+use gpui::{AppContext, Context, Window};
+use search::{ReplacePattern, TextRange};
+
+use super::SearchView;
+use super::list::RowKey;
+use super::results::{Row, replaced_text, text_at};
+use crate::editors::part::DocId;
+use crate::files::{self, ask};
+use crate::shell::Shell;
+
+/// What to replace or dismiss: a row of the results, or all of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplaceTarget {
+    Row(RowKey),
+    All,
+}
+
+/// The replacements of one file: each match's range, the text it had and what it becomes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileReplacement {
+    pub path: PathBuf,
+    pub matches: Vec<(u64, TextRange, String, String)>,
+}
+
+/// How a file was before a replacement and after it, to undo it.
+#[derive(Debug, Clone)]
+enum Undo {
+    Open {
+        doc: DocId,
+        before: String,
+        after: String,
+    },
+    Closed {
+        path: PathBuf,
+        before: Vec<u8>,
+        written: FileStat,
+    },
+}
+
+/// The last replacement, across its files.
+#[derive(Debug, Clone, Default)]
+pub struct ReplaceUndo {
+    files: Vec<Undo>,
+}
+
+/// `Replaced {0} occurrences across {1} files with '{2}'.`, and its other forms.
+pub fn after_replace_all_message(occurrences: usize, files: usize, with: &str) -> String {
+    let what = if occurrences == 1 {
+        "occurrence"
+    } else {
+        "occurrences"
+    };
+    let where_ = if files == 1 { "file" } else { "files" };
+    if with.is_empty() {
+        format!("Replaced {occurrences} {what} across {files} {where_}.")
+    } else {
+        format!("Replaced {occurrences} {what} across {files} {where_} with '{with}'.")
+    }
+}
+
+/// `Replace {0} occurrences across {1} files with '{2}'?`, and its other forms; a long
+/// replacement shows its first 10 lines.
+pub fn replace_all_confirmation(occurrences: usize, files: usize, with: &str) -> String {
+    let what = if occurrences == 1 {
+        "occurrence"
+    } else {
+        "occurrences"
+    };
+    let where_ = if files == 1 { "file" } else { "files" };
+    let lines: Vec<&str> = with.split('\n').collect();
+    let shown = if lines.len() > 10 {
+        format!("{}\n...", lines[..10].join("\n"))
+    } else {
+        with.to_owned()
+    };
+    if shown.is_empty() {
+        format!("Replace {occurrences} {what} across {files} {where_}?")
+    } else {
+        format!("Replace {occurrences} {what} across {files} {where_} with '{shown}'?")
+    }
+}
+
+/// The text a match had, as a range of `text` shows it, without `\r`.
+fn same_text(found: &str, expected: &str) -> bool {
+    found.replace("\r\n", "\n") == expected.replace("\r\n", "\n")
+}
+
+/// The replacement, with the line breaks of the file.
+fn with_line_breaks(text: &str, crlf: bool) -> String {
+    if crlf {
+        text.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        text.to_owned()
+    }
+}
+
+impl SearchView {
+    /// The replacement pattern of the replace input, for the query of the search input.
+    pub fn replace_pattern(&self, smart_case: bool, cx: &gpui::App) -> Option<ReplacePattern> {
+        let query = self.text_query(smart_case, cx);
+        ReplacePattern::new(&self.replace.read(cx).text(), &query).ok()
+    }
+
+    /// The files and matches a target covers.
+    fn target_matches(&self, target: &ReplaceTarget) -> Vec<(PathBuf, Vec<u64>)> {
+        let files = self.results.files();
+        let whole = |path: &Path| {
+            files
+                .iter()
+                .find(|file| file.path == path)
+                .map(|file| {
+                    (
+                        file.path.clone(),
+                        file.matches.iter().map(|found| found.id).collect(),
+                    )
+                })
+                .into_iter()
+                .collect()
+        };
+        match target {
+            ReplaceTarget::All => files
+                .iter()
+                .map(|file| {
+                    (
+                        file.path.clone(),
+                        file.matches.iter().map(|found| found.id).collect(),
+                    )
+                })
+                .collect(),
+            ReplaceTarget::Row(RowKey::Match(path, id)) => vec![(path.clone(), vec![*id])],
+            ReplaceTarget::Row(RowKey::File(path)) => whole(path),
+            ReplaceTarget::Row(RowKey::Folder(folder)) => files
+                .iter()
+                .filter(|file| file.path.starts_with(folder))
+                .map(|file| {
+                    (
+                        file.path.clone(),
+                        file.matches.iter().map(|found| found.id).collect(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// What replacing a target changes, file by file.
+    pub fn replacements(
+        &self,
+        target: &ReplaceTarget,
+        smart_case: bool,
+        cx: &gpui::App,
+    ) -> Vec<FileReplacement> {
+        let Some(pattern) = self.replace_pattern(smart_case, cx) else {
+            return Vec::new();
+        };
+        self.target_matches(target)
+            .into_iter()
+            .filter_map(|(path, ids)| {
+                let file = self.results.file(&path)?;
+                let matches = file
+                    .matches
+                    .iter()
+                    .filter(|found| ids.contains(&found.id))
+                    .map(|found| {
+                        (
+                            found.id,
+                            found.range,
+                            found.full_match_text(false),
+                            found.replace_string(&pattern, self.preserve_case),
+                        )
+                    })
+                    .collect();
+                Some(FileReplacement { path, matches })
+            })
+            .collect()
+    }
+
+    /// Takes matches out of the results; the keyboard goes to the row after them of the same
+    /// kind, or the last of that kind (`getElementToFocusAfterRemoved`).
+    pub fn remove_matches(&mut self, removed: &[(PathBuf, Vec<u64>)], cx: &mut Context<Self>) {
+        let before = self.rows();
+        let before_keys: Vec<RowKey> = before.iter().map(|row| self.row_key(row)).collect();
+        let kind = |row: &Row| std::mem::discriminant(&row.kind);
+        for (path, ids) in removed {
+            for id in ids {
+                self.results.remove_match(path, *id);
+            }
+        }
+        self.found.files = self.results.file_count();
+        self.found.matches = self.results.match_count();
+        self.set_has_results(!self.results.is_empty(), cx);
+        let Some(focused) = self.list.focused.clone() else {
+            return;
+        };
+        let after = self.rows();
+        let keys: Vec<RowKey> = after.iter().map(|row| self.row_key(row)).collect();
+        if keys.contains(&focused) {
+            return;
+        }
+        let old_at = before_keys.iter().position(|key| *key == focused);
+        let next = old_at.and_then(|at| {
+            (at + 1..before.len())
+                .filter(|&later| kind(&before[later]) == kind(&before[at]))
+                .map(|later| before_keys[later].clone())
+                .find(|key| keys.contains(key))
+        });
+        let next = next.or_else(|| {
+            let same = kind(&before[old_at?]);
+            after
+                .iter()
+                .rev()
+                .find(|row| kind(row) == same)
+                .map(|row| self.row_key(row))
+        });
+        self.list.focused = next;
+        cx.notify();
+    }
+
+    /// `search.action.remove` (Delete): the row, and what is below it, leave the results.
+    pub fn dismiss(&mut self, key: &RowKey, cx: &mut Context<Self>) {
+        let removed = self.target_matches(&ReplaceTarget::Row(key.clone()));
+        self.remove_matches(&removed, cx);
+    }
+}
+
+/// Replacing in the files.
+impl Shell {
+    /// Replaces a row's matches, or all, in their files: Replace, Replace All in a file or a
+    /// folder, and Replace All, which asks first.
+    pub fn replace_search_results(
+        &mut self,
+        target: ReplaceTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let smart_case = self.settings.search.smart_case;
+        let view = self.search_view.clone();
+        let (replacements, with) = view.read_with(cx, |view, cx| {
+            (
+                view.replacements(&target, smart_case, cx),
+                view.replace.read(cx).text(),
+            )
+        });
+        if replacements.is_empty() || !view.read(cx).replace_shown {
+            return;
+        }
+        let occurrences: usize = replacements.iter().map(|file| file.matches.len()).sum();
+        let file_count = replacements.len();
+        let all = target == ReplaceTarget::All;
+        self.start(window, cx, async move |shell, cx| {
+            if all {
+                let message = replace_all_confirmation(occurrences, file_count, &with);
+                if ask(cx, &message, None, &["Replace", "Cancel"]).await != 0 {
+                    return;
+                }
+            }
+            let mut undo = ReplaceUndo::default();
+            let mut done: Vec<(PathBuf, Vec<u64>)> = Vec::new();
+            let mut saves: Vec<DocId> = Vec::new();
+            for file in replacements {
+                let open = shell.update(cx, |shell, cx| shell.replace_in_open_file(&file, cx));
+                let Ok(open) = open else { return };
+                let replaced = match open {
+                    Some((doc, ids, before, after)) => {
+                        undo.files.push(Undo::Open { doc, before, after });
+                        if shell
+                            .read_with(cx, |shell, _| {
+                                shell.doc(doc).is_some_and(|doc| doc.path.is_some())
+                            })
+                            .unwrap_or(false)
+                        {
+                            saves.push(doc);
+                        }
+                        ids
+                    }
+                    None => match replace_in_closed_file(&shell, &file, cx).await {
+                        Some((ids, before, written)) => {
+                            undo.files.push(Undo::Closed {
+                                path: file.path.clone(),
+                                before,
+                                written,
+                            });
+                            ids
+                        }
+                        None => Vec::new(),
+                    },
+                };
+                done.push((file.path, replaced));
+            }
+            for doc in saves {
+                files::save_doc(&shell, doc, cx).await;
+            }
+            let _ = shell.update(cx, |shell, cx| {
+                shell.search_view.update(cx, |view, cx| {
+                    view.replace_history.add(&with, true);
+                    view.remove_matches(&done, cx);
+                    view.last_replace = Some(undo);
+                    if all {
+                        view.replace_message =
+                            Some(after_replace_all_message(occurrences, file_count, &with));
+                    }
+                    cx.notify();
+                });
+            });
+        });
+    }
+
+    /// Replaces in a file open in an editor, as one edit: the document, the matches replaced, and
+    /// the text before and after. None when the file is not open.
+    fn replace_in_open_file(
+        &mut self,
+        file: &FileReplacement,
+        cx: &mut Context<Self>,
+    ) -> Option<(DocId, Vec<u64>, String, String)> {
+        let name = file.path.to_string_lossy();
+        let doc = match self.doc_by_path(&file.path) {
+            Some(id) => self.doc(id)?,
+            None => self
+                .documents
+                .iter()
+                .find(|doc| doc.path.is_none() && doc.untitled == name)?,
+        };
+        let id = doc.id;
+        let view = doc.views().next()?.clone();
+        let result = view.update(cx, |view, cx| {
+            let buffer = view.editor.buffer().clone();
+            let before = buffer.text();
+            let crlf = before.contains("\r\n");
+            let mut ids = Vec::new();
+            let mut edits = Vec::new();
+            for (id, range, expected, with) in &file.matches {
+                let range = Range::new(
+                    range.start_line + 1,
+                    range.start_column + 1,
+                    range.end_line + 1,
+                    range.end_column + 1,
+                );
+                if same_text(&buffer.text_in_range(range), expected) {
+                    ids.push(*id);
+                    edits.push(Edit::new(range, with_line_breaks(with, crlf)));
+                }
+            }
+            if !edits.is_empty() {
+                view.editor.push_undo_stop();
+                view.editor.edit(&edits);
+                view.editor.push_undo_stop();
+                view.changed(crate::editor_view::Reveal::Nothing, cx);
+            }
+            let after = view.editor.buffer().text();
+            (ids, before, after)
+        });
+        let (ids, before, after) = result;
+        Some((id, ids, before, after))
+    }
+
+    /// Undo with the results focused: the last replacement is taken back in each of its files,
+    /// unless one of them changed since.
+    pub fn undo_search_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(undo) = self
+            .search_view
+            .update(cx, |view, _| view.last_replace.take())
+        else {
+            return;
+        };
+        self.start(window, cx, async move |shell, cx| {
+            // Every file has to be as the replacement left it.
+            for file in &undo.files {
+                let changed = match file {
+                    Undo::Open { doc, after, .. } => shell
+                        .read_with(cx, |shell, cx| {
+                            shell
+                                .doc(*doc)
+                                .and_then(|doc| doc.views().next().cloned())
+                                .is_none_or(|view| view.read(cx).editor.buffer().text() != *after)
+                        })
+                        .unwrap_or(true),
+                    Undo::Closed { path, written, .. } => {
+                        let stat = shell.read_with(cx, |shell, _| shell.backend.stat(path));
+                        match stat {
+                            Ok(stat) => cx
+                                .background_spawn(stat)
+                                .await
+                                .is_ok_and(|stat| stat.modified == written.modified)
+                                .not(),
+                            Err(_) => true,
+                        }
+                    }
+                };
+                if changed {
+                    let name = match file {
+                        Undo::Open { doc, .. } => shell
+                            .read_with(cx, |shell, _| shell.doc(*doc).map(|doc| doc.name()))
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default(),
+                        Undo::Closed { path, .. } => path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    };
+                    let message = format!(
+                        "Could not undo 'Replace' across all files. Changes were made to {name}"
+                    );
+                    ask(cx, &message, None, &["OK"]).await;
+                    return;
+                }
+            }
+            for file in undo.files {
+                match file {
+                    Undo::Open { doc, before, .. } => {
+                        let _ = shell.update(cx, |shell, cx| {
+                            let Some(view) =
+                                shell.doc(doc).and_then(|doc| doc.views().next().cloned())
+                            else {
+                                return;
+                            };
+                            view.update(cx, |view, cx| {
+                                let whole = {
+                                    let buffer = view.editor.buffer();
+                                    let last = buffer.line_count();
+                                    Range::new(1, 1, last, buffer.line_len(last) + 1)
+                                };
+                                view.editor.push_undo_stop();
+                                view.editor.edit(&[Edit::new(whole, before)]);
+                                view.editor.push_undo_stop();
+                                view.changed(crate::editor_view::Reveal::Nothing, cx);
+                            });
+                        });
+                    }
+                    Undo::Closed {
+                        path,
+                        before,
+                        written,
+                    } => {
+                        let write = shell.read_with(cx, |shell, _| {
+                            let options = WriteOptions {
+                                expected: Expected::Same(written),
+                                unlock: false,
+                            };
+                            shell.backend.write(&path, before, options)
+                        });
+                        if let Ok(write) = write {
+                            let _ = cx.background_spawn(write).await;
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Replaces in a file no editor has open: read, changed and written in its own encoding. The
+/// matches replaced, the bytes before and the file as written.
+async fn replace_in_closed_file(
+    shell: &gpui::WeakEntity<Shell>,
+    file: &FileReplacement,
+    cx: &mut gpui::AsyncWindowContext,
+) -> Option<(Vec<u64>, Vec<u8>, FileStat)> {
+    let backend = shell.read_with(cx, |shell, _| shell.backend.clone()).ok()?;
+    let file = file.clone();
+    cx.background_spawn(async move {
+        let content = backend.read(&file.path).await.ok()?;
+        let before = content.bytes.clone();
+        let decoded = encoding::decode(content.bytes)?;
+        let text = decoded.text;
+        let crlf = text.contains("\r\n");
+        let mut ids = Vec::new();
+        let mut edits = Vec::new();
+        for (id, range, expected, with) in &file.matches {
+            if same_text(&text_at(&text, range), expected) {
+                ids.push(*id);
+                edits.push((*range, with_line_breaks(with, crlf)));
+            }
+        }
+        if edits.is_empty() {
+            return Some((ids, before, content.stat));
+        }
+        let changed = replaced_text(&text, &edits);
+        let bytes = decoded.encoding.encode([changed.as_str()]).ok()?;
+        let options = WriteOptions {
+            expected: Expected::Same(content.stat),
+            unlock: false,
+        };
+        let written = backend.write(&file.path, bytes, options).await.ok()?;
+        Some((ids, before, written))
+    })
+    .await
+}
+
+/// Dismissing results, and the commands that replace.
+impl Shell {
+    /// `search.action.remove` (Delete on a result).
+    pub fn dismiss_search_result(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.search_view.update(cx, |view, cx| {
+            if let Some(key) = view.list.focused.clone() {
+                view.dismiss(&key, cx);
+            }
+        });
+    }
+
+    /// `search.action.replace`, `replaceAllInFile` and `replaceAllInFolder` (Ctrl+Shift+1 on a
+    /// result).
+    pub fn replace_search_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.search_view.read(cx).list.focused.clone() else {
+            return;
+        };
+        self.replace_search_results(ReplaceTarget::Row(key), window, cx);
+    }
+
+    /// `search.action.replaceAll` (Ctrl+Alt+Enter, and the button by the replace input).
+    pub fn replace_all_search_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.replace_search_results(ReplaceTarget::All, window, cx);
+    }
+
+    /// The replace input, for the tests.
+    #[cfg(test)]
+    pub fn set_search_replace(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.search_view.update(cx, |view, cx| {
+            view.toggle_replace(Some(true), cx);
+            view.set_input(super::SearchInput::Replace, text, cx);
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;

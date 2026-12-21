@@ -753,6 +753,26 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::focus_search_from_results),
     ),
     (
+        "search.action.remove",
+        Command::Window(Shell::dismiss_search_result),
+    ),
+    (
+        "search.action.replace",
+        Command::Window(Shell::replace_search_result),
+    ),
+    (
+        "search.action.replaceAllInFile",
+        Command::Window(Shell::replace_search_result),
+    ),
+    (
+        "search.action.replaceAllInFolder",
+        Command::Window(Shell::replace_search_result),
+    ),
+    (
+        "search.action.replaceAll",
+        Command::Window(Shell::replace_all_search_results),
+    ),
+    (
         "workbench.action.togglePanel",
         Command::Window(Shell::toggle_panel),
     ),

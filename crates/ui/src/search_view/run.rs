@@ -47,9 +47,10 @@ impl Shell {
             SearchViewEvent::QueryChanged => self.search_on_type(cx),
             SearchViewEvent::Submit => self.run_search(cx),
             SearchViewEvent::ReplaceChanged => cx.notify(),
-            SearchViewEvent::ReplaceAll => {}
+            SearchViewEvent::ReplaceAll => self.replace_all_search_results(window, cx),
             SearchViewEvent::Link(link) => self.follow_search_link(link, window, cx),
             SearchViewEvent::Open(open) => self.open_search_match(open, window, cx),
+            SearchViewEvent::UndoReplace => self.undo_search_replace(window, cx),
             SearchViewEvent::Run(id) => {
                 self.run(id, window, cx);
             }
@@ -126,6 +127,7 @@ impl Shell {
             view.running = None;
             view.results = SearchResults::new(folder);
             view.list.reset();
+            view.replace_message = None;
             view.found = Found::default();
             view.done = false;
             view.query_error = None;

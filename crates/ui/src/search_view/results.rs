@@ -263,6 +263,7 @@ impl SearchResults {
         self.by_path.get(path).map(|&at| &self.files[at])
     }
 
+    #[cfg(test)]
     pub fn file_mut(&mut self, path: &Path) -> Option<&mut FileMatches> {
         self.by_path.get(path).map(|&at| &mut self.files[at])
     }
@@ -352,6 +353,7 @@ impl SearchResults {
     }
 
     /// Takes out every file in or below `folder`.
+    #[cfg(test)]
     pub fn remove_folder(&mut self, folder: &Path) {
         let paths: Vec<PathBuf> = self
             .files
@@ -652,6 +654,24 @@ pub fn replaced_text(text: &str, replacements: &[(TextRange, String)]) -> String
     }
     out.push_str(&text[at..]);
     out
+}
+
+/// The text of a range of `text`, with its line breaks.
+pub fn text_at(text: &str, range: &TextRange) -> String {
+    let mut starts = vec![0];
+    for (at, _) in text.match_indices('\n') {
+        starts.push(at + 1);
+    }
+    let offset = |line: usize, column: usize| -> usize {
+        let Some(&start) = starts.get(line) else {
+            return text.len();
+        };
+        let end = starts.get(line + 1).map_or(text.len(), |next| next - 1);
+        start + column_bytes(text[start..end].trim_end_matches('\r'), column)
+    };
+    let start = offset(range.start_line, range.start_column);
+    let end = offset(range.end_line, range.end_column).max(start);
+    text[start..end].to_owned()
 }
 
 /// The byte length of the first `column` characters of a line, or all of it.

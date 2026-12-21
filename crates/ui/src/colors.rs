@@ -531,6 +531,10 @@ pub struct Colors {
     pub search_results_info_fg: u32,
     /// `textLink.foreground`.
     pub text_link_fg: u32,
+    /// `diffEditor.removedTextBackground` and `insertedTextBackground`: a match struck through
+    /// and its replacement, in the Search view.
+    pub diff_removed_text_bg: u32,
+    pub diff_inserted_text_bg: u32,
     pub widget_shadow: u32,
     pub widget_border_outer: u32,
     /// The find widget.
@@ -694,6 +698,8 @@ impl Colors {
             progress_bar_bg: opaque(BORDER_ACTIVE),
             search_results_info_fg: opaque(TEXT_MUTED),
             text_link_fg: opaque(TEXT_LINK),
+            diff_removed_text_bg: DIFF_DELETED_INLINE,
+            diff_inserted_text_bg: DIFF_ADDED_INLINE,
             widget_shadow: MODAL_OVERLAY,
             widget_border_outer: opaque(BORDER_DEFAULT),
             option_active_bg: opaque(SURFACE_SELECTED),
@@ -880,6 +886,8 @@ impl Colors {
             progress_bar_bg: color("progressBar.background"),
             search_results_info_fg: color("search.resultsInfoForeground"),
             text_link_fg: color("textLink.foreground"),
+            diff_removed_text_bg: color("diffEditor.removedTextBackground"),
+            diff_inserted_text_bg: color("diffEditor.insertedTextBackground"),
             widget_shadow: color("widget.shadow"),
             widget_border_outer: color("widget.border"),
             option_active_bg: color("inputOption.activeBackground"),

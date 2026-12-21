@@ -293,5 +293,12 @@
     { "key": "shift+f4", "command": "search.action.focusPreviousSearchResult" },
     { "key": "enter", "command": "search.action.openResult", "when": "searchViewletVisible && fileMatchOrMatchFocus" },
     { "key": "ctrl+enter", "command": "search.action.openResultToSide", "when": "searchViewletVisible && fileMatchOrMatchFocus" },
-    { "key": "ctrl+up", "command": "search.action.focusSearchFromResults", "when": "searchViewletVisible && firstMatchFocus" }
+    { "key": "ctrl+up", "command": "search.action.focusSearchFromResults", "when": "searchViewletVisible && firstMatchFocus" },
+    { "key": "delete", "command": "search.action.remove", "when": "searchViewletVisible && fileMatchOrMatchFocus" },
+    { "key": "ctrl+shift+1", "command": "search.action.replace", "when": "searchViewletVisible && replaceActive && matchFocus && isEditableItem" },
+    { "key": "ctrl+shift+1", "command": "search.action.replaceAllInFile", "when": "searchViewletVisible && replaceActive && fileMatchFocus && isEditableItem" },
+    { "key": "ctrl+shift+enter", "command": "search.action.replaceAllInFile", "when": "searchViewletVisible && replaceActive && fileMatchFocus && isEditableItem" },
+    { "key": "ctrl+shift+1", "command": "search.action.replaceAllInFolder", "when": "searchViewletVisible && replaceActive && folderMatchFocus && isEditableItem" },
+    { "key": "ctrl+shift+enter", "command": "search.action.replaceAllInFolder", "when": "searchViewletVisible && replaceActive && folderMatchFocus && isEditableItem" },
+    { "key": "ctrl+alt+enter", "command": "search.action.replaceAll", "when": "searchViewletVisible && replaceActive && !findWidgetVisible" }
 ]

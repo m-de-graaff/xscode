@@ -52,6 +52,13 @@ const BADGE_PADDING: f32 = 5.0;
 const BADGE_RADIUS: f32 = 11.0;
 const BADGE_FONT: f32 = 11.0;
 const BADGE_RIGHT: f32 = 12.0;
+/// `.monaco-action-bar` of a row: 0.4em before, 0.8em after, 0.2em between, 2 px around each.
+const ACTIONS_LEFT: f32 = 5.2;
+const ACTIONS_RIGHT: f32 = 10.4;
+const ACTION_GAP: f32 = 2.6;
+const ACTION_PADDING: f32 = 2.0;
+const ACTION_RADIUS: f32 = 5.0;
+const ROW_GROUP: &str = "search-result-row";
 
 /// A row, whichever place it has in the rows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -88,6 +95,8 @@ pub struct ResultOptions {
     pub collapse: CollapseResults,
     pub line_numbers: bool,
     pub default_mode: SearchViewMode,
+    /// `search.smartCase`, for the replacements of the previews.
+    pub smart_case: bool,
 }
 
 impl Default for ResultOptions {
@@ -103,6 +112,7 @@ impl ResultOptions {
             collapse: search.collapse_results,
             line_numbers: search.show_line_numbers,
             default_mode: search.default_view_mode,
+            smart_case: search.smart_case,
         }
     }
 }
@@ -239,6 +249,15 @@ impl SearchView {
     /// The commands of VS Code's lists, for the results. Returns false for others, and for those
     /// that do not apply here.
     pub fn run_list(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Undo takes the last replacement back; neither goes to the editor from here.
+        match id {
+            "undo" => {
+                cx.emit(SearchViewEvent::UndoReplace);
+                return true;
+            }
+            "redo" => return true,
+            _ => {}
+        }
         let rows = self.rows();
         if rows.is_empty() {
             return false;
@@ -476,6 +495,7 @@ impl SearchView {
             }
             RowKind::Match { .. } => context.add("matchFocus"),
         }
+        context.add("isEditableItem");
         if at == 0 {
             context.add("firstMatchFocus");
         }
@@ -527,10 +547,8 @@ impl SearchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        // The list is there when it is empty too, as VS Code's tree: it keeps the keyboard.
         let all = self.rows();
-        if all.is_empty() {
-            return None;
-        }
         let count = all.len();
         let view = self.list.viewport.get();
         let shown = if view > 0.0 {
@@ -557,13 +575,24 @@ impl SearchView {
         };
         let line_numbers = self.list.options.line_numbers;
         let tree = self.list.mode == SearchViewMode::Tree;
+        // `isReplaceActive() && !!replaceString`: the matches show what they become.
+        let replace_text = self.replace.read(cx).text();
+        let preview = (self.replace_shown && !replace_text.is_empty())
+            .then(|| self.replace_pattern(self.list.options.smart_case, cx))
+            .flatten();
         let rows: Vec<AnyElement> = all[first..last]
             .iter()
             .enumerate()
             .map(|(offset, row)| {
                 let at = first + offset;
                 let selected = focused_at == Some(at);
-                let content = self.render_row(row, tree, line_numbers, colors, window, cx);
+                let shown = Shown {
+                    tree,
+                    line_numbers,
+                    replace: preview.as_ref(),
+                };
+                let content = self.render_row(row, &shown, colors, window, cx);
+                let actions = self.render_row_actions(row, selected, colors, cx);
                 let clicked = row.clone();
                 let indent = INDENT * row.depth as f32;
                 let chevron = Self::expandable(row).then(|| {
@@ -588,6 +617,7 @@ impl SearchView {
                 });
                 div()
                     .id(("search-result-row", at))
+                    .group(ROW_GROUP)
                     .relative()
                     .flex_none()
                     .h(px(ROW_HEIGHT))
@@ -616,6 +646,7 @@ impl SearchView {
                             .children(chevron),
                     )
                     .child(content)
+                    .child(actions)
                     .children(outline)
                     .on_click(
                         cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
@@ -672,16 +703,100 @@ impl SearchView {
         )
     }
 
+    /// `MenuId.SearchActionMenu`'s inline actions: Replace or Replace All while the replace
+    /// input shows, and Dismiss. They show while the pointer is over the row or it has the focus.
+    fn render_row_actions(
+        &self,
+        row: &Row,
+        selected: bool,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use crate::find_widget::{Icon, icon};
+        let key = self.row_key(row);
+        let is_match = matches!(row.kind, RowKind::Match { .. });
+        let color = colors.icon;
+        let hover = colors.toolbar_hover;
+        let action = |name: String, shape: Icon, target: RowKey, replace: bool| {
+            let id = SharedString::from(name.clone());
+            div()
+                .id(gpui::ElementId::Name(id))
+                .debug_selector(move || name)
+                .flex_none()
+                .ml(px(ACTION_GAP))
+                .p(px(ACTION_PADDING))
+                .rounded(px(ACTION_RADIUS))
+                .hover(move |style| style.bg(rgba(hover)))
+                .child(icon(shape, color))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    cx.stop_propagation();
+                    view.list.focused = Some(target.clone());
+                    window.focus(&view.list.focus, cx);
+                    if replace {
+                        cx.emit(SearchViewEvent::Run("search.action.replace"));
+                    } else {
+                        view.dismiss(&target, cx);
+                    }
+                }))
+        };
+        let label = match &key {
+            RowKey::Folder(path) | RowKey::File(path) => path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            RowKey::Match(..) => match row.kind {
+                RowKind::Match { file, index } => {
+                    format!("{}-{index}", self.results.files()[file].name())
+                }
+                _ => String::new(),
+            },
+        };
+        let replace = self.replace_shown.then(|| {
+            let shape = if is_match {
+                Icon::Replace
+            } else {
+                Icon::ReplaceAll
+            };
+            action(format!("search-replace-{label}"), shape, key.clone(), true)
+        });
+        // Over the badge, at the right: shown or hidden without moving the text.
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .pl(px(ACTIONS_LEFT))
+            .pr(px(ACTIONS_RIGHT))
+            .flex()
+            .items_center()
+            .when(!selected, |actions| {
+                actions
+                    .invisible()
+                    .group_hover(ROW_GROUP, |style| style.visible())
+            })
+            .children(replace)
+            .child(action(
+                format!("search-dismiss-{label}"),
+                Icon::X,
+                key,
+                false,
+            ))
+    }
+
     /// What a row shows after its twistie.
     fn render_row(
         &self,
         row: &Row,
-        tree: bool,
-        line_numbers: bool,
+        shown: &Shown,
         colors: &Colors,
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
+        let Shown {
+            tree,
+            line_numbers,
+            replace,
+        } = *shown;
         let files = self.results.files();
         match &row.kind {
             RowKind::Folder { path, label, count } => {
@@ -704,7 +819,7 @@ impl SearchView {
                             .text_ellipsis()
                             .child(SharedString::from(label.clone())),
                     )
-                    .child(badge(*count, colors))
+                    .child(badge(*count, row_selected(self, row), colors))
             }
             RowKind::File { file } => {
                 let file = &files[*file];
@@ -738,7 +853,7 @@ impl SearchView {
                             .text_ellipsis()
                             .children(description.map(SharedString::from)),
                     )
-                    .child(badge(file.count(), colors))
+                    .child(badge(file.count(), row_selected(self, row), colors))
             }
             RowKind::Match { file, index } => {
                 let file = &files[*file];
@@ -757,12 +872,45 @@ impl SearchView {
                 };
                 let start = preview.before.len();
                 let end = start + preview.inside.len();
-                let text = format!("{}{}{}", preview.before, preview.inside, preview.after);
-                let highlight = HighlightStyle {
-                    background_color: Some(rgba(colors.find_match_highlight).into()),
-                    ..HighlightStyle::default()
+                let with = replace.map(|pattern| found.replace_string(pattern, self.preserve_case));
+                let text = format!(
+                    "{}{}{}{}",
+                    preview.before,
+                    preview.inside,
+                    with.as_deref().unwrap_or(""),
+                    preview.after
+                );
+                let highlights = match &with {
+                    // `.replace.findInFileMatch` and `.replaceMatch`.
+                    Some(with) => vec![
+                        (
+                            start..end,
+                            HighlightStyle {
+                                background_color: Some(rgba(colors.diff_removed_text_bg).into()),
+                                strikethrough: Some(gpui::StrikethroughStyle {
+                                    thickness: px(1.0),
+                                    color: None,
+                                }),
+                                ..HighlightStyle::default()
+                            },
+                        ),
+                        (
+                            end..end + with.len(),
+                            HighlightStyle {
+                                background_color: Some(rgba(colors.diff_inserted_text_bg).into()),
+                                ..HighlightStyle::default()
+                            },
+                        ),
+                    ],
+                    None => vec![(
+                        start..end,
+                        HighlightStyle {
+                            background_color: Some(rgba(colors.find_match_highlight).into()),
+                            ..HighlightStyle::default()
+                        },
+                    )],
                 };
-                let styled = StyledText::new(text).with_highlights([(start..end, highlight)]);
+                let styled = StyledText::new(text).with_highlights(highlights);
                 let selector = format!("search-match-{}-{}", file.name(), index);
                 div()
                     .debug_selector(move || selector)
@@ -795,10 +943,25 @@ impl SearchView {
     }
 }
 
-/// `CountBadge`.
-fn badge(count: usize, colors: &Colors) -> Div {
+/// How the rows show: as a tree, with line numbers, with what the matches become.
+#[derive(Clone, Copy)]
+struct Shown<'a> {
+    tree: bool,
+    line_numbers: bool,
+    replace: Option<&'a search::ReplacePattern>,
+}
+
+/// The row has the focus of the results.
+fn row_selected(view: &SearchView, row: &Row) -> bool {
+    view.list.focused.as_ref() == Some(&view.row_key(row))
+}
+
+/// `CountBadge`; hidden while the row's actions show, as in a narrow view.
+fn badge(count: usize, selected: bool, colors: &Colors) -> Div {
     div()
         .flex_none()
+        .when(selected, |badge| badge.invisible())
+        .group_hover(ROW_GROUP, |style| style.invisible())
         .mr(px(BADGE_RIGHT))
         .min_w(px(BADGE_SIZE))
         .h(px(BADGE_SIZE))

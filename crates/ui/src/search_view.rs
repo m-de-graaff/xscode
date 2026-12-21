@@ -10,8 +10,6 @@ pub mod history;
 pub mod list;
 pub mod message;
 pub mod replace;
-// Dismissing and replacing results use the rest of it from the next task on.
-#[allow(dead_code)]
 pub mod results;
 mod run;
 
@@ -87,8 +85,10 @@ pub enum SearchViewEvent {
     ReplaceAll,
     Link(MessageLink),
     Open(OpenMatch),
-    /// A command of the title's actions.
+    /// A command of the title's actions or of a row's.
     Run(&'static str),
+    /// Undo with the results focused.
+    UndoReplace,
 }
 
 /// The toggles of the search and replace inputs.
@@ -154,6 +154,10 @@ pub struct SearchView {
     last_run: Option<String>,
     /// How the results show.
     pub list: ResultsList,
+    /// The last replacement, for Undo in the results.
+    pub last_replace: Option<replace::ReplaceUndo>,
+    /// `Replaced 3 occurrences across 2 files with 'x'.`, until the next search.
+    pub replace_message: Option<String>,
 }
 
 impl EventEmitter<SearchViewEvent> for SearchView {}
@@ -222,6 +226,8 @@ impl SearchView {
             debounce: None,
             last_run: None,
             list: ResultsList::new(cx.focus_handle()),
+            last_replace: None,
+            replace_message: None,
         }
     }
 
@@ -245,6 +251,7 @@ impl SearchView {
         self.last_run = None;
         self.results = SearchResults::default();
         self.list.reset();
+        self.replace_message = None;
         self.found = Found::default();
         self.done = false;
         self.query_error = None;
@@ -852,6 +859,8 @@ impl SearchView {
         let mut lines: Vec<Vec<MessagePart>> = Vec::new();
         if let Some(error) = &self.query_error {
             lines.push(vec![MessagePart::Text(error.clone())]);
+        } else if let Some(replaced) = &self.replace_message {
+            lines.push(vec![MessagePart::Text(replaced.clone())]);
         } else {
             let line = message::message(&self.found, self.done, &self.scope);
             if !line.is_empty() {

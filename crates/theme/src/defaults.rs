@@ -959,6 +959,14 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         ],
     ),
     (
+        "diffEditor.insertedTextBackground",
+        [Hex(0x9ccc2c33), Hex(0x9ccc2c40), Unset, Unset],
+    ),
+    (
+        "diffEditor.removedTextBackground",
+        [Hex(0xff000033), Hex(0xff000033), Unset, Unset],
+    ),
+    (
         "textLink.foreground",
         [
             Hex(0x3794ffff),
