@@ -258,6 +258,12 @@ pub struct SearchResults {
     files: Vec<FileMatches>,
     by_path: HashMap<PathBuf, usize>,
     next_id: u64,
+    /// Each file's names below the folder, or from the root for a file outside it, and whether
+    /// it is inside.
+    parts: Vec<(bool, Vec<String>)>,
+    /// The files in `search.sortOrder` `default`, kept as they come: the list draws in this
+    /// order, and sorting thousands of files on every draw would hold the window.
+    order: Vec<usize>,
 }
 
 impl SearchResults {
@@ -332,13 +338,19 @@ impl SearchResults {
                     .sort_by(|a, b| compare_ranges(&a.range, &b.range));
             }
             None => {
-                self.by_path.insert(result.path.clone(), self.files.len());
+                let index = self.files.len();
+                self.by_path.insert(result.path.clone(), index);
+                self.parts.push(self.parts_of(&result.path));
                 self.files.push(FileMatches {
                     path: result.path,
                     matches,
                     modified: None,
                     context,
                 });
+                let at = self
+                    .order
+                    .partition_point(|&other| self.compare_default(other, index).is_lt());
+                self.order.insert(at, index);
             }
         }
     }
@@ -364,12 +376,49 @@ impl SearchResults {
             return false;
         };
         self.files.remove(at);
+        self.parts.remove(at);
         for index in self.by_path.values_mut() {
             if *index > at {
                 *index -= 1;
             }
         }
+        self.order.retain(|&index| index != at);
+        for index in &mut self.order {
+            if *index > at {
+                *index -= 1;
+            }
+        }
         true
+    }
+
+    /// A path's names below the folder searched, and from the root for a file outside it, the
+    /// separator kept apart so that the files outside sort after those inside.
+    fn parts_of(&self, path: &Path) -> (bool, Vec<String>) {
+        match self
+            .folder
+            .as_deref()
+            .map(|folder| path.strip_prefix(folder))
+        {
+            Some(Ok(relative)) => (true, parts(relative)),
+            _ => (false, parts(path)),
+        }
+    }
+
+    /// `searchMatchComparer` with `search.sortOrder` `default`: by path, folder by folder.
+    fn compare_default(&self, a: usize, b: usize) -> Ordering {
+        let ((inside_a, parts_a), (inside_b, parts_b)) = (&self.parts[a], &self.parts[b]);
+        let by_parts = if inside_a == inside_b {
+            compare_parts(parts_a, parts_b)
+        } else {
+            compare_paths(&self.files[a].path, &self.files[b].path)
+        };
+        by_parts.then_with(|| {
+            compare_names(
+                &self.files[a].name(),
+                &self.files[b].name(),
+                Lexicographic::Default,
+            )
+        })
     }
 
     /// Takes out every file in or below `folder`.
@@ -388,6 +437,9 @@ impl SearchResults {
 
     /// The files' indexes in the order of `search.sortOrder`.
     pub fn sorted(&self, order: SearchSortOrder) -> Vec<usize> {
+        if order == SearchSortOrder::Default {
+            return self.order.clone();
+        }
         let mut indexes: Vec<usize> = (0..self.files.len()).collect();
         indexes.sort_by(|&a, &b| compare_files(&self.files[a], &self.files[b], order));
         indexes
@@ -468,16 +520,12 @@ impl SearchResults {
                 let mut tree = Folder::default();
                 for &index in &sorted {
                     let file = &self.files[index];
-                    let parts: Vec<String> = self
-                        .relative_folder(&file.path)
-                        .map(|relative| {
-                            relative
-                                .components()
-                                .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    tree.insert(&parts, index, file.count());
+                    // The folders below the searched folder: none for a file outside it.
+                    let folders = match &self.parts[index] {
+                        (true, parts) => &parts[..parts.len().saturating_sub(1)],
+                        (false, _) => &[],
+                    };
+                    tree.insert(folders, index, file.count());
                 }
                 let base = self.folder.clone().unwrap_or_default();
                 self.push_folder(&tree, &base, 0, order, expanded, &mut rows, &push_file);
@@ -605,14 +653,18 @@ pub fn compare_files(a: &FileMatches, b: &FileMatches, order: SearchSortOrder) -
 
 /// `comparePaths`: folder by folder, a file before the files of a folder below.
 pub fn compare_paths(a: &Path, b: &Path) -> Ordering {
-    let a: Vec<String> = a
-        .components()
+    compare_parts(&parts(a), &parts(b))
+}
+
+/// A path's names, folder by folder.
+fn parts(path: &Path) -> Vec<String> {
+    path.components()
         .map(|part| part.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    let b: Vec<String> = b
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy().into_owned())
-        .collect();
+        .collect()
+}
+
+/// [`compare_paths`] of two paths' names.
+fn compare_parts(a: &[String], b: &[String]) -> Ordering {
     let mut i = 0;
     loop {
         let (end_a, end_b) = (i + 1 >= a.len(), i + 1 >= b.len());
