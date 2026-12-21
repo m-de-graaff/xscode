@@ -1,4 +1,4 @@
-//! The activity bar's items: Explorer at the top, Manage at the bottom. Sizes from VS Code
+//! The activity bar's items: Explorer and Search at the top, Manage at the bottom. Sizes from VS Code
 //! 1.150.0 without Modern UI (`activitybarPart.ts`, `parts/activitybar/media/activityaction.css`):
 //! 48 px items with 24 px icons, edge to edge; the active item with a 2 px line on the window's
 //! side of it, in `activityBar.activeBorder`. Its icon, and the one under the mouse, in
@@ -17,6 +17,7 @@ const INDICATOR_WIDTH: f32 = 2.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivityItem {
     Explorer,
+    Search,
     Manage,
 }
 
@@ -24,6 +25,7 @@ impl ActivityItem {
     pub fn name(self) -> &'static str {
         match self {
             ActivityItem::Explorer => "activity-explorer",
+            ActivityItem::Search => "activity-search",
             ActivityItem::Manage => "activity-manage",
         }
     }
@@ -31,6 +33,7 @@ impl ActivityItem {
     fn icon(self) -> &'static str {
         match self {
             ActivityItem::Explorer => icons::FILES,
+            ActivityItem::Search => icons::SEARCH,
             ActivityItem::Manage => icons::SETTINGS,
         }
     }

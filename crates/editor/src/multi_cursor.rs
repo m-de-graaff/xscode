@@ -4,6 +4,7 @@
 use buffer::{Eol, Position, Range, Selection, TextBuffer, normalize};
 
 use crate::Editor;
+use crate::SeedSearchString;
 use crate::columns::byte_at;
 use crate::cursor::Cursor;
 use crate::motion::vertical;
@@ -184,6 +185,26 @@ impl Editor {
             version: self.version(),
             selections: Vec::new(),
         })
+    }
+
+    /// What the Search view takes from the editor, as `getSelectionTextFromEditor` of VS Code's
+    /// `searchView.ts` takes it: the selected text, over its lines, or with `allow_word` the
+    /// word at a cursor without a selection. Nothing when
+    /// `editor.find.seedSearchStringFromSelection` is `never`.
+    pub fn search_seed(&self, allow_word: bool) -> Option<String> {
+        if self.options().find.seed_search_string_from_selection == SeedSearchString::Never {
+            return None;
+        }
+        let primary = self.primary();
+        let range = if primary.range().is_empty() {
+            if !allow_word {
+                return None;
+            }
+            self.word_at(primary)?.range()
+        } else {
+            primary.range()
+        };
+        Some(self.text_with_lf(range))
     }
 
     /// The same text is the same here, whatever its line endings are.

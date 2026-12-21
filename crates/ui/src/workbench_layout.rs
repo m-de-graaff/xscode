@@ -5,7 +5,7 @@
 
 use gpui::{Context, Focusable, Window};
 use settings::{ActivityBarLocation, OpensMaximized, SideBarLocation, Value};
-use state::PanelPosition;
+use state::{PanelPosition, SideBarView};
 
 use crate::shell::Shell;
 
@@ -13,10 +13,12 @@ impl Shell {
     /// `workbench.action.toggleSidebarVisibility`.
     pub fn toggle_side_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.layout.side_bar_hidden {
-            self.show_explorer(window, cx);
+            self.focus_side_bar(window, cx);
         } else {
             // The keyboard leaves it for the editor, as in VS Code.
-            if self.explorer.focus_handle(cx).contains_focused(window, cx) {
+            let explorer = self.explorer.focus_handle(cx);
+            let search = self.search_view.focus_handle(cx);
+            if explorer.contains_focused(window, cx) || search.contains_focused(window, cx) {
                 self.focus_editor(window, cx);
             }
             self.layout.side_bar_hidden = true;
@@ -34,19 +36,37 @@ impl Shell {
         window.focus(&focus, cx);
     }
 
-    /// `workbench.view.explorer` and `workbench.action.focusSideBar`: shows the side bar, which
-    /// has only the explorer, and puts the keyboard in it.
+    /// `workbench.view.explorer`: shows the explorer in the side bar and puts the keyboard in it.
     pub fn show_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.layout.side_bar_hidden = false;
-        self.save_layout();
+        self.show_side_bar_view(SideBarView::Explorer, cx);
         let focus = self.explorer.focus_handle(cx);
         window.focus(&focus, cx);
+    }
+
+    /// `workbench.action.focusSideBar`: shows the side bar with the view it had, and puts the
+    /// keyboard in it.
+    pub fn focus_side_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.layout.side_bar_view {
+            SideBarView::Explorer => self.show_explorer(window, cx),
+            SideBarView::Search => self.show_search(window, cx),
+        }
+    }
+
+    /// Shows the side bar with `view` in it.
+    pub(crate) fn show_side_bar_view(&mut self, view: SideBarView, cx: &mut Context<Self>) {
+        self.layout.side_bar_hidden = false;
+        self.layout.side_bar_view = view;
+        self.save_layout();
         cx.notify();
     }
 
     /// A click on the Explorer item: hides the side bar while it shows the explorer.
     pub fn click_explorer_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_side_bar(window, cx);
+        if !self.layout.side_bar_hidden && self.layout.side_bar_view == SideBarView::Explorer {
+            self.toggle_side_bar(window, cx);
+        } else {
+            self.show_explorer(window, cx);
+        }
     }
 
     /// `workbench.action.togglePanel`.

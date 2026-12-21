@@ -652,7 +652,17 @@ const COMMANDS: &[(&str, Command)] = &[
     ),
     (
         "workbench.action.focusSideBar",
-        Command::Window(Shell::show_explorer),
+        Command::Window(Shell::focus_side_bar),
+    ),
+    // `search_view.rs`.
+    ("workbench.view.search", Command::Window(Shell::show_search)),
+    (
+        "workbench.action.findInFiles",
+        Command::Window(Shell::find_in_files),
+    ),
+    (
+        "workbench.action.replaceInFiles",
+        Command::Window(Shell::replace_in_files),
     ),
     (
         "workbench.action.togglePanel",

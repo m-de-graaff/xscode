@@ -683,6 +683,24 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::Always,
     },
     PaletteCommand {
+        id: "workbench.view.search",
+        category: Some("View"),
+        title: "Show Search",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "workbench.action.findInFiles",
+        category: Some("Search"),
+        title: "Find in Files",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "workbench.action.replaceInFiles",
+        category: Some("Search"),
+        title: "Replace in Files",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
         id: "workbench.action.focusSideBar",
         category: Some("View"),
         title: "Focus into Primary Side Bar",

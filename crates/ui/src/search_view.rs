@@ -10,6 +10,242 @@
 #[allow(dead_code)]
 pub mod results;
 
+use gpui::{
+    App, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
+    Render, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rgba, svg,
+};
+use state::SideBarView;
+
+use crate::active_theme;
+use crate::icons;
+use crate::shell::Shell;
+use crate::text_field::TextField;
+
+const TITLE_HEIGHT: f32 = 35.0;
+const TITLE_PADDING: f32 = 20.0;
+const SMALL_FONT: f32 = 11.0;
+/// `.search-widgets-container`.
+const WIDGET_LEFT: f32 = 2.0;
+const WIDGET_RIGHT: f32 = 12.0;
+const WIDGET_PADDING: f32 = 6.0;
+/// `.toggle-replace-button`, and the inputs to its right.
+const TOGGLE_REPLACE_WIDTH: f32 = 16.0;
+const INPUT_LEFT: f32 = 18.0;
+const INPUT_HEIGHT: f32 = 26.0;
+const REPLACE_GAP: f32 = 6.0;
+const CHEVRON_SIZE: f32 = 16.0;
+
+/// The Search view.
+pub struct SearchView {
+    focus: FocusHandle,
+    /// The search input, and the replace input below it.
+    pub query: Entity<TextField>,
+    pub replace: Entity<TextField>,
+    /// The replace input shows.
+    pub replace_shown: bool,
+    /// The search input is a regular expression: text put in it from the editor is escaped.
+    pub is_regex: bool,
+}
+
+impl SearchView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let query = cx.new(|cx| TextField::new("Search", "searchInputBoxFocus", cx));
+        let replace = cx.new(|cx| TextField::new("Replace", "replaceInputBoxFocus", cx));
+        Self {
+            focus: cx.focus_handle(),
+            query,
+            replace,
+            replace_shown: false,
+            is_regex: false,
+        }
+    }
+
+    /// `searchWidget.toggleReplace(show)`: shows or hides the replace input, or switches it.
+    pub fn toggle_replace(&mut self, show: Option<bool>, cx: &mut Context<Self>) {
+        self.replace_shown = show.unwrap_or(!self.replace_shown);
+        cx.notify();
+    }
+
+    /// Puts text from the editor in the search input, escaped for a regular expression.
+    pub fn set_query(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = if self.is_regex {
+            search::query::escape_regex(text)
+        } else {
+            text.to_owned()
+        };
+        self.query.update(cx, |field, cx| field.set_text(&text, cx));
+    }
+
+    /// `searchWidget.focus(select, focusReplace)`: the replace input takes the keyboard when it
+    /// shows and `focus_replace`; the text is selected.
+    pub fn focus_input(
+        &mut self,
+        focus_replace: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let field = if focus_replace && self.replace_shown {
+            &self.replace
+        } else {
+            &self.query
+        };
+        field.update(cx, |field, cx| field.focus_and_select(window, cx));
+    }
+}
+
+impl Focusable for SearchView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for SearchView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = active_theme::colors(cx);
+        let title = div()
+            .flex_none()
+            .h(px(TITLE_HEIGHT))
+            .pl(px(TITLE_PADDING))
+            .flex()
+            .items_center()
+            .text_size(px(SMALL_FONT))
+            .text_color(rgba(colors.side_bar_title_fg))
+            .child("SEARCH");
+        let input = |name: &'static str, field: &Entity<TextField>| {
+            let border = if field.read(cx).is_focused(window) {
+                colors.focus_border
+            } else {
+                colors.input_border
+            };
+            div()
+                .debug_selector(move || name.into())
+                .flex_none()
+                .flex()
+                .items_center()
+                .ml(px(INPUT_LEFT))
+                .h(px(INPUT_HEIGHT))
+                .pl(px(4.0))
+                .pr(px(2.0))
+                .rounded(px(2.0))
+                .bg(rgba(colors.input_bg))
+                .border_1()
+                .border_color(rgba(border))
+                .child(field.clone())
+        };
+        let chevron = if self.replace_shown {
+            icons::CHEVRON_DOWN
+        } else {
+            icons::CHEVRON_RIGHT
+        };
+        let toggle_replace = div()
+            .id("search-toggle-replace")
+            .debug_selector(|| "search-toggle-replace".into())
+            .absolute()
+            .left_0()
+            .top(px(WIDGET_PADDING))
+            .bottom(px(WIDGET_PADDING))
+            .w(px(TOGGLE_REPLACE_WIDTH))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(3.0))
+            .hover(move |style| style.bg(rgba(colors.toolbar_hover)))
+            .on_click(cx.listener(|view, _, _, cx| view.toggle_replace(None, cx)))
+            .child(
+                svg()
+                    .data(chevron.as_bytes())
+                    .size(px(CHEVRON_SIZE))
+                    .text_color(rgba(colors.icon)),
+            );
+        let widget = div()
+            .relative()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .ml(px(WIDGET_LEFT))
+            .mr(px(WIDGET_RIGHT))
+            .py(px(WIDGET_PADDING))
+            .gap(px(REPLACE_GAP))
+            .child(toggle_replace)
+            .child(input("search-input", &self.query))
+            .when(self.replace_shown, |widget| {
+                widget.child(input("search-replace-input", &self.replace))
+            });
+        div()
+            .debug_selector(|| "search-view".into())
+            .key_context("searchViewletFocus")
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(title)
+            .child(widget)
+    }
+}
+
+/// The commands that open the Search view.
+impl Shell {
+    /// `workbench.view.search`: shows the Search view and puts the keyboard in its search input.
+    pub fn show_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_side_bar_view(SideBarView::Search, cx);
+        self.search_view
+            .update(cx, |view, cx| view.focus_input(false, window, cx));
+    }
+
+    /// `workbench.action.findInFiles` (Ctrl+Shift+F).
+    pub fn find_in_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_or_replace_in_files(false, window, cx);
+    }
+
+    /// `workbench.action.replaceInFiles` (Ctrl+Shift+H).
+    pub fn replace_in_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_or_replace_in_files(true, window, cx);
+    }
+
+    /// `findOrReplaceInFiles`: shows the Search view with the replace input shown or hidden, and
+    /// the text selected in the editor in its search input; the word at the cursor too when
+    /// finding and `search.seedWithNearestWord` is on. With text put there, Replace in Files puts
+    /// the keyboard in the replace input.
+    fn find_or_replace_in_files(
+        &mut self,
+        replace: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let seed = self.search_seed(!replace, window, cx);
+        self.show_side_bar_view(SideBarView::Search, cx);
+        self.search_view.update(cx, |view, cx| {
+            view.toggle_replace(Some(replace), cx);
+            if let Some(text) = &seed {
+                view.set_query(text, cx);
+            }
+            view.focus_input(seed.is_some(), window, cx);
+        });
+    }
+
+    /// `getSearchTextFromEditor`: nothing while the keyboard is in the Search view.
+    fn search_seed(&self, allow_word: bool, window: &Window, cx: &App) -> Option<String> {
+        if self
+            .search_view
+            .focus_handle(cx)
+            .contains_focused(window, cx)
+        {
+            return None;
+        }
+        let allow_word = allow_word && self.settings.search.seed_with_nearest_word;
+        self.active_view()?.read(cx).editor.search_seed(allow_word)
+    }
+
+    /// A click on the Search item: hides the side bar while it shows the Search view.
+    pub fn click_search_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.layout.side_bar_hidden && self.layout.side_bar_view == SideBarView::Search {
+            self.toggle_side_bar(window, cx);
+        } else {
+            self.show_search(window, cx);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
