@@ -6,6 +6,228 @@
 //! it. A new search stops the last.
 //! MIT, Copyright (c) Microsoft Corporation.
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::future::{self, Either};
+use gpui::{AppContext, Context, Task, Window};
+use search::{FileResult, FileSearchOptions, OpenText, TextSearch, parse_search_paths};
+
+use super::message::{Found, MessageLink, Scope};
+use super::results::SearchResults;
+use super::{SearchInput, SearchToggle, SearchViewEvent};
+use crate::shell::Shell;
+
+/// How often the window takes in what the search found so far.
+const STREAM_INTERVAL: Duration = Duration::from_millis(100);
+
+/// A search that runs: dropped, it stops.
+pub struct RunningSearch {
+    _task: Task<()>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for RunningSearch {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Shell {
+    /// What the Search view told the window.
+    pub(crate) fn search_view_event(
+        &mut self,
+        event: SearchViewEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            SearchViewEvent::QueryChanged => self.search_on_type(cx),
+            SearchViewEvent::Submit => self.run_search(cx),
+            SearchViewEvent::ReplaceChanged => cx.notify(),
+            SearchViewEvent::ReplaceAll => {}
+            SearchViewEvent::Link(link) => self.follow_search_link(link, window, cx),
+        }
+    }
+
+    /// `search.searchOnType`: the search runs once typing stops for the debounce period.
+    fn search_on_type(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.search.search_on_type {
+            return;
+        }
+        let delay = Duration::from_millis(self.settings.search.search_on_type_debounce);
+        let task = cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = shell.update(cx, |shell, cx| {
+                // Typing that came back to the query of the last search searches nothing.
+                let view = shell.search_view.read(cx);
+                if view.last_run.as_ref() != Some(&view.query_key(cx)) {
+                    shell.run_search(cx);
+                }
+            });
+        });
+        self.search_view
+            .update(cx, |view, _| view.debounce = Some(task));
+    }
+
+    /// The texts of the open editors, searched in place of their files: untitled ones under
+    /// their names.
+    fn open_texts(&self, cx: &Context<Self>) -> Vec<OpenText> {
+        self.documents
+            .iter()
+            .map(|doc| OpenText {
+                path: doc
+                    .path
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from(&doc.untitled)),
+                text: doc.view.read(cx).editor.buffer().text(),
+            })
+            .collect()
+    }
+
+    /// `onQueryTriggered`: stops the last search and starts one with what the view has. An
+    /// empty search input clears the results.
+    pub fn run_search(&mut self, cx: &mut Context<Self>) {
+        let folder = self
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.folder.clone());
+        let home = std::env::home_dir();
+        let options = &self.settings.search;
+        let view = self.search_view.read(cx);
+        let query = view.text_query(options.smart_case, cx);
+        let scope = Scope {
+            includes: view.includes.read(cx).text(),
+            excludes: view.excludes.read(cx).text(),
+            only_open_editors: view.only_open_editors,
+            use_excludes: view.use_excludes,
+        };
+        let mut search = TextSearch::new(
+            query,
+            folder.clone(),
+            FileSearchOptions::new(&self.settings),
+        );
+        search.includes = parse_search_paths(&scope.includes, folder.as_deref(), home.as_deref());
+        search.excludes = parse_search_paths(&scope.excludes, folder.as_deref(), home.as_deref());
+        search.use_excludes_and_ignore_files = scope.use_excludes;
+        search.only_open_editors = scope.only_open_editors;
+        search.max_results = options.max_results;
+        let open = self.open_texts(cx);
+        let empty = search.query.pattern.is_empty();
+        self.search_view.update(cx, |view, cx| {
+            view.last_run = Some(view.query_key(cx));
+            view.debounce = None;
+            view.running = None;
+            view.results = SearchResults::new(folder);
+            view.found = Found::default();
+            view.done = false;
+            view.query_error = None;
+            view.scope = scope;
+            view.set_has_results(false, cx);
+            if !empty {
+                view.add_to_history(cx);
+            }
+            cx.notify();
+        });
+        if empty {
+            return;
+        }
+        // The search's threads only add to the batch: waking the window from them would tie
+        // it to their pace.
+        let batch: Arc<Mutex<Vec<FileResult>>> = Arc::default();
+        let found = batch.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let mut searching = cx.background_spawn(async move {
+            let add = move |file: FileResult| {
+                if let Ok(mut batch) = found.lock() {
+                    batch.push(file);
+                }
+            };
+            search::search_text(&search, &open, &stop, &add)
+        });
+        let task = cx.spawn(async move |shell, cx| {
+            let summary = loop {
+                let tick = cx.background_executor().timer(STREAM_INTERVAL);
+                let ended = match future::select(&mut searching, tick).await {
+                    Either::Left((summary, _)) => Some(summary),
+                    Either::Right(_) => None,
+                };
+                let files = batch.lock().map(|mut batch| std::mem::take(&mut *batch));
+                let taken = shell.update(cx, |shell, cx| {
+                    shell.search_view.update(cx, |view, cx| {
+                        view.take_files(files.unwrap_or_default(), cx);
+                    });
+                });
+                if taken.is_err() {
+                    return;
+                }
+                if let Some(summary) = ended {
+                    break summary;
+                }
+            };
+            let _ = shell.update(cx, |shell, cx| {
+                shell.search_view.update(cx, |view, cx| {
+                    match summary {
+                        Ok(summary) => {
+                            view.found.cancelled = summary.cancelled;
+                            view.found.limit_hit = summary.limit_hit;
+                        }
+                        Err(err) => view.query_error = Some(err.0),
+                    }
+                    view.done = true;
+                    view.running = None;
+                    cx.notify();
+                });
+            });
+        });
+        self.search_view.update(cx, |view, _| {
+            view.running = Some(RunningSearch {
+                _task: task,
+                cancel,
+            });
+        });
+    }
+
+    /// A link in the line under the inputs.
+    fn follow_search_link(
+        &mut self,
+        link: MessageLink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match link {
+            MessageLink::OpenSettings => self.open_settings(window, cx),
+            MessageLink::SearchAgain => self.run_search(cx),
+            MessageLink::SearchAgainInAllFiles => {
+                self.search_view.update(cx, |view, cx| {
+                    view.set_input(SearchInput::Includes, "", cx);
+                    view.set_input(SearchInput::Excludes, "", cx);
+                });
+                self.run_search(cx);
+            }
+            // The toggles search again themselves.
+            MessageLink::EnableExcludes => {
+                self.search_view
+                    .update(cx, |view, cx| view.toggle(SearchToggle::UseExcludes, cx));
+            }
+            MessageLink::DisableOpenEditors => {
+                self.search_view.update(cx, |view, cx| {
+                    view.toggle(SearchToggle::OnlyOpenEditors, cx);
+                });
+            }
+        }
+    }
+
+    /// Whether a search runs.
+    #[cfg(test)]
+    pub fn search_running(&self, cx: &gpui::App) -> bool {
+        self.search_view.read(cx).running.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;

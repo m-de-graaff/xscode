@@ -30,6 +30,7 @@ windows-sys = { version = "0.101.0", features = [
 ] }
 globset = "0.4.22"
 ignore = "0.4.35"
+futures = "0.3.34"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

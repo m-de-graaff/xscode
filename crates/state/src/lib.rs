@@ -25,4 +25,4 @@ pub use window::{
     DEFAULT_SIZE, Display, MINIMUM_SIZE, Rect, WindowMode, WindowState, default_state, restore,
     validate,
 };
-pub use workspace::{FindState, WorkspaceId, WorkspaceState, md5_hex};
+pub use workspace::{FindState, SearchHistory, SearchState, WorkspaceId, WorkspaceState, md5_hex};

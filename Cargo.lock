@@ -5853,6 +5853,7 @@ dependencies = [
  "buffer",
  "editor",
  "encoding",
+ "futures",
  "fuzzy",
  "globset",
  "gpui",

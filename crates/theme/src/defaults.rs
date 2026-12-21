@@ -959,6 +959,24 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         ],
     ),
     (
+        "textLink.foreground",
+        [
+            Hex(0x3794ffff),
+            Hex(0x006ab1ff),
+            Hex(0x21a6ffff),
+            Hex(0x0f4a85ff),
+        ],
+    ),
+    (
+        "search.resultsInfoForeground",
+        [
+            Transparent("foreground", 0.65),
+            Ref("foreground"),
+            Ref("foreground"),
+            Ref("foreground"),
+        ],
+    ),
+    (
         "pickerGroup.foreground",
         [
             Hex(0x3794ffff),

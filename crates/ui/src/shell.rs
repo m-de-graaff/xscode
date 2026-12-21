@@ -232,6 +232,10 @@ impl Shell {
             })
             .unwrap_or_default();
         let search_view = cx.new(SearchView::new);
+        cx.subscribe_in(&search_view, window, |shell, _, event, window, cx| {
+            shell.search_view_event(*event, window, cx);
+        })
+        .detach();
         Self {
             explorer,
             search_view,

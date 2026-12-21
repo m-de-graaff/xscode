@@ -2,6 +2,127 @@
 //! links that VS Code 1.150.0's `searchView.ts` puts there (`updateSearchResultCount`,
 //! `onSearchComplete`, `buildResultCountMessage`). MIT, Copyright (c) Microsoft Corporation.
 
+/// `searchMaxResultsWarning`: shown under the line when `search.maxResults` cut the search.
+pub const MAX_RESULTS_WARNING: &str = "The result set only contains a subset of all matches. Be \
+                                       more specific in your search to narrow down the results.";
+
+/// What a link in the line does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageLink {
+    /// `rerunSearch.message`.
+    SearchAgain,
+    /// `rerunSearchInAll.message`: without the files to include and exclude.
+    SearchAgainInAllFiles,
+    /// `openSettings.message`.
+    OpenSettings,
+    /// `excludes.enable`: turns Use Exclude Settings and Ignore Files back on.
+    EnableExcludes,
+    /// `openEditors.disable`: searches the whole folder again.
+    DisableOpenEditors,
+}
+
+/// A piece of the line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessagePart {
+    Text(String),
+    Link(&'static str, MessageLink),
+}
+
+/// What a search found, so far or in all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Found {
+    pub files: usize,
+    pub matches: usize,
+    /// It was stopped before it ended.
+    pub cancelled: bool,
+    /// `search.maxResults` stopped it.
+    pub limit_hit: bool,
+}
+
+/// Where the search looked: the inputs as they were when it started.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Scope {
+    pub includes: String,
+    pub excludes: String,
+    pub only_open_editors: bool,
+    pub use_excludes: bool,
+}
+
+/// `buildResultCountMessage`.
+pub fn result_count(matches: usize, files: usize) -> String {
+    match (matches, files) {
+        (1, 1) => format!("{matches} result in {files} file"),
+        (1, _) => format!("{matches} result in {files} files"),
+        (_, 1) => format!("{matches} results in {files} file"),
+        _ => format!("{matches} results in {files} files"),
+    }
+}
+
+/// The line: the count while there are results (`updateSearchResultCount`), and once a search
+/// found nothing, why (`onSearchComplete`). Nothing while a search has found nothing yet.
+pub fn message(found: &Found, done: bool, scope: &Scope) -> Vec<MessagePart> {
+    let text = |text: &str| MessagePart::Text(text.to_owned());
+    if found.files > 0 {
+        let mut parts = vec![MessagePart::Text(result_count(found.matches, found.files))];
+        if !scope.use_excludes {
+            parts.extend([
+                text(" - exclude settings and ignore files are disabled ("),
+                MessagePart::Link("enable", MessageLink::EnableExcludes),
+                text(")"),
+            ]);
+        }
+        if scope.only_open_editors {
+            parts.extend([
+                text(" - searching only in open files ("),
+                MessagePart::Link("disable", MessageLink::DisableOpenEditors),
+                text(")"),
+            ]);
+        }
+        return parts;
+    }
+    if !done {
+        return Vec::new();
+    }
+    let (includes, excludes) = (scope.includes.as_str(), scope.excludes.as_str());
+    let (has_includes, has_excludes) = (!includes.is_empty(), !excludes.is_empty());
+    let message = if found.cancelled {
+        "Search was canceled before any results could be found - ".to_owned()
+    } else if scope.only_open_editors {
+        match (has_includes, has_excludes) {
+            (true, true) => format!(
+                "No results found in open editors matching '{includes}' excluding '{excludes}' - "
+            ),
+            (true, false) => format!("No results found in open editors matching '{includes}' - "),
+            (false, true) => format!("No results found in open editors excluding '{excludes}' - "),
+            (false, false) => "No results found in open editors. Review your configured \
+                               exclusions and check your gitignore files - "
+                .to_owned(),
+        }
+    } else {
+        match (has_includes, has_excludes) {
+            (true, true) => {
+                format!("No results found in '{includes}' excluding '{excludes}' - ")
+            }
+            (true, false) => format!("No results found in '{includes}' - "),
+            (false, true) => format!("No results found excluding '{excludes}' - "),
+            (false, false) => "No results found. Review your configured exclusions and check \
+                               your gitignore files - "
+                .to_owned(),
+        }
+    };
+    let link = if found.cancelled {
+        MessagePart::Link("Search again", MessageLink::SearchAgain)
+    } else if has_includes || has_excludes {
+        MessagePart::Link(
+            "Search again in all files",
+            MessageLink::SearchAgainInAllFiles,
+        )
+    } else {
+        MessagePart::Link("Open Settings", MessageLink::OpenSettings)
+    };
+    vec![MessagePart::Text(message), link]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

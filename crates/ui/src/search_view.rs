@@ -6,8 +6,6 @@
 //! and below, the button that shows the replace input 16 px wide at the left, the inputs 18 px
 //! in, the replace input 6 px below the search input. Its results are [`results::SearchResults`].
 
-// Running the search adds to the histories and keeps them, from the next task on.
-#[allow(dead_code)]
 pub mod history;
 pub mod message;
 // The view shows the results from the results tree on; until then they are only tested.
@@ -21,15 +19,19 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rgba, svg,
 };
 use search::TextQuery;
-use state::SideBarView;
+use state::{SearchHistory, SearchState, SideBarView};
 
 use crate::active_theme;
 use crate::colors::Colors;
 use crate::find_widget::{self, Icon};
 use crate::icons;
+use crate::keymap::RunCommand;
 use crate::shell::Shell;
-use crate::text_field::{FieldEvent, TextField};
+use crate::text_field::{self, FieldEvent, TextField};
 use history::InputHistory;
+use message::{Found, MessageLink, MessagePart, Scope};
+use results::SearchResults;
+use run::RunningSearch;
 
 const TITLE_HEIGHT: f32 = 35.0;
 const TITLE_PADDING: f32 = 20.0;
@@ -58,14 +60,23 @@ const MORE_RIGHT: f32 = -2.0;
 /// The files to include and exclude: 25 px inputs under 11 px labels with 4 px above.
 const PATTERN_HEIGHT: f32 = 25.0;
 const LABEL_PADDING: f32 = 4.0;
+/// `.messages` 5 px up into the widget's padding, `.message` 22 px in with 8 px below.
+const MESSAGES_TOP: f32 = -5.0;
+const MESSAGE_PADDING_X: f32 = 22.0;
+const MESSAGE_PADDING_BOTTOM: f32 = 8.0;
+/// The progress bar at the top of the view while a search runs.
+const PROGRESS_HEIGHT: f32 = 2.0;
 
-/// What the view tells the window: the query changed (Search on type), the replace text changed
-/// (the previews), Replace All was clicked.
+/// What the view tells the window: the query was typed in (search on type), the search is to
+/// run now (Enter, a toggle), the replace text changed (the previews), Replace All or a link
+/// under the inputs was clicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchViewEvent {
     QueryChanged,
+    Submit,
     ReplaceChanged,
     ReplaceAll,
+    Link(MessageLink),
 }
 
 /// The toggles of the search and replace inputs.
@@ -116,6 +127,19 @@ pub struct SearchView {
     pub replace_history: InputHistory,
     pub include_history: InputHistory,
     pub exclude_history: InputHistory,
+    /// What the last search found, and where it looked.
+    pub results: SearchResults,
+    pub found: Found,
+    pub scope: Scope,
+    /// The last search ended.
+    pub done: bool,
+    /// Why the query could not be searched: a regular expression that does not parse.
+    pub query_error: Option<String>,
+    /// The search that runs, and the one that waits for typing to stop.
+    running: Option<RunningSearch>,
+    debounce: Option<gpui::Task<()>>,
+    /// The query and options of the last search.
+    last_run: Option<String>,
 }
 
 impl EventEmitter<SearchViewEvent> for SearchView {}
@@ -175,7 +199,109 @@ impl SearchView {
             replace_history: InputHistory::default(),
             include_history: InputHistory::default(),
             exclude_history: InputHistory::default(),
+            results: SearchResults::default(),
+            found: Found::default(),
+            scope: Scope::default(),
+            done: false,
+            query_error: None,
+            running: None,
+            debounce: None,
+            last_run: None,
         }
+    }
+
+    /// Files the search found.
+    fn take_files(&mut self, files: Vec<search::FileResult>, cx: &mut Context<Self>) {
+        if files.is_empty() {
+            return;
+        }
+        for file in files {
+            self.results.add(file);
+        }
+        self.found.files = self.results.file_count();
+        self.found.matches = self.results.match_count();
+        self.set_has_results(!self.results.is_empty(), cx);
+    }
+
+    /// No results, and no search running.
+    pub fn clear_results(&mut self, cx: &mut Context<Self>) {
+        self.running = None;
+        self.debounce = None;
+        self.last_run = None;
+        self.results = SearchResults::default();
+        self.found = Found::default();
+        self.done = false;
+        self.query_error = None;
+        self.set_has_results(false, cx);
+    }
+
+    /// The view as it was kept for the folder.
+    pub fn restore(&mut self, state: &SearchState, cx: &mut Context<Self>) {
+        for (input, text) in [
+            (SearchInput::Query, &state.query),
+            (SearchInput::Replace, &state.replace),
+            (SearchInput::Includes, &state.includes),
+            (SearchInput::Excludes, &state.excludes),
+        ] {
+            let field = self.field(input).clone();
+            field.update(cx, |field, cx| field.set_text(text, cx));
+        }
+        self.is_regex = state.regex;
+        self.whole_word = state.whole_word;
+        self.match_case = state.match_case;
+        self.preserve_case = state.preserve_case;
+        self.only_open_editors = state.only_open_editors;
+        self.use_excludes = state.use_excludes;
+        self.replace_shown = state.show_replace;
+        self.details_shown = state.details_expanded;
+        self.query_history = InputHistory::new(state.history.search.clone());
+        self.replace_history = InputHistory::new(state.history.replace.clone());
+        self.include_history = InputHistory::new(state.history.include.clone());
+        self.exclude_history = InputHistory::new(state.history.exclude.clone());
+        cx.notify();
+    }
+
+    /// The view, to keep for the folder.
+    pub fn state(&self, cx: &App) -> SearchState {
+        let text = |field: &Entity<TextField>| field.read(cx).text();
+        SearchState {
+            query: text(&self.query),
+            replace: text(&self.replace),
+            includes: text(&self.includes),
+            excludes: text(&self.excludes),
+            regex: self.is_regex,
+            whole_word: self.whole_word,
+            match_case: self.match_case,
+            preserve_case: self.preserve_case,
+            only_open_editors: self.only_open_editors,
+            use_excludes: self.use_excludes,
+            show_replace: self.replace_shown,
+            details_expanded: self.details_shown,
+            history: SearchHistory {
+                search: self.query_history.items().to_vec(),
+                replace: self.replace_history.items().to_vec(),
+                include: self.include_history.items().to_vec(),
+                exclude: self.exclude_history.items().to_vec(),
+            },
+        }
+    }
+
+    /// The query and the options that decide what a search finds.
+    fn query_key(&self, cx: &App) -> String {
+        let text = |field: &Entity<TextField>| field.read(cx).text();
+        format!(
+            "{}\0{}\0{}\0{:?}",
+            text(&self.query),
+            text(&self.includes),
+            text(&self.excludes),
+            (
+                self.match_case,
+                self.whole_word,
+                self.is_regex,
+                self.only_open_editors,
+                self.use_excludes,
+            )
+        )
     }
 
     /// `searchWidget.toggleReplace(show)`: shows or hides the replace input, or switches it.
@@ -184,7 +310,6 @@ impl SearchView {
         cx.notify();
     }
 
-    #[allow(dead_code)]
     /// `setReplaceAllActionState`: Replace All is enabled while there are results.
     pub fn set_has_results(&mut self, has_results: bool, cx: &mut Context<Self>) {
         self.has_results = has_results;
@@ -197,8 +322,8 @@ impl SearchView {
         cx.notify();
     }
 
-    /// Alt+C, Alt+W, Alt+R, Alt+P and the two toggles of the files: each changes the query but
-    /// Preserve Case, which changes the replacements.
+    /// Alt+C, Alt+W, Alt+R, Alt+P and the two toggles of the files: each searches again at once
+    /// but Preserve Case, which changes the replacements.
     pub fn toggle(&mut self, toggle: SearchToggle, cx: &mut Context<Self>) {
         let flag = match toggle {
             SearchToggle::MatchCase => &mut self.match_case,
@@ -212,7 +337,7 @@ impl SearchView {
         cx.emit(if toggle == SearchToggle::PreserveCase {
             SearchViewEvent::ReplaceChanged
         } else {
-            SearchViewEvent::QueryChanged
+            SearchViewEvent::Submit
         });
         cx.notify();
     }
@@ -227,8 +352,6 @@ impl SearchView {
         self.set_input(SearchInput::Query, &text, cx);
     }
 
-    // Running the search uses these two, from the next task on.
-    #[allow(dead_code)]
     /// The query of the search input and its toggles: `search.smartCase` makes a query in lower
     /// case match any case.
     pub fn text_query(&self, smart_case: bool, cx: &App) -> TextQuery {
@@ -344,7 +467,6 @@ impl SearchView {
         }
     }
 
-    #[allow(dead_code)]
     /// `onSearchSubmit`: a search ran, and its inputs go in their histories.
     pub fn add_to_history(&mut self, cx: &App) {
         self.query_history.add(&self.query.read(cx).text(), false);
@@ -528,7 +650,10 @@ impl SearchView {
             query_focused,
             &colors,
         )
-        .ml(px(INPUT_LEFT));
+        .ml(px(INPUT_LEFT))
+        .when(self.query_error.is_some(), |input| {
+            input.border_color(rgba(colors.input_error_border))
+        });
         let chevron = if self.replace_shown {
             icons::CHEVRON_DOWN
         } else {
@@ -700,6 +825,61 @@ impl SearchView {
     }
 }
 
+impl SearchView {
+    /// The line under the inputs, and the warning when `search.maxResults` cut the search.
+    fn render_messages(&self, colors: &Colors, cx: &mut Context<Self>) -> Option<Div> {
+        let mut lines: Vec<Vec<MessagePart>> = Vec::new();
+        if let Some(error) = &self.query_error {
+            lines.push(vec![MessagePart::Text(error.clone())]);
+        } else {
+            let line = message::message(&self.found, self.done, &self.scope);
+            if !line.is_empty() {
+                lines.push(line);
+            }
+            if self.done && self.found.limit_hit {
+                lines.push(vec![MessagePart::Text(
+                    message::MAX_RESULTS_WARNING.to_owned(),
+                )]);
+            }
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        let link_fg = colors.text_link_fg;
+        let messages = lines.into_iter().enumerate().map(|(row, parts)| {
+            let pieces = parts.into_iter().enumerate().map(|(at, part)| match part {
+                MessagePart::Text(text) => div().child(text).into_any_element(),
+                MessagePart::Link(label, link) => div()
+                    .id(("search-message-link", row * 100 + at))
+                    .debug_selector(move || format!("search-link-{label}"))
+                    .text_color(rgba(link_fg))
+                    .cursor_pointer()
+                    .hover(|style| style.underline())
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(SearchViewEvent::Link(link));
+                    }))
+                    .child(label)
+                    .into_any_element(),
+            });
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .px(px(MESSAGE_PADDING_X))
+                .pb(px(MESSAGE_PADDING_BOTTOM))
+                .children(pieces)
+        });
+        Some(
+            div()
+                .debug_selector(|| "search-messages".into())
+                .flex_none()
+                .mt(px(MESSAGES_TOP))
+                .text_color(rgba(colors.search_results_info_fg))
+                .children(messages),
+        )
+    }
+}
+
 impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = active_theme::colors(cx);
@@ -712,16 +892,38 @@ impl Render for SearchView {
             .text_size(px(SMALL_FONT))
             .text_color(rgba(colors.side_bar_title_fg))
             .child("SEARCH");
-        let widget = self.render_widget(window, cx);
+        // Enter in an input searches: it comes as the command that types a line break.
+        let widget = self.render_widget(window, cx).capture_action(cx.listener(
+            |_, command: &RunCommand, _, cx| {
+                if text_field::is_line_break(command) {
+                    cx.emit(SearchViewEvent::Submit);
+                    cx.stop_propagation();
+                }
+            },
+        ));
+        let progress = self.running.is_some().then(|| {
+            div()
+                .debug_selector(|| "search-progress".into())
+                .absolute()
+                .top(px(TITLE_HEIGHT))
+                .left_0()
+                .right_0()
+                .h(px(PROGRESS_HEIGHT))
+                .bg(rgba(colors.progress_bar_bg))
+        });
+        let messages = self.render_messages(&colors, cx);
         div()
             .debug_selector(|| "search-view".into())
             .key_context(self.key_context())
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .child(title)
             .child(widget)
+            .children(messages)
+            .children(progress)
     }
 }
 

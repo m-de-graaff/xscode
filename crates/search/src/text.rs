@@ -521,7 +521,8 @@ impl State<'_> {
                 self.stop.store(true, Ordering::Relaxed);
                 return;
             }
-            if before + count >= max {
+            // Reaching the limit is not hitting it: only a match past it is.
+            if before + count > max {
                 let mut left = max - before;
                 result.matches.retain_mut(|found| {
                     if left == 0 {
@@ -531,11 +532,8 @@ impl State<'_> {
                     left -= found.ranges.len();
                     true
                 });
-                self.limit_hit
-                    .store(before + count > max, Ordering::Relaxed);
-                if before + count > max {
-                    self.matches.store(max, Ordering::SeqCst);
-                }
+                self.limit_hit.store(true, Ordering::Relaxed);
+                self.matches.store(max, Ordering::SeqCst);
                 self.stop.store(true, Ordering::Relaxed);
             }
         } else {

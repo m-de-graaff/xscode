@@ -75,14 +75,17 @@ impl HistoryNavigator {
         self.current()
     }
 
+    #[cfg(test)]
     pub fn is_first(&self) -> bool {
         self.position() == Some(0)
     }
 
+    #[cfg(test)]
     pub fn is_last(&self) -> bool {
         self.position().is_some_and(|at| at + 1 >= self.items.len())
     }
 
+    #[cfg(test)]
     pub fn is_nowhere(&self) -> bool {
         self.current().is_none()
     }
@@ -91,6 +94,7 @@ impl HistoryNavigator {
         self.items.iter().any(|old| old == item)
     }
 
+    #[cfg(test)]
     pub fn clear(&mut self) {
         self.items.clear();
         self.changed();

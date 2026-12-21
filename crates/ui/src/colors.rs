@@ -527,6 +527,10 @@ pub struct Colors {
     pub keybinding_label_border: u32,
     pub keybinding_label_bottom_border: u32,
     pub progress_bar_bg: u32,
+    /// `search.resultsInfoForeground`: the Search view's line of results.
+    pub search_results_info_fg: u32,
+    /// `textLink.foreground`.
+    pub text_link_fg: u32,
     pub widget_shadow: u32,
     pub widget_border_outer: u32,
     /// The find widget.
@@ -688,6 +692,8 @@ impl Colors {
             keybinding_label_border: opaque(BORDER_STRONG),
             keybinding_label_bottom_border: opaque(BORDER_HOVER),
             progress_bar_bg: opaque(BORDER_ACTIVE),
+            search_results_info_fg: opaque(TEXT_MUTED),
+            text_link_fg: opaque(TEXT_LINK),
             widget_shadow: MODAL_OVERLAY,
             widget_border_outer: opaque(BORDER_DEFAULT),
             option_active_bg: opaque(SURFACE_SELECTED),
@@ -872,6 +878,8 @@ impl Colors {
             keybinding_label_border: color("keybindingLabel.border"),
             keybinding_label_bottom_border: color("keybindingLabel.bottomBorder"),
             progress_bar_bg: color("progressBar.background"),
+            search_results_info_fg: color("search.resultsInfoForeground"),
+            text_link_fg: color("textLink.foreground"),
             widget_shadow: color("widget.shadow"),
             widget_border_outer: color("widget.border"),
             option_active_bg: color("inputOption.activeBackground"),
