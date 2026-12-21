@@ -205,6 +205,7 @@
     { "key": "ctrl+shift+p", "command": "workbench.action.quickOpenNavigatePreviousInFilePicker", "when": "inQuickOpen && inFilesPicker" },
     { "key": "ctrl+shift+e", "command": "workbench.action.quickOpenNavigatePreviousInFilePicker", "when": "inQuickOpen && inFilesPicker" },
     { "key": "ctrl+g", "command": "workbench.action.gotoLine" },
+    { "key": "ctrl+shift+o", "command": "workbench.action.gotoSymbol" },
     { "key": "ctrl+k m", "command": "workbench.action.editor.changeLanguageMode" },
     { "key": "enter", "command": "quickInput.accept", "when": "inQuickInput" },
     { "key": "alt+enter", "command": "quickInput.accept", "when": "inQuickInput" },

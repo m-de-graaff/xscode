@@ -20,6 +20,7 @@ mod file_icons;
 mod files;
 mod find_widget;
 mod go_to_file;
+mod go_to_symbol;
 mod goto_line;
 mod icons;
 mod keymap;

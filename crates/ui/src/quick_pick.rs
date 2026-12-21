@@ -46,6 +46,8 @@ pub const CLOSE_DURATION: Duration = Duration::from_millis(150);
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowIcon {
     File(PathBuf),
+    /// One of the workbench's icons, as a symbol's kind.
+    Lucide(&'static str),
 }
 
 /// A button at the right of a row, shown on the row with the keyboard and the one under the
@@ -129,6 +131,8 @@ pub enum QuickEvent {
     Accepted(Option<usize>, Accept),
     /// A row's button: the item, and which of its buttons.
     Button(usize, usize),
+    /// The keyboard went to another row: its item.
+    Active(Option<usize>),
     /// Escape, or the keyboard went elsewhere.
     Hidden,
 }
@@ -298,6 +302,24 @@ impl QuickPick {
         self.shown
             .iter()
             .map(|shown| self.items[shown.index].label.as_str())
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub fn items(&self) -> &[QuickItem] {
+        &self.items
+    }
+
+    /// The separators shown, by row.
+    #[cfg(test)]
+    pub fn shown_separators(&self) -> Vec<(usize, &str)> {
+        self.shown
+            .iter()
+            .enumerate()
+            .filter_map(|(row, shown)| {
+                let separator = self.items[shown.index].separator.as_deref()?;
+                Some((row, separator))
+            })
             .collect()
     }
 
@@ -507,6 +529,7 @@ impl QuickPick {
             _ => return false,
         };
         self.scroll_to_active();
+        cx.emit(QuickEvent::Active(self.active_item()));
         cx.notify();
         true
     }
@@ -548,6 +571,11 @@ impl QuickPick {
                 let item = file_icons::describe(path, ItemKind::File, false, Some(language));
                 file_icons::icon(&item, window, cx)?.into_any_element()
             }
+            RowIcon::Lucide(icon) => svg()
+                .data(icon.as_bytes())
+                .size(px(ICON_SIZE))
+                .text_color(rgba(active_theme::colors(cx).icon))
+                .into_any_element(),
         };
         Some(
             div()
@@ -1025,6 +1053,7 @@ mod tests {
                         format!("accepted {item:?} background {}", accept.background)
                     }
                     QuickEvent::Button(item, _) => format!("button {item}"),
+                    QuickEvent::Active(item) => format!("active {item:?}"),
                     QuickEvent::Hidden => "hidden".into(),
                 };
                 kept.borrow_mut().push(text);

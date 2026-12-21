@@ -12,18 +12,24 @@ use gpui::{
 };
 
 use crate::go_to_file::FileRow;
+use crate::go_to_symbol::FlatSymbol;
 use crate::goto_line::ViewState;
-use crate::quick_pick::{self, CLOSE_DURATION, QuickEvent, QuickItem, QuickPick};
+use crate::quick_pick::{self, Accept, CLOSE_DURATION, QuickEvent, QuickItem, QuickPick};
 use crate::shell::Shell;
 use providers::{Provider, help_rows, provider_for};
 
 /// Quick access: the provider the text picked, and the editor's view when it opened.
+#[derive(Default)]
 pub struct Access {
     pub provider: Option<Provider>,
     /// The view to give back when a provider that moves it is cancelled.
     pub restore: Option<ViewState>,
     /// Go to File's rows.
     pub files: Vec<FileRow>,
+    /// Go to Symbol's symbols, once found, and the symbol of each row.
+    pub symbols: Option<Vec<FlatSymbol>>,
+    pub symbol_rows: Vec<usize>,
+    pub symbols_task: Option<Task<()>>,
 }
 
 /// What the open pick is for.
@@ -115,6 +121,11 @@ impl Shell {
                         }
                     }
                     Some(Provider::Line) => self.go_to_line_accepted(window, cx),
+                    Some(Provider::Symbols) => {
+                        if let Some(index) = index {
+                            self.go_to_symbol_accepted(index, accept, false, window, cx);
+                        }
+                    }
                     Some(Provider::Help) => {
                         if let Some(row) = index.and_then(|index| help_rows().get(index).cloned()) {
                             self.quick_access(row.prefix, window, cx);
@@ -145,6 +156,18 @@ impl Shell {
                 let (item, button) = (*item, *button);
                 self.go_to_file_button(item, button, window, cx);
             }
+            (QuickEvent::Button(item, _), Purpose::QuickAccess(access))
+                if access.provider == Some(Provider::Symbols) =>
+            {
+                let item = *item;
+                self.go_to_symbol_accepted(item, Accept::default(), true, window, cx);
+            }
+            (QuickEvent::Active(item), Purpose::QuickAccess(access))
+                if access.provider == Some(Provider::Symbols) =>
+            {
+                let item = *item;
+                self.preview_symbol(item, cx);
+            }
             (QuickEvent::Button(item, _), Purpose::Editors(editors)) => {
                 if let Some(editor) = editors.get(*item).copied() {
                     self.editor_row_closed(editor, window, cx);
@@ -159,7 +182,10 @@ impl Shell {
                 self.status_pick_accepted(index, window, cx);
             }
             (
-                QuickEvent::Accepted(None, _) | QuickEvent::Changed(_) | QuickEvent::Button(..),
+                QuickEvent::Accepted(None, _)
+                | QuickEvent::Changed(_)
+                | QuickEvent::Button(..)
+                | QuickEvent::Active(_),
                 _,
             ) => {}
             (QuickEvent::Hidden, _) => self.close_quick_pick(true, window, cx),
@@ -206,7 +232,7 @@ impl Shell {
     }
 
     fn take_back_access_preview(&self, access: &Access, cx: &mut Context<Self>) {
-        if access.provider == Some(Provider::Line)
+        if matches!(access.provider, Some(Provider::Line | Provider::Symbols))
             && let Some(state) = &access.restore
             && let Some(view) = self.active_view()
         {
@@ -224,9 +250,8 @@ impl Shell {
         if !open {
             let restore = self.active_view().map(|view| view.read(cx).view_state());
             let access = Access {
-                provider: None,
                 restore,
-                files: Vec::new(),
+                ..Access::default()
             };
             self.open_quick_pick("", Vec::new(), Purpose::QuickAccess(access), window, cx);
         }
@@ -256,9 +281,12 @@ impl Shell {
             let old = Access {
                 provider: access.provider,
                 restore: access.restore.clone(),
-                files: Vec::new(),
+                ..Access::default()
             };
             access.provider = provider;
+            access.symbols = None;
+            access.symbol_rows.clear();
+            access.symbols_task = None;
             self.take_back_access_preview(&old, cx);
             pick.update(cx, |pick, cx| {
                 pick.set_placeholder(registration.map_or("", |r| r.placeholder), cx);
@@ -275,11 +303,15 @@ impl Shell {
                     .collect();
                 pick.update(cx, |pick, cx| pick.set_items(items, cx));
             }
+            if provider == Some(Provider::Symbols) {
+                self.go_to_symbol_opened(cx);
+            }
         }
         let rest = registration.map_or(text, |r| &text[r.prefix.len()..]);
         match provider {
             Some(Provider::Files) => self.go_to_file_changed(rest, cx),
             Some(Provider::Line) => self.go_to_line_changed(rest, cx),
+            Some(Provider::Symbols) => self.go_to_symbol_changed(rest, false, cx),
             Some(Provider::Help) => {
                 // `?:` is `:`: typing a provider's prefix after `?` goes to it.
                 if let Some(other) = provider_for(rest)

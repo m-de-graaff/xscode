@@ -705,6 +705,11 @@ const COMMANDS: &[(&str, Command)] = &[
         "workbench.action.gotoLine",
         Command::Window(Shell::go_to_line),
     ),
+    // `go_to_symbol.rs`.
+    (
+        "workbench.action.gotoSymbol",
+        Command::Window(Shell::go_to_symbol),
+    ),
 ];
 
 /// The command with this id. The find commands are in `find_widget.rs`.

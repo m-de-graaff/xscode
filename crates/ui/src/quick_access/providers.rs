@@ -13,6 +13,8 @@ pub enum Provider {
     Help,
     /// `:`: Go to Line.
     Line,
+    /// `@`: Go to Symbol in Editor.
+    Symbols,
 }
 
 /// A line of the help provider.
@@ -76,6 +78,25 @@ pub const PROVIDERS: &[Registration] = &[
         }],
         filters: false,
         context_keys: &["inQuickOpen"],
+    },
+    Registration {
+        provider: Provider::Symbols,
+        prefix: "@",
+        placeholder: "Type the name of a symbol to go to.",
+        help: &[
+            HelpEntry {
+                prefix: None,
+                description: "Go to Symbol in Editor",
+                command: Some("workbench.action.gotoSymbol"),
+            },
+            HelpEntry {
+                prefix: Some("@:"),
+                description: "Go to Symbol in Editor by Category",
+                command: None,
+            },
+        ],
+        filters: false,
+        context_keys: &["inQuickOpen", "inFileSymbolsPicker"],
     },
 ];
 
@@ -144,6 +165,7 @@ mod tests {
         assert_eq!(provider("?"), Some(Provider::Help));
         assert_eq!(provider("?:"), Some(Provider::Help));
         assert_eq!(provider(":12"), Some(Provider::Line));
+        assert_eq!(provider("@:"), Some(Provider::Symbols));
         assert_eq!(provider(""), Some(Provider::Files));
         assert_eq!(provider("main.rs:12"), Some(Provider::Files));
     }
