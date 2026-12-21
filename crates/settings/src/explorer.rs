@@ -24,7 +24,7 @@ pub enum ExcludeRule {
 pub struct GlobMap(BTreeMap<String, ExcludeRule>);
 
 impl GlobMap {
-    fn of(patterns: &[&str]) -> Self {
+    pub(crate) fn of(patterns: &[&str]) -> Self {
         Self(
             patterns
                 .iter()

@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 use crate::editors::EditorPartOptions;
 use crate::explorer::{self, ExplorerOptions, GlobMap};
 use crate::json;
+use crate::search::{QuickOpenOptions, SearchOptions};
 use crate::workbench::WorkbenchOptions;
 
 /// Settings that only the user's file sets: VS Code's `ConfigurationScope.APPLICATION`.
@@ -40,6 +41,10 @@ pub struct Settings {
     pub files_exclude: GlobMap,
     /// `files.watcherExclude`: what is not watched, relative to the folder.
     pub watcher_exclude: GlobMap,
+    /// `search.*`.
+    pub search: SearchOptions,
+    /// `workbench.quickOpen.*` and `workbench.commandPalette.*`.
+    pub quick_open: QuickOpenOptions,
 }
 
 impl Default for Settings {
@@ -55,6 +60,8 @@ impl Default for Settings {
             explorer: ExplorerOptions::default(),
             files_exclude: explorer::default_files_exclude(),
             watcher_exclude: explorer::default_watcher_exclude(),
+            search: SearchOptions::default(),
+            quick_open: QuickOpenOptions::default(),
         }
     }
 }
@@ -150,6 +157,8 @@ impl Settings {
         if self.workbench.set(name, value)
             || self.editors.set(name, value)
             || self.explorer.set(name, value)
+            || self.search.set(name, value)
+            || self.quick_open.set(name, value)
         {
             return;
         }

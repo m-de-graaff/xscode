@@ -7,6 +7,7 @@ mod explorer;
 mod json;
 mod keybindings;
 mod resolver;
+mod search;
 mod values;
 mod when;
 mod workbench;
@@ -24,6 +25,7 @@ pub use explorer::{
 pub use json::set_setting;
 pub use keybindings::{Rule, default_rules, user_rules};
 pub use resolver::{Resolution, Resolver};
+pub use search::{HistorySortOrder, QuickOpenOptions, SearchOptions};
 pub use serde_json::Value;
 pub use values::{AutoSave, FileOptions, HotExit, Settings};
 pub use when::{Context, When};
