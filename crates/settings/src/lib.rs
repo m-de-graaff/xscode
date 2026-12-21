@@ -25,7 +25,10 @@ pub use explorer::{
 pub use json::set_setting;
 pub use keybindings::{Rule, default_rules, user_rules};
 pub use resolver::{Resolution, Resolver};
-pub use search::{HistorySortOrder, QuickOpenOptions, SearchOptions};
+pub use search::{
+    ActionsPosition, CollapseResults, HistorySortOrder, QuickOpenOptions, SearchEditorDoubleClick,
+    SearchEditorOptions, SearchMode, SearchOptions, SearchSortOrder, SearchViewMode,
+};
 pub use serde_json::Value;
 pub use values::{AutoSave, FileOptions, HotExit, Settings};
 pub use when::{Context, When};

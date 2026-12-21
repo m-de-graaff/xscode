@@ -50,7 +50,7 @@ impl FileSearchOptions {
             use_parent_ignore_files: search.use_parent_ignore_files,
             follow_symlinks: search.follow_symlinks,
             ignore_case: cfg!(windows),
-            threads: None,
+            threads: search.max_threads,
         }
     }
 }
