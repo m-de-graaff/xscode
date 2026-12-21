@@ -3,5 +3,7 @@
 
 pub mod exclude;
 pub mod files;
+pub mod query;
 
 pub use files::{FileIndex, FileMatch, FileSearchOptions, MAX_FILE_RESULTS};
+pub use query::{QueryError, TextMatcher, TextQuery};
