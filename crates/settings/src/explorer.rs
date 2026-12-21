@@ -41,6 +41,18 @@ impl GlobMap {
         self.0.iter()
     }
 
+    /// These patterns with `other`'s on top, as VS Code adds `search.exclude` to `files.exclude`.
+    pub fn merged(&self, other: &GlobMap) -> GlobMap {
+        let mut map = self.0.clone();
+        map.extend(
+            other
+                .0
+                .iter()
+                .map(|(key, rule)| (key.clone(), rule.clone())),
+        );
+        GlobMap(map)
+    }
+
     /// The patterns that are on.
     pub fn patterns(&self) -> Vec<String> {
         self.0

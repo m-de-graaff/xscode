@@ -190,6 +190,22 @@ mod tests {
     }
 
     #[test]
+    fn search_exclude_goes_on_top_of_files_exclude() {
+        let settings = Settings::parse(
+            r#"{
+                "files.exclude": { "**/dist": true },
+                "search.exclude": { "**/dist": false, "**/out": true }
+            }"#,
+        )
+        .unwrap();
+        let merged = settings.files_exclude.merged(&settings.search.exclude);
+        assert_eq!(merged.get("**/dist"), Some(&ExcludeRule::Off));
+        assert_eq!(merged.get("**/out"), Some(&ExcludeRule::Always));
+        assert_eq!(merged.get("**/.git"), Some(&ExcludeRule::Always));
+        assert_eq!(merged.get("**/node_modules"), Some(&ExcludeRule::Always));
+    }
+
+    #[test]
     fn wrong_values_keep_the_defaults() {
         let settings = Settings::parse(
             r#"{

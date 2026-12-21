@@ -4808,6 +4808,14 @@ checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
 [[package]]
 name = "search"
 version = "0.0.0"
+dependencies = [
+ "backend",
+ "fuzzy",
+ "globset",
+ "ignore",
+ "settings",
+ "tempfile",
+]
 
 [[package]]
 name = "self_cell"
@@ -5763,6 +5771,7 @@ dependencies = [
  "gpui_platform",
  "ignore",
  "raw-window-handle",
+ "search",
  "settings",
  "state",
  "syntax",

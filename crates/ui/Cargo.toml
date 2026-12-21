@@ -16,6 +16,7 @@ encoding.workspace = true
 fuzzy.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+search.workspace = true
 settings.workspace = true
 state.workspace = true
 syntax.workspace = true
