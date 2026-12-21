@@ -36,6 +36,8 @@ pub struct FileSearchOptions {
     pub follow_symlinks: bool,
     /// Glob patterns ignore case: on Windows.
     pub ignore_case: bool,
+    /// `search.ripgrep.maxThreads`: how many threads walk and search; `None` for one a core.
+    pub threads: Option<usize>,
 }
 
 impl FileSearchOptions {
@@ -48,6 +50,7 @@ impl FileSearchOptions {
             use_parent_ignore_files: search.use_parent_ignore_files,
             follow_symlinks: search.follow_symlinks,
             ignore_case: cfg!(windows),
+            threads: None,
         }
     }
 }
@@ -285,15 +288,33 @@ fn normalized(path: &Path) -> PathBuf {
     path.components().collect()
 }
 
-/// The files below `root` that are in or below one of `within`, as `FileIndex` keeps them. The
-/// walk starts at `root`, so that the ignore files of the folders on the way are read, and goes
-/// only toward and into `within`.
+/// The files below `root` that are in or below one of `within`, as `FileIndex` keeps them.
 fn walk(
     root: &Path,
     within: &[PathBuf],
     options: &FileSearchOptions,
     cancel: &AtomicBool,
 ) -> Vec<String> {
+    let found: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    walk_files(root, within, options, cancel, &|path| {
+        if let Ok(mut found) = found.lock() {
+            found.push(path.to_string_lossy().into_owned());
+        }
+    });
+    found.into_inner().unwrap_or_default()
+}
+
+/// Calls `on_file`, on the walk's threads, with each file below `root` that is in or below one of
+/// `within` and that the options do not leave out. The walk starts at `root`, so that the ignore
+/// files of the folders on the way are read, and goes only toward and into `within`. It stops once
+/// `cancel` is set.
+pub fn walk_files(
+    root: &Path,
+    within: &[PathBuf],
+    options: &FileSearchOptions,
+    cancel: &AtomicBool,
+    on_file: &(dyn Fn(&Path) + Sync),
+) {
     let excludes = Excludes::new(&options.excludes, options.ignore_case);
     let mut builder = WalkBuilder::new(root);
     builder
@@ -314,7 +335,6 @@ fn walk(
     // Folders that are excluded but entered for an exception below them: what is in them is
     // excluded too, unless an exception names it.
     let excluded_folders: Mutex<HashSet<PathBuf>> = Mutex::new(HashSet::new());
-    let found: Mutex<Vec<String>> = Mutex::new(Vec::new());
     builder.filter_entry(move |entry| {
         let path = entry.path();
         if path == root_owned {
@@ -363,8 +383,10 @@ fn walk(
             !verdict.excluded
         }
     });
+    if let Some(threads) = options.threads {
+        builder.threads(threads);
+    }
     builder.build_parallel().run(|| {
-        let found = &found;
         let within = &within;
         Box::new(move |entry| {
             if cancel.load(AtomicOrdering::Relaxed) {
@@ -375,15 +397,11 @@ fn walk(
             };
             let is_file = entry.file_type().is_some_and(|kind| !kind.is_dir());
             if is_file && within.iter().any(|target| entry.path().starts_with(target)) {
-                let path = entry.path().to_string_lossy().into_owned();
-                if let Ok(mut found) = found.lock() {
-                    found.push(path);
-                }
+                on_file(entry.path());
             }
             WalkState::Continue
         })
     });
-    found.into_inner().unwrap_or_default()
 }
 
 #[cfg(test)]

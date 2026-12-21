@@ -145,10 +145,13 @@ impl TextMatcher {
         let mut rust = grep_regex::RegexMatcherBuilder::new();
         rust.case_insensitive(!query.is_case_sensitive)
             .multi_line(true)
-            .crlf(true)
             .fixed_strings(fixed_strings);
-        if !query.is_multiline {
-            rust.line_terminator(Some(b'\n'));
+        // `crlf` sets the line terminator to `\r\n`, which the searcher is given too; a search
+        // over several lines has none.
+        if query.is_multiline {
+            rust.crlf(true).line_terminator(None);
+        } else {
+            rust.crlf(true);
         }
         let rust_error = match rust.build(&pattern) {
             Ok(matcher) => return Ok(Self::Rust(matcher)),
