@@ -6,6 +6,7 @@
 //! and below, the button that shows the replace input 16 px wide at the left, the inputs 18 px
 //! in, the replace input 6 px below the search input. Its results are [`results::SearchResults`].
 
+pub mod history;
 // The view shows the results from the results tree on; until then they are only tested.
 #[allow(dead_code)]
 pub mod results;
@@ -459,5 +460,192 @@ mod tests {
         );
         let (_shell, window) = start(cx, Some(store));
         assert!(shown("search-view", window));
+    }
+
+    /// The view, its events counted.
+    fn events(
+        shell: &Entity<Shell>,
+        cx: &mut VisualTestContext,
+    ) -> Rc<std::cell::RefCell<Vec<SearchViewEvent>>> {
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let record = seen.clone();
+        cx.update(|_, cx| {
+            let view = shell.read(cx).search_view.clone();
+            cx.subscribe(&view, move |_, event: &SearchViewEvent, _| {
+                record.borrow_mut().push(*event);
+            })
+            .detach();
+        });
+        seen
+    }
+
+    fn view<R>(
+        shell: &Entity<Shell>,
+        cx: &mut VisualTestContext,
+        read: impl FnOnce(&SearchView, &Window, &App) -> R,
+    ) -> R {
+        cx.update(|window, cx| read(shell.read(cx).search_view.read(cx), window, cx))
+    }
+
+    #[gpui::test]
+    fn alt_keys_and_the_toggles_change_the_query(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx, None);
+        run(&shell, "workbench.view.search", cx);
+        let seen = events(&shell, cx);
+        cx.simulate_input("Foo");
+        cx.run_until_parked();
+        assert_eq!(seen.borrow().len(), 3);
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::none()
+        };
+        cx.simulate_modifiers_change(alt);
+        cx.simulate_keystrokes("alt-c alt-w alt-r");
+        cx.simulate_modifiers_change(Modifiers::none());
+        cx.run_until_parked();
+        let query = view(&shell, cx, |view, _, cx| view.text_query(true, cx));
+        assert!(query.is_case_sensitive && query.is_word_match && query.is_regex);
+        assert!(shown("search-match-case", cx));
+        click("search-match-case", cx);
+        // Smart case: a query with capitals matches case.
+        let query = view(&shell, cx, |view, _, cx| view.text_query(true, cx));
+        assert!(query.is_case_sensitive);
+        let query = view(&shell, cx, |view, _, cx| view.text_query(false, cx));
+        assert!(!query.is_case_sensitive);
+        // Preserve Case changes only the replacements.
+        cx.simulate_modifiers_change(alt);
+        cx.simulate_keystrokes("alt-p");
+        cx.simulate_modifiers_change(Modifiers::none());
+        cx.run_until_parked();
+        assert!(view(&shell, cx, |view, _, _| view.preserve_case));
+        use SearchViewEvent::{QueryChanged, ReplaceChanged};
+        assert_eq!(
+            seen.borrow()[3..],
+            [
+                QueryChanged,
+                QueryChanged,
+                QueryChanged,
+                QueryChanged,
+                ReplaceChanged
+            ]
+        );
+    }
+
+    #[gpui::test]
+    fn ctrl_shift_j_shows_the_files_to_include_and_exclude(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx, None);
+        run(&shell, "workbench.view.search", cx);
+        assert!(!shown("search-includes", cx));
+        let details = cx.debug_bounds("search-details").unwrap();
+        assert_eq!(details.size.height, px(13.0));
+        let more = cx.debug_bounds("search-toggle-details").unwrap();
+        assert_eq!(more.size, size(px(25.0), px(16.0)));
+        assert_eq!(
+            more.origin.x + more.size.width,
+            details.origin.x + details.size.width + px(2.0)
+        );
+        cx.simulate_keystrokes("ctrl-shift-j");
+        cx.run_until_parked();
+        let includes = cx.debug_bounds("search-includes").unwrap();
+        let excludes = cx.debug_bounds("search-excludes").unwrap();
+        assert_eq!(includes.size.height, px(25.0));
+        assert_eq!(includes.origin.x, details.origin.x);
+        assert!(excludes.origin.y > includes.origin.y + px(25.0));
+        assert!(view(&shell, cx, |view, _, _| view.use_excludes));
+        click("search-use-excludes", cx);
+        click("search-only-open-editors", cx);
+        assert!(view(&shell, cx, |view, _, _| !view.use_excludes
+            && view.only_open_editors));
+        click("search-toggle-details", cx);
+        assert!(!shown("search-includes", cx));
+    }
+
+    #[gpui::test]
+    fn ctrl_down_and_ctrl_up_go_through_the_inputs_that_show(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx, None);
+        run(&shell, "workbench.action.replaceInFiles", cx);
+        run(&shell, "workbench.action.search.toggleQueryDetails", cx);
+        let focused = |cx: &mut VisualTestContext| {
+            view(&shell, cx, |view, window, cx| {
+                view.focused_input(window, cx)
+            })
+        };
+        assert_eq!(focused(cx), Some(SearchInput::Query));
+        for expected in [
+            SearchInput::Replace,
+            SearchInput::Includes,
+            SearchInput::Excludes,
+            SearchInput::Excludes,
+        ] {
+            cx.simulate_keystrokes("ctrl-down");
+            cx.run_until_parked();
+            assert_eq!(focused(cx), Some(expected));
+        }
+        cx.simulate_keystrokes("ctrl-up ctrl-up");
+        cx.run_until_parked();
+        assert_eq!(focused(cx), Some(SearchInput::Replace));
+        // Escape in the replace input hides it.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!shown("search-replace-input", cx));
+        assert_eq!(focused(cx), Some(SearchInput::Query));
+    }
+
+    #[gpui::test]
+    fn up_and_down_go_through_what_was_searched(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx, None);
+        run(&shell, "workbench.view.search", cx);
+        for text in ["one", "two"] {
+            cx.update(|_, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.search_view.update(cx, |view, cx| {
+                        view.set_input(SearchInput::Query, text, cx);
+                        view.add_to_history(cx);
+                    })
+                })
+            });
+        }
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.search_view.update(cx, |view, cx| {
+                    view.set_input(SearchInput::Query, "", cx);
+                })
+            })
+        });
+        cx.simulate_input("thr");
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        assert_eq!(inputs(&shell, cx).0, "two");
+        cx.simulate_keystrokes("up up");
+        cx.run_until_parked();
+        assert_eq!(inputs(&shell, cx).0, "one");
+        cx.simulate_keystrokes("down down");
+        cx.run_until_parked();
+        assert_eq!(inputs(&shell, cx).0, "thr");
+        // Typing goes on at the end.
+        cx.simulate_input("ee");
+        cx.run_until_parked();
+        assert_eq!(inputs(&shell, cx).0, "three");
+    }
+
+    #[gpui::test]
+    fn replace_all_is_enabled_only_with_results(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx, None);
+        run(&shell, "workbench.action.replaceInFiles", cx);
+        let seen = events(&shell, cx);
+        let input = cx.debug_bounds("search-replace-input").unwrap();
+        let button = cx.debug_bounds("search-replace-all").unwrap();
+        assert_eq!(button.origin.x, input.origin.x + input.size.width + px(4.0));
+        click("search-replace-all", cx);
+        assert!(seen.borrow().is_empty());
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell
+                    .search_view
+                    .update(cx, |view, cx| view.set_has_results(true, cx))
+            })
+        });
+        click("search-replace-all", cx);
+        assert_eq!(*seen.borrow(), [SearchViewEvent::ReplaceAll]);
     }
 }
