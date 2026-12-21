@@ -86,9 +86,64 @@ pub struct FindState {
     pub preserve_case: bool,
 }
 
+/// The Search view as VS Code keeps it per workspace: its inputs and toggles (the view state's
+/// `query.contentPattern`, `query.replaceText`, `query.folderIncludes`, `query.folderExclusions`,
+/// `query.regex`, `query.wholeWords`, `query.caseSensitive`, `query.preserveCase`,
+/// `query.onlyOpenEditors`, `query.useExcludesAndIgnoreFiles`, `view.showReplace` and
+/// `query.queryDetailsExpanded`), and what was typed in them before (`search.history.mru`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchState {
+    pub query: String,
+    pub replace: String,
+    pub includes: String,
+    pub excludes: String,
+    pub regex: bool,
+    pub whole_word: bool,
+    pub match_case: bool,
+    pub preserve_case: bool,
+    pub only_open_editors: bool,
+    pub use_excludes: bool,
+    pub show_replace: bool,
+    pub details_expanded: bool,
+    pub history: SearchHistory,
+}
+
+impl Default for SearchState {
+    /// A new view: Use Exclude Settings and Ignore Files is on.
+    fn default() -> Self {
+        Self {
+            query: String::new(),
+            replace: String::new(),
+            includes: String::new(),
+            excludes: String::new(),
+            regex: false,
+            whole_word: false,
+            match_case: false,
+            preserve_case: false,
+            only_open_editors: false,
+            use_excludes: true,
+            show_replace: false,
+            details_expanded: false,
+            history: SearchHistory::default(),
+        }
+    }
+}
+
+/// What was typed in each of the Search view's inputs, the oldest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchHistory {
+    pub search: Vec<String>,
+    pub replace: Vec<String>,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+}
+
 /// What is kept for a workspace: the explorer's open folders, relative to the workspace folder
 /// with `/` between their parts, and how far it was scrolled (VS Code's
-/// `workbench.explorer.treeViewState`); find's options; the editor groups and their tabs. Before
+/// `workbench.explorer.treeViewState`); find's options; the editor groups and their tabs; the
+/// Search view. Before
 /// tabs, only the file that was open was kept.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -98,6 +153,7 @@ pub struct WorkspaceState {
     pub open_file: Option<PathBuf>,
     pub find: FindState,
     pub editors: Option<EditorsState>,
+    pub search: SearchState,
 }
 
 impl WorkspaceState {
@@ -114,6 +170,29 @@ impl WorkspaceState {
 mod tests {
     use super::*;
     use crate::StateStore;
+
+    #[test]
+    fn the_search_view_reads_back_and_starts_with_the_excludes_on() {
+        let state = WorkspaceState {
+            search: SearchState {
+                query: "needle".into(),
+                regex: true,
+                history: SearchHistory {
+                    search: vec!["a".into(), "needle".into()],
+                    ..SearchHistory::default()
+                },
+                ..SearchState::default()
+            },
+            ..WorkspaceState::default()
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        assert_eq!(
+            serde_json::from_str::<WorkspaceState>(&json).unwrap(),
+            state
+        );
+        let old: WorkspaceState = serde_json::from_str(r#"{ "scroll_top": 1.0 }"#).unwrap();
+        assert!(old.search.use_excludes);
+    }
 
     #[test]
     fn the_id_is_vscodes_md5_of_the_path_and_the_birth_time() {
@@ -173,6 +252,7 @@ mod tests {
                 preserve_case: true,
             },
             editors: None,
+            search: SearchState::default(),
         };
         store.save_workspace(&a, &state).unwrap();
         assert_eq!(store.load_workspace(&a).unwrap(), state);

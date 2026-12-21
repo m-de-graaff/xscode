@@ -1,8 +1,9 @@
-//! What the window's layout keeps between runs: which parts show, their sizes, and where the panel
-//! is. Follows the layout state keys of VS Code 1.150.0's `src/vs/workbench/browser/layout.ts`
-//! (`LayoutStateKeys`): `sideBar.hidden`, `sideBar.size`, `panel.hidden`, `panel.position`,
-//! `panel.size`, `panel.lastNonMaximizedHeight` and `Width`, `panel.wasLastMaximized`. VS Code
-//! keeps most of them per workspace; there are no workspaces before P21, so this app keeps one set.
+//! What the window's layout keeps between runs: which parts show, their sizes, where the panel
+//! is, and which view the side bar shows. Follows the layout state keys of VS Code 1.150.0's
+//! `src/vs/workbench/browser/layout.ts` (`LayoutStateKeys`): `sideBar.hidden`, `sideBar.size`,
+//! `panel.hidden`, `panel.position`, `panel.size`, `panel.lastNonMaximizedHeight` and `Width`,
+//! `panel.wasLastMaximized`. VS Code keeps most of them per workspace; there are no workspaces
+//! before P21, so this app keeps one set.
 
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +17,15 @@ pub enum PanelPosition {
     Right,
 }
 
+/// Which view the side bar shows: VS Code's `workbench.sidebar.activeviewletid`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SideBarView {
+    #[default]
+    Explorer,
+    Search,
+}
+
 /// Sizes in logical pixels: the size of a part's cell, its gaps included. `None` is a size never
 /// set, which takes VS Code's default for the window.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,6 +33,7 @@ pub enum PanelPosition {
 pub struct LayoutState {
     pub side_bar_hidden: bool,
     pub side_bar_width: Option<f32>,
+    pub side_bar_view: SideBarView,
     pub panel_hidden: bool,
     /// `None` until a command moves the panel: `workbench.panel.defaultLocation` decides then.
     pub panel_position: Option<PanelPosition>,
@@ -39,6 +50,7 @@ impl Default for LayoutState {
         Self {
             side_bar_hidden: false,
             side_bar_width: None,
+            side_bar_view: SideBarView::Explorer,
             panel_hidden: true,
             panel_position: None,
             panel_height: None,
@@ -57,6 +69,7 @@ mod tests {
         let state = LayoutState {
             side_bar_hidden: true,
             side_bar_width: Some(250.0),
+            side_bar_view: SideBarView::Search,
             panel_hidden: false,
             panel_position: Some(PanelPosition::Right),
             panel_height: Some(200.0),
@@ -65,6 +78,7 @@ mod tests {
         };
         let json = serde_json::to_string(&state).unwrap();
         assert!(json.contains(r#""panel_position":"right""#), "{json}");
+        assert!(json.contains(r#""side_bar_view":"search""#), "{json}");
         assert_eq!(serde_json::from_str::<LayoutState>(&json).unwrap(), state);
     }
 

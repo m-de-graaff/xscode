@@ -153,3 +153,19 @@ fn a_move_ends_the_search() {
     // Now it is a selection, so it need not be a whole word.
     next(&mut editor, &[&[sel(1, 3, 1, 1), sel(1, 4, 1, 6)]]);
 }
+
+/// `getSelectionTextFromEditor` of VS Code's `searchView.ts`: what Ctrl+Shift+F puts in the
+/// Search view.
+#[test]
+fn the_search_view_takes_the_selection_or_the_word_at_the_cursor() {
+    let mut editor = open(&["abc pizza", "abc house"]);
+    editor.set_selections(&[cur(1, 6)]);
+    assert_eq!(editor.search_seed(true).as_deref(), Some("pizza"));
+    assert_eq!(editor.search_seed(false), None);
+    editor.set_selections(&[sel(1, 5, 2, 4)]);
+    assert_eq!(editor.search_seed(false).as_deref(), Some("pizza\nabc"));
+    let mut options = editor.options().clone();
+    options.find.seed_search_string_from_selection = editor::SeedSearchString::Never;
+    editor.set_options(options);
+    assert_eq!(editor.search_seed(true), None);
+}

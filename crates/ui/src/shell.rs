@@ -11,7 +11,8 @@ use gpui::{
 };
 use settings::{ActivityBarLocation, PanelLocation, Settings, SideBarLocation};
 use state::{
-    Backups, CommandHistory, EditorHistory, LayoutState, PanelPosition, RecentlyOpened, StateStore,
+    Backups, CommandHistory, EditorHistory, LayoutState, PanelPosition, RecentlyOpened,
+    SideBarView, StateStore,
 };
 
 use crate::active_theme;
@@ -31,6 +32,7 @@ use crate::panel::{self, PanelAction};
 use crate::parts;
 use crate::quick_access::{Closing, QuickInput};
 use crate::sashes::SashDrag;
+use crate::search_view::SearchView;
 use crate::tab_bar::TabHover;
 use crate::title_bar;
 use crate::user_files::UserFiles;
@@ -99,6 +101,8 @@ pub struct Shell {
     pub focus: FocusHandle,
     /// The workspace folder, in the side bar.
     pub explorer: Entity<Explorer>,
+    /// The Search view, in the side bar in the explorer's place.
+    pub search_view: Entity<SearchView>,
     /// What is shown, where and how big.
     pub layout: LayoutState,
     /// The panel is in the editor's place.
@@ -227,8 +231,14 @@ impl Shell {
                 })
             })
             .unwrap_or_default();
+        let search_view = cx.new(SearchView::new);
+        cx.subscribe_in(&search_view, window, |shell, _, event, window, cx| {
+            shell.search_view_event(event.clone(), window, cx);
+        })
+        .detach();
         Self {
             explorer,
+            search_view,
             // A panel that was maximized when it was last shown opens so again.
             panel_maximized: !layout.panel_hidden && layout.panel_was_last_maximized,
             layout,
@@ -376,13 +386,19 @@ impl Render for Shell {
         ];
         let title_bar = title_bar::title_bar(self.title.clone(), controls, &colors, window);
         let side_bar_shown = parts.side_bar.is_some();
+        let view = self.layout.side_bar_view;
         let activity_bar = parts.activity_bar.map(|part| {
+            let explorer_active = side_bar_shown && view == SideBarView::Explorer;
             let explorer =
-                activity_bar::item(ActivityItem::Explorer, side_bar_shown, side, &colors).on_click(
-                    cx.listener(|shell, _, window, cx| {
+                activity_bar::item(ActivityItem::Explorer, explorer_active, side, &colors)
+                    .on_click(cx.listener(|shell, _, window, cx| {
                         shell.click_explorer_item(window, cx);
-                    }),
-                );
+                    }));
+            let search_active = side_bar_shown && view == SideBarView::Search;
+            let search = activity_bar::item(ActivityItem::Search, search_active, side, &colors)
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.click_search_item(window, cx);
+                }));
             // VS Code's Manage opens a menu; here it opens the settings.
             let manage = activity_bar::item(ActivityItem::Manage, false, side, &colors)
                 .on_click(cx.listener(|shell, _, window, cx| shell.open_settings(window, cx)));
@@ -391,16 +407,20 @@ impl Render for Shell {
                 "activity-bar",
                 colors.activity_bar_bg,
                 colors.activity_bar_border,
-                activity_bar::items(vec![explorer], vec![manage]),
+                activity_bar::items(vec![explorer, search], vec![manage]),
             )
         });
         let side_bar = parts.side_bar.map(|part| {
+            let content = match view {
+                SideBarView::Explorer => self.explorer.clone().into_any_element(),
+                SideBarView::Search => self.search_view.clone().into_any_element(),
+            };
             parts::part(
                 &part,
                 "side-bar",
                 colors.side_bar_bg,
                 colors.side_bar_border,
-                self.explorer.clone(),
+                content,
             )
         });
         let editor = parts.editor.map(|part| {

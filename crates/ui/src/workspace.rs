@@ -129,6 +129,12 @@ impl Shell {
         if let Some(workspace) = &mut self.workspace {
             workspace.find = kept.find;
         }
+        // The Search view of another folder searched elsewhere: it starts again.
+        let search = kept.search.clone();
+        self.search_view.update(cx, |view, cx| {
+            view.clear_results(cx);
+            view.restore(&search, cx);
+        });
         if let Some(folder) = self.workspace.as_ref().map(|w| w.folder.clone()) {
             self.remember_recent_folder(&folder);
         }
@@ -202,6 +208,7 @@ impl Shell {
             open_file: self.active_doc().and_then(|doc| doc.path.clone()),
             find: workspace.find,
             editors,
+            search: self.search_view.read(cx).state(cx),
         };
         if let Err(err) = store.save_workspace(&workspace.id, &state) {
             eprintln!("could not keep what is open in the folder: {err}");

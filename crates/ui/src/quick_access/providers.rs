@@ -25,6 +25,8 @@ pub enum Provider {
     AllEditorsByUse,
     /// `view `: the views.
     Views,
+    /// `%`: text in the folder's files.
+    TextSearch,
 }
 
 impl Provider {
@@ -178,6 +180,18 @@ pub const PROVIDERS: &[Registration] = &[
         filters: false,
         context_keys: &["inQuickOpen"],
     },
+    Registration {
+        provider: Provider::TextSearch,
+        prefix: "%",
+        placeholder: "Search for text in your workspace files.",
+        help: &[HelpEntry {
+            prefix: None,
+            description: "Search for Text",
+            command: Some("workbench.action.quickTextSearch"),
+        }],
+        filters: false,
+        context_keys: &["inQuickOpen", "inTextSearchPicker"],
+    },
 ];
 
 /// `getQuickAccessProvider`: the provider for the text in the box.
@@ -251,6 +265,7 @@ mod tests {
         assert_eq!(provider("edt mru "), Some(Provider::AllEditorsByUse));
         assert_eq!(provider("edt"), Some(Provider::Files));
         assert_eq!(provider("view "), Some(Provider::Views));
+        assert_eq!(provider("%fn main"), Some(Provider::TextSearch));
         assert_eq!(provider(""), Some(Provider::Files));
         assert_eq!(provider("main.rs:12"), Some(Provider::Files));
     }

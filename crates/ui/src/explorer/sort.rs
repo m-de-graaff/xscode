@@ -97,7 +97,7 @@ pub fn compare_names(a: &str, b: &str, lexicographic: Lexicographic) -> Ordering
 }
 
 /// `compareFileExtensionsDefault` and the like: the extension, case ignored, then the name.
-fn compare_extensions(a: &str, b: &str, lexicographic: Lexicographic) -> Ordering {
+pub fn compare_extensions(a: &str, b: &str, lexicographic: Lexicographic) -> Ordering {
     let (x, y) = (extension(a), extension(b));
     if lexicographic == Lexicographic::Unicode {
         let (x, y) = (x.to_lowercase(), y.to_lowercase());

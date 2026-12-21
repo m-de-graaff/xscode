@@ -304,6 +304,15 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         [Hex(0xea5c0055), Hex(0xea5c0055), Unset, Unset],
     ),
     (
+        "searchEditor.findMatchBackground",
+        [
+            Transparent("editor.findMatchHighlightBackground", 0.66),
+            Transparent("editor.findMatchHighlightBackground", 0.66),
+            Ref("editor.findMatchHighlightBackground"),
+            Ref("editor.findMatchHighlightBackground"),
+        ],
+    ),
+    (
         "editor.findMatchBorder",
         [
             Unset,
@@ -956,6 +965,32 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
             Hex(0x717171ff),
             Transparent("foreground", 0.7),
             Transparent("foreground", 0.7),
+        ],
+    ),
+    (
+        "diffEditor.insertedTextBackground",
+        [Hex(0x9ccc2c33), Hex(0x9ccc2c40), Unset, Unset],
+    ),
+    (
+        "diffEditor.removedTextBackground",
+        [Hex(0xff000033), Hex(0xff000033), Unset, Unset],
+    ),
+    (
+        "textLink.foreground",
+        [
+            Hex(0x3794ffff),
+            Hex(0x006ab1ff),
+            Hex(0x21a6ffff),
+            Hex(0x0f4a85ff),
+        ],
+    ),
+    (
+        "search.resultsInfoForeground",
+        [
+            Transparent("foreground", 0.65),
+            Ref("foreground"),
+            Ref("foreground"),
+            Ref("foreground"),
         ],
     ),
     (

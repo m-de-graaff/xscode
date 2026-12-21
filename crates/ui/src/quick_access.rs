@@ -18,6 +18,7 @@ use crate::goto_line::ViewState;
 use crate::keymap;
 use crate::open_recent::Recent;
 use crate::quick_pick::{self, Accept, CLOSE_DURATION, QuickEvent, QuickItem, QuickPick};
+use crate::quick_text_search::TextAccess;
 use crate::shell::Shell;
 use providers::{Provider, help_rows, provider_for};
 
@@ -39,6 +40,8 @@ pub struct Access {
     pub commands: Vec<&'static str>,
     /// An editor provider's group and editor of each row.
     pub editors: Vec<(GroupId, DocId)>,
+    /// `%`'s search and rows.
+    pub text: Box<TextAccess>,
 }
 
 /// What the open pick is for.
@@ -155,6 +158,11 @@ impl Shell {
                             self.view_accepted(index, window, cx);
                         }
                     }
+                    Some(Provider::TextSearch) => {
+                        if let Some(index) = index {
+                            self.text_search_accepted(index, accept, window, cx);
+                        }
+                    }
                     Some(Provider::Help) => {
                         if let Some(row) = index.and_then(|index| help_rows().get(index).cloned()) {
                             self.quick_access(row.prefix, window, cx);
@@ -181,6 +189,12 @@ impl Shell {
             {
                 let item = *item;
                 self.go_to_symbol_accepted(item, Accept::default(), true, window, cx);
+            }
+            (QuickEvent::Button(item, _), Purpose::QuickAccess(access))
+                if access.provider == Some(Provider::TextSearch) =>
+            {
+                let item = *item;
+                self.text_search_button(item, window, cx);
             }
             (QuickEvent::Button(item, _), Purpose::QuickAccess(access))
                 if access.provider == Some(Provider::Commands) =>
@@ -326,6 +340,7 @@ impl Shell {
             access.symbols = None;
             access.symbol_rows.clear();
             access.symbols_task = None;
+            *access.text = TextAccess::default();
             self.take_back_access_preview(&old, cx);
             pick.update(cx, |pick, cx| {
                 pick.set_placeholder(registration.map_or("", |r| r.placeholder), cx);
@@ -364,6 +379,7 @@ impl Shell {
             Some(Provider::Symbols) => self.go_to_symbol_changed(rest, false, cx),
             Some(Provider::Commands) => self.commands_changed(rest, cx),
             Some(Provider::Views) => self.views_changed(rest, cx),
+            Some(Provider::TextSearch) => self.text_search_changed(rest, cx),
             Some(Provider::Help) => {
                 // `?:` is `:`: typing a provider's prefix after `?` goes to it.
                 if let Some(other) = provider_for(rest)

@@ -27,7 +27,7 @@ const ICON_SIZE: f32 = 16.0;
 
 /// Lucide's icons (`icons/LICENSE-LUCIDE`), as the paths inside their 24 px box.
 #[derive(Clone, Copy)]
-enum Icon {
+pub(crate) enum Icon {
     ChevronRight,
     ChevronDown,
     CaseSensitive,
@@ -397,7 +397,7 @@ pub fn matches_label(position: usize, count: usize) -> String {
     format!("{position} of {count}")
 }
 
-fn icon(icon: Icon, color: u32) -> impl IntoElement {
+pub(crate) fn icon(icon: Icon, color: u32) -> impl IntoElement {
     svg()
         .data(icon.svg().as_bytes())
         .size(px(ICON_SIZE))

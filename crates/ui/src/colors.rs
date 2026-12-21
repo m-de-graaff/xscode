@@ -474,6 +474,8 @@ pub struct Colors {
     pub find_match: u32,
     pub find_match_border: u32,
     pub find_match_highlight: u32,
+    /// `searchEditor.findMatchBackground`: the matches in a Search editor.
+    pub search_editor_find_match: u32,
     /// What find searches in, with "Find in Selection".
     pub find_range: u32,
     /// The line of the current match, while the find widget moves to it.
@@ -527,6 +529,14 @@ pub struct Colors {
     pub keybinding_label_border: u32,
     pub keybinding_label_bottom_border: u32,
     pub progress_bar_bg: u32,
+    /// `search.resultsInfoForeground`: the Search view's line of results.
+    pub search_results_info_fg: u32,
+    /// `textLink.foreground`.
+    pub text_link_fg: u32,
+    /// `diffEditor.removedTextBackground` and `insertedTextBackground`: a match struck through
+    /// and its replacement, in the Search view.
+    pub diff_removed_text_bg: u32,
+    pub diff_inserted_text_bg: u32,
     pub widget_shadow: u32,
     pub widget_border_outer: u32,
     /// The find widget.
@@ -636,6 +646,7 @@ impl Colors {
             find_match: EDITOR_SEARCH_MATCH_ACTIVE,
             find_match_border: 0,
             find_match_highlight: EDITOR_SEARCH_MATCH,
+            search_editor_find_match: EDITOR_SEARCH_MATCH,
             find_range: EDITOR_SELECTION_INACTIVE,
             range_highlight: EDITOR_CURRENT_LINE,
             scrollbar_slider: SCROLLBAR_THUMB,
@@ -688,6 +699,10 @@ impl Colors {
             keybinding_label_border: opaque(BORDER_STRONG),
             keybinding_label_bottom_border: opaque(BORDER_HOVER),
             progress_bar_bg: opaque(BORDER_ACTIVE),
+            search_results_info_fg: opaque(TEXT_MUTED),
+            text_link_fg: opaque(TEXT_LINK),
+            diff_removed_text_bg: DIFF_DELETED_INLINE,
+            diff_inserted_text_bg: DIFF_ADDED_INLINE,
             widget_shadow: MODAL_OVERLAY,
             widget_border_outer: opaque(BORDER_DEFAULT),
             option_active_bg: opaque(SURFACE_SELECTED),
@@ -808,6 +823,7 @@ impl Colors {
             find_match: color("editor.findMatchBackground"),
             find_match_border: color("editor.findMatchBorder"),
             find_match_highlight: color("editor.findMatchHighlightBackground"),
+            search_editor_find_match: color("searchEditor.findMatchBackground"),
             find_range: color("editor.findRangeHighlightBackground"),
             range_highlight: color("editor.rangeHighlightBackground"),
             scrollbar_slider: color("scrollbarSlider.background"),
@@ -872,6 +888,10 @@ impl Colors {
             keybinding_label_border: color("keybindingLabel.border"),
             keybinding_label_bottom_border: color("keybindingLabel.bottomBorder"),
             progress_bar_bg: color("progressBar.background"),
+            search_results_info_fg: color("search.resultsInfoForeground"),
+            text_link_fg: color("textLink.foreground"),
+            diff_removed_text_bg: color("diffEditor.removedTextBackground"),
+            diff_inserted_text_bg: color("diffEditor.insertedTextBackground"),
             widget_shadow: color("widget.shadow"),
             widget_border_outer: color("widget.border"),
             option_active_bg: color("inputOption.activeBackground"),

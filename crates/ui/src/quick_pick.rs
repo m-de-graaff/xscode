@@ -76,6 +76,9 @@ pub struct QuickItem {
     pub buttons: Vec<QuickButton>,
     /// The keys of the row's command, as `Ctrl+K Ctrl+O`.
     pub keys: Option<String>,
+    /// A separator with buttons, drawn as a row of its own that the keyboard passes over
+    /// (`QuickPickSeparatorElement`): its label and description dim, a line above it.
+    pub header: bool,
 }
 
 impl QuickItem {
@@ -108,6 +111,12 @@ impl QuickItem {
 
     pub fn with_separator(mut self, separator: impl Into<String>) -> Self {
         self.separator = Some(separator.into());
+        self
+    }
+
+    /// A row of its own over the items that follow, as a separator with buttons.
+    pub fn with_header(mut self) -> Self {
+        self.header = true;
         self
     }
 }
@@ -365,7 +374,10 @@ impl QuickPick {
 
     /// The item with the keyboard, in the list given.
     pub fn active_item(&self) -> Option<usize> {
-        self.shown.get(self.active).map(|shown| shown.index)
+        self.shown
+            .get(self.active)
+            .filter(|shown| !self.items[shown.index].header)
+            .map(|shown| shown.index)
     }
 
     /// `QuickInputList.filter`: the text, trimmed, matches labels, and descriptions with
@@ -419,6 +431,35 @@ impl QuickPick {
         self.active = 0;
         self.scroll = 0;
         self.wheel_rest = 0.0;
+        self.settle(true);
+    }
+
+    /// Whether the keyboard can be on a row: not on a header.
+    fn selectable(&self, row: usize) -> bool {
+        self.shown
+            .get(row)
+            .is_some_and(|shown| !self.items[shown.index].header)
+    }
+
+    /// The keyboard off a header: on to the next row that is not one, or back to the one before.
+    fn settle(&mut self, forward: bool) {
+        if self.selectable(self.active) {
+            return;
+        }
+        let count = self.shown.len();
+        let found = if forward {
+            (self.active..count)
+                .chain(0..self.active)
+                .find(|&row| self.selectable(row))
+        } else {
+            (0..=self.active.min(count.saturating_sub(1)))
+                .rev()
+                .chain((self.active..count).rev())
+                .find(|&row| self.selectable(row))
+        };
+        if let Some(row) = found {
+            self.active = row;
+        }
     }
 
     /// Whether the rows are in the order given: nothing filters them.
@@ -539,6 +580,9 @@ impl QuickPick {
             }
             _ => return false,
         };
+        // Off a header, the way the keyboard went.
+        let back = id.contains("revious") || id == "quickInput.last";
+        self.settle(!back);
         self.scroll_to_active();
         cx.emit(QuickEvent::Active(self.active_item()));
         cx.notify();
@@ -653,16 +697,104 @@ impl QuickPick {
             .children(parts)
     }
 
+    /// A button at the right of a row, shown on the row with the keyboard and the one under the
+    /// mouse.
+    fn button(
+        &self,
+        row: usize,
+        button: usize,
+        action: &QuickButton,
+        shown: bool,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let index = self.shown[row].index;
+        let hover_group: SharedString = format!("quick-input-row-{row}").into();
+        div()
+            .id(("quick-input-button", row * 16 + button))
+            .debug_selector(move || format!("quick-input-button-{row}-{button}"))
+            .flex_none()
+            .p(px(2.0))
+            .rounded(px(4.0))
+            .when(!shown && !action.always_visible, |button| {
+                button
+                    .invisible()
+                    .group_hover(hover_group, |style| style.visible())
+            })
+            .hover(|style| style.bg(rgba(colors.toolbar_hover)))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(QuickEvent::Button(index, button));
+            }))
+            .child(
+                svg()
+                    .data(action.icon.as_bytes())
+                    .size(px(ICON_SIZE))
+                    .text_color(rgba(colors.icon)),
+            )
+            .into_any_element()
+    }
+
+    /// `QuickPickSeparatorElementRenderer`: a header's label and description, dim, with a line
+    /// above it but on the first row, and its buttons; the keyboard never rests on it.
+    fn header_row(&self, row: usize, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
+        let item = &self.items[self.shown[row].index];
+        let hover_group: SharedString = format!("quick-input-row-{row}").into();
+        let buttons: Vec<_> = item
+            .buttons
+            .iter()
+            .enumerate()
+            .map(|(button, action)| self.button(row, button, action, false, colors, cx))
+            .collect();
+        div()
+            .id(("quick-input-row", row))
+            .debug_selector(move || format!("quick-input-header-{row}"))
+            .group(hover_group)
+            .h(px(ROW_HEIGHT))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(6.0))
+            .text_color(rgba(colors.description_fg))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(div().flex_none().child(item.label.clone()))
+                    .children(item.description.clone().map(|description| {
+                        div()
+                            .opacity(0.7)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(description)
+                    })),
+            )
+            .child(div().flex_1())
+            .children(buttons)
+            .when_line(row > 0, colors.picker_group_border)
+    }
+
     fn row(
         &self,
         row: usize,
         colors: &Colors,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let shown = &self.shown[row];
         let index = shown.index;
         let item = &self.items[index];
+        if item.header {
+            return self.header_row(row, colors, cx).into_any_element();
+        }
         let active = row == self.active;
         // The groups show only in the order given, as VS Code's do.
         let separator = if self.grouped() {
@@ -677,31 +809,12 @@ impl QuickPick {
             (0, colors.quick_input_fg)
         };
         let hover_group: SharedString = format!("quick-input-row-{row}").into();
-        let buttons = item.buttons.iter().enumerate().map(|(button, action)| {
-            div()
-                .id(("quick-input-button", row * 16 + button))
-                .debug_selector(move || format!("quick-input-button-{row}-{button}"))
-                .flex_none()
-                .p(px(2.0))
-                .rounded(px(4.0))
-                .when(!active && !action.always_visible, |button| {
-                    button
-                        .invisible()
-                        .group_hover(hover_group.clone(), |style| style.visible())
-                })
-                .hover(|style| style.bg(rgba(colors.toolbar_hover)))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.stop_propagation();
-                    cx.emit(QuickEvent::Button(index, button));
-                }))
-                .child(
-                    svg()
-                        .data(action.icon.as_bytes())
-                        .size(px(ICON_SIZE))
-                        .text_color(rgba(colors.icon)),
-                )
-        });
+        let buttons: Vec<_> = item
+            .buttons
+            .iter()
+            .enumerate()
+            .map(|(button, action)| self.button(row, button, action, active, colors, cx))
+            .collect();
         div()
             .id(("quick-input-row", row))
             .debug_selector(move || format!("quick-input-row-{row}"))
@@ -767,6 +880,7 @@ impl QuickPick {
                 let accept = Accept::with(event.modifiers());
                 cx.emit(QuickEvent::Accepted(pick.active_item(), accept));
             }))
+            .into_any_element()
     }
 }
 
@@ -863,7 +977,7 @@ impl Render for QuickPick {
             colors.input_border
         };
         let rows: Vec<_> = (self.scroll..self.scroll + self.rows_in_view())
-            .map(|row| self.row(row, &colors, window, cx).into_any_element())
+            .map(|row| self.row(row, &colors, window, cx))
             .collect();
         let list = (!rows.is_empty()).then(|| {
             div()
