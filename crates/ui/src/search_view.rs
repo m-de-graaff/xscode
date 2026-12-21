@@ -9,6 +9,7 @@
 pub mod history;
 pub mod list;
 pub mod message;
+pub mod replace;
 // Dismissing and replacing results use the rest of it from the next task on.
 #[allow(dead_code)]
 pub mod results;
