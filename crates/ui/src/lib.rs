@@ -31,6 +31,7 @@ mod panel;
 mod parts;
 mod quick_access;
 mod quick_pick;
+mod quick_text_search;
 mod sashes;
 mod scroll_test;
 mod search_editor;

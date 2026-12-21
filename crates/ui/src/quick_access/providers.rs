@@ -251,6 +251,7 @@ mod tests {
         assert_eq!(provider("edt mru "), Some(Provider::AllEditorsByUse));
         assert_eq!(provider("edt"), Some(Provider::Files));
         assert_eq!(provider("view "), Some(Provider::Views));
+        assert_eq!(provider("%fn main"), Some(Provider::TextSearch));
         assert_eq!(provider(""), Some(Provider::Files));
         assert_eq!(provider("main.rs:12"), Some(Provider::Files));
     }
