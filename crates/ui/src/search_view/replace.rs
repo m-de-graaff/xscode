@@ -112,8 +112,18 @@ fn with_line_breaks(text: &str, crlf: bool) -> String {
 impl SearchView {
     /// The replacement pattern of the replace input, for the query of the search input.
     pub fn replace_pattern(&self, smart_case: bool, cx: &gpui::App) -> Option<ReplacePattern> {
+        self.replace_pattern_or_error(smart_case, cx).ok()
+    }
+
+    /// [`Self::replace_pattern`], or why JavaScript's engine, which works out a replacement as
+    /// VS Code's does, cannot read the query (Rust's engine searches with more than it reads).
+    fn replace_pattern_or_error(
+        &self,
+        smart_case: bool,
+        cx: &gpui::App,
+    ) -> Result<ReplacePattern, String> {
         let query = self.text_query(smart_case, cx);
-        ReplacePattern::new(&self.replace.read(cx).text(), &query).ok()
+        ReplacePattern::new(&self.replace.read(cx).text(), &query)
     }
 
     /// The files and matches a target covers.
@@ -249,6 +259,19 @@ impl Shell {
     ) {
         let smart_case = self.settings.search.smart_case;
         let view = self.search_view.clone();
+        let error = view.read_with(cx, |view, cx| {
+            if !view.replace_shown || view.results.is_empty() {
+                return None;
+            }
+            view.replace_pattern_or_error(smart_case, cx).err()
+        });
+        if let Some(error) = error {
+            view.update(cx, |view, cx| {
+                view.replace_message = Some(error);
+                cx.notify();
+            });
+            return;
+        }
         let (replacements, with) = view.read_with(cx, |view, cx| {
             (
                 view.replacements(&target, smart_case, cx),
@@ -692,6 +715,27 @@ mod tests {
         run(&shell, "search.action.replace", cx);
         let notes = fs::read_to_string(setup.project.path().join("notes.md")).unwrap();
         assert_eq!(notes, "Hi\n");
+    }
+
+    #[gpui::test]
+    fn a_regular_expression_javascript_cannot_read_says_why_it_replaces_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        let setup = setup();
+        let (shell, cx) = start(cx, &setup);
+        press_alt("alt-r", cx);
+        // Rust's engine takes the inline flag; JavaScript's, which works out the replacement,
+        // does not.
+        search("(?i)hello", cx);
+        assert_eq!(found(&shell, cx), (3, 4));
+        replace_with(&shell, "bye", cx);
+        let notes = match_key(&shell, "notes.md", 0, cx);
+        focus_row(&shell, notes, cx);
+        run(&shell, "search.action.replace", cx);
+        let notes = fs::read_to_string(setup.project.path().join("notes.md")).unwrap();
+        assert_eq!(notes, "Hello\n");
+        let message = view(&shell, cx, |view, _| view.replace_message.clone());
+        assert!(message.is_some_and(|message| !message.is_empty()));
     }
 
     #[gpui::test]
