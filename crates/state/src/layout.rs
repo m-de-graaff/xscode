@@ -57,6 +57,7 @@ mod tests {
         let state = LayoutState {
             side_bar_hidden: true,
             side_bar_width: Some(250.0),
+            side_bar_view: SideBarView::Search,
             panel_hidden: false,
             panel_position: Some(PanelPosition::Right),
             panel_height: Some(200.0),
@@ -65,6 +66,7 @@ mod tests {
         };
         let json = serde_json::to_string(&state).unwrap();
         assert!(json.contains(r#""panel_position":"right""#), "{json}");
+        assert!(json.contains(r#""side_bar_view":"search""#), "{json}");
         assert_eq!(serde_json::from_str::<LayoutState>(&json).unwrap(), state);
     }
 
