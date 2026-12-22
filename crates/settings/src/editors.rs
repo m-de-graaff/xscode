@@ -137,6 +137,12 @@ pub struct EditorPartOptions {
     /// `workbench.editor.doubleClickTabToToggleEditorGroupSizes`.
     pub double_click_tab: DoubleClickTab,
     pub title_scrollbar_sizing: ScrollbarSizing,
+    /// `workbench.editor.centeredLayoutAutoResize`: the centered layout takes the whole width
+    /// while there is more than one group.
+    pub centered_layout_auto_resize: bool,
+    /// `workbench.editor.centeredLayoutFixedWidth`: the centered editor keeps its width when the
+    /// window is resized, in place of its share.
+    pub centered_layout_fixed_width: bool,
 }
 
 impl Default for EditorPartOptions {
@@ -173,6 +179,8 @@ impl Default for EditorPartOptions {
             restore_view_state: true,
             double_click_tab: DoubleClickTab::Expand,
             title_scrollbar_sizing: ScrollbarSizing::Default,
+            centered_layout_auto_resize: true,
+            centered_layout_fixed_width: false,
         }
     }
 }
@@ -238,6 +246,8 @@ impl EditorPartOptions {
                 take!(self.double_click_tab, DoubleClickTab, value)
             }
             "titleScrollbarSizing" => take!(self.title_scrollbar_sizing, ScrollbarSizing, value),
+            "centeredLayoutAutoResize" => flag(&mut self.centered_layout_auto_resize),
+            "centeredLayoutFixedWidth" => flag(&mut self.centered_layout_fixed_width),
             _ => return false,
         }
         true
@@ -284,6 +294,27 @@ mod tests {
         assert_eq!(editors.double_click_tab, DoubleClickTab::Expand);
         assert_eq!(editors.title_scrollbar_sizing, ScrollbarSizing::Default);
         assert_eq!(Settings::default().editors, editors);
+    }
+
+    #[test]
+    fn the_centered_layout_resizes_with_groups_and_not_to_a_fixed_width_by_default() {
+        let editors = EditorPartOptions::default();
+        assert!(editors.centered_layout_auto_resize);
+        assert!(!editors.centered_layout_fixed_width);
+        let text = r#"{
+            "workbench.editor.centeredLayoutAutoResize": false,
+            "workbench.editor.centeredLayoutFixedWidth": true
+        }"#;
+        let editors = Settings::parse(text).unwrap().editors;
+        assert!(!editors.centered_layout_auto_resize);
+        assert!(editors.centered_layout_fixed_width);
+        let wrong = r#"{ "workbench.editor.centeredLayoutAutoResize": "no" }"#;
+        assert!(
+            Settings::parse(wrong)
+                .unwrap()
+                .editors
+                .centered_layout_auto_resize
+        );
     }
 
     #[test]

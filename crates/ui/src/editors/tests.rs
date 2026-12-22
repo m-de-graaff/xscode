@@ -1727,7 +1727,7 @@ fn ctrl_shift_t_opens_the_last_closed_editor_where_it_was(cx: &mut TestAppContex
 }
 
 /// The project open again in a new window, without the keymap installed a second time.
-fn start_again<'a>(
+pub(crate) fn start_again<'a>(
     cx: &'a mut TestAppContext,
     setup: &Setup,
 ) -> (Entity<Shell>, &'a mut VisualTestContext) {
@@ -1747,7 +1747,7 @@ fn start_again<'a>(
     (shell, cx)
 }
 
-fn close_window(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+pub(crate) fn close_window(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.close_window(window, cx)));
     cx.run_until_parked();
 }

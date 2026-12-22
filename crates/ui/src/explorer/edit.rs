@@ -10,13 +10,17 @@ use std::path::{Path, PathBuf};
 
 use backend::{ChangeKind, Expected, FileChange, FileError, WriteOptions};
 use gpui::{
-    AppContext, Context, Entity, Focusable, FontWeight, HighlightStyle, PromptLevel, StyledText,
-    Subscription, Window, div, prelude::*, px, rgba,
+    AppContext, Context, Entity, Focusable, FontWeight, HighlightStyle, StyledText, Subscription,
+    Window, div, prelude::*, px, rgba,
 };
 
 use super::names::{self, Message, Severity};
 use super::{Explorer, ExplorerEvent, IGNORE_CASE, undo};
 use crate::colors::Colors;
+use crate::notifications::{
+    self,
+    model::{Action, Actions},
+};
 use crate::text_field::{FieldEvent, TextField};
 
 const MESSAGE_FONT: f32 = 12.0;
@@ -200,16 +204,27 @@ impl Explorer {
         if name == edit.original() {
             return;
         }
-        let target = edit.parent.join(&name);
+        self.make(edit.kind.clone(), edit.parent.clone(), name, window, cx);
+    }
+
+    /// Makes or renames the item: also the Retry of its error.
+    fn make(
+        &mut self,
+        kind: EditKind,
+        parent: PathBuf,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = parent.join(&name);
         // The folders a name with slashes makes, and the item.
         let mut made = Vec::new();
-        let mut path = edit.parent.clone();
+        let mut path = parent.clone();
         for part in name.split(['/', '\\']).filter(|part| !part.is_empty()) {
             path.push(part);
             made.push(path.clone());
         }
         let backend = self.backend.clone();
-        let kind = edit.kind.clone();
         let work = {
             let target = target.clone();
             let kind = kind.clone();
@@ -237,7 +252,7 @@ impl Explorer {
                     explorer.record_edit(&kind, &name, &target);
                     explorer.edit_done(&kind, &made, &target, cx);
                 }
-                Err(err) => explorer.edit_failed(&kind, &target, &err, window, cx),
+                Err(err) => explorer.edit_failed(kind, parent, name, &err, window, cx),
             });
         })
         .detach();
@@ -315,27 +330,38 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Says why the item could not be made or renamed.
+    /// Says why the item could not be made or renamed: an error notification, with Retry for an
+    /// item to make (`onErrorWithRetry`).
     fn edit_failed(
         &mut self,
-        kind: &EditKind,
-        target: &Path,
+        kind: EditKind,
+        parent: PathBuf,
+        name: String,
         err: &FileError,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        let shown = parent.join(&name);
+        let shown = shown.file_name().unwrap_or_default().to_string_lossy();
         let message = match kind {
-            EditKind::NewFile => format!("Unable to create file '{name}'."),
-            EditKind::NewFolder => format!("Unable to create folder '{name}'."),
-            EditKind::Rename(_) => format!("Unable to rename to '{name}'."),
+            EditKind::NewFile => format!("Unable to create file '{shown}'. {err}"),
+            EditKind::NewFolder => format!("Unable to create folder '{shown}'. {err}"),
+            EditKind::Rename(_) => format!("Unable to rename to '{shown}'. {err}"),
         };
-        let detail = err.to_string();
-        let answer = window.prompt(PromptLevel::Critical, &message, Some(&detail), &["OK"], cx);
-        cx.spawn(async move |_, _| {
-            let _ = answer.await;
-        })
-        .detach();
+        let mut notification = notifications::error(message);
+        if !matches!(kind, EditKind::Rename(_)) {
+            let retry = Action::new("retry", "Retry", move |shell, window, cx| {
+                let (kind, parent, name) = (kind.clone(), parent.clone(), name.clone());
+                shell.explorer.update(cx, |explorer, cx| {
+                    explorer.make(kind, parent, name, window, cx)
+                });
+            });
+            notification = notification.with_actions(Actions {
+                primary: vec![retry],
+                secondary: Vec::new(),
+            });
+        }
+        notifications::show_in(notification, window, cx);
     }
 }
 
@@ -369,4 +395,139 @@ pub fn message_box(message: &Message, colors: &Colors) -> impl IntoElement {
         .border_1()
         .border_color(rgba(border))
         .child(StyledText::new(text).with_highlights(bold))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+
+    use crate::keymap;
+    use crate::notifications::model::Severity;
+    use crate::notifications::testing::{Listed, listed, press};
+    use crate::shell::Shell;
+
+    /// A window whose explorer shows a folder with `src/lib.rs` in it.
+    fn start(
+        cx: &mut TestAppContext,
+    ) -> (tempfile::TempDir, Entity<Shell>, &mut VisualTestContext) {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src").join("lib.rs"), "").unwrap();
+        cx.update(keymap::install);
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            Shell::new(Arc::new(backend::LocalBackend), None, window, cx)
+        });
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        let root = dir.path().to_owned();
+        shell.update(cx, |shell, cx| {
+            shell.explorer.update(cx, |explorer, cx| {
+                explorer.set_root(Some(root), &[], 0.0, cx)
+            });
+        });
+        cx.run_until_parked();
+        (dir, shell, cx)
+    }
+
+    fn run(shell: &Entity<Shell>, id: &str, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell
+                    .explorer
+                    .update(cx, |explorer, cx| explorer.run(id, window, cx))
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    fn select(shell: &Entity<Shell>, path: &Path, cx: &mut VisualTestContext) {
+        shell.update(cx, |shell, cx| {
+            shell.explorer.update(cx, |explorer, cx| {
+                explorer.reveal_file(path, cx);
+                explorer.selection.set(path);
+            });
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_file_that_cannot_be_made_is_an_error_with_retry(cx: &mut TestAppContext) {
+        let (dir, shell, cx) = start(cx);
+        let src = dir.path().join("src");
+        select(&shell, &src, cx);
+        run(&shell, "explorer.newFile", cx);
+        cx.simulate_input("new.txt");
+        // Another program makes it meanwhile.
+        fs::write(src.join("new.txt"), "theirs").unwrap();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        let error = listed(&shell, cx).remove(0);
+        assert_eq!(error.severity, Severity::Error);
+        assert!(
+            error
+                .message
+                .starts_with("Unable to create file 'new.txt'."),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.buttons, ["Retry"]);
+        fs::remove_file(src.join("new.txt")).unwrap();
+        press(&shell, "Retry", cx);
+        assert_eq!(fs::read(src.join("new.txt")).unwrap(), b"");
+        assert_eq!(listed(&shell, cx), []);
+    }
+
+    #[gpui::test]
+    fn a_rename_that_fails_is_an_error(cx: &mut TestAppContext) {
+        let (dir, shell, cx) = start(cx);
+        let src = dir.path().join("src");
+        select(&shell, &src, cx);
+        run(&shell, "renameFile", cx);
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("main");
+        // Another program takes it away meanwhile.
+        fs::remove_dir_all(&src).unwrap();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        let listed = listed(&shell, cx);
+        assert_eq!(listed.len(), 1);
+        assert!(
+            listed[0].message.starts_with("Unable to rename to 'main'."),
+            "{:?}",
+            listed[0]
+        );
+        assert_eq!(
+            listed[0],
+            Listed {
+                buttons: Vec::new(),
+                ..listed[0].clone()
+            }
+        );
+    }
+
+    #[gpui::test]
+    fn pasting_a_folder_into_itself_is_an_error(cx: &mut TestAppContext) {
+        let (dir, shell, cx) = start(cx);
+        let inner = dir.path().join("src").join("inner");
+        fs::create_dir(&inner).unwrap();
+        cx.run_until_parked();
+        select(&shell, &dir.path().join("src"), cx);
+        run(&shell, "filesExplorer.copy", cx);
+        select(&shell, &inner, cx);
+        run(&shell, "filesExplorer.paste", cx);
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(
+            listed(&shell, cx),
+            [Listed {
+                severity: Severity::Error,
+                message: "File to paste is an ancestor of the destination folder".to_owned(),
+                buttons: Vec::new(),
+            }]
+        );
+    }
 }

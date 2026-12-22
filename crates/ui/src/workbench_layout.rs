@@ -94,7 +94,7 @@ impl Shell {
     }
 
     /// Shows the panel, maximized as `workbench.panel.opensMaximized` says.
-    fn show_panel(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn show_panel(&mut self, cx: &mut Context<Self>) {
         self.layout.panel_hidden = false;
         self.panel_maximized = match self.settings.workbench.panel_opens_maximized {
             OpensMaximized::Always => true,
@@ -105,7 +105,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn hide_panel(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn hide_panel(&mut self, cx: &mut Context<Self>) {
         if !self.layout.panel_hidden {
             self.layout.panel_was_last_maximized = self.panel_maximized;
         }

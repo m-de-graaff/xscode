@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use crate::notifications::model::Severity;
+use crate::notifications::testing::{Listed, listed, press};
 use backend::LocalBackend;
 use editor::{EditorOptions, LineNumbers};
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -138,13 +140,20 @@ fn a_mistake_is_reported_once_and_changes_nothing(cx: &mut TestAppContext) {
     let (dir, shell, cx) = start(cx, Some(r#"{ "editor.tabSize": 2 }"#), None);
     write(&dir, SETTINGS, "{\n  \"editor.tabSize\": \n}");
     come_back(cx);
-    let (message, detail) = cx.pending_prompt().unwrap();
-    assert_eq!(message, "There is a problem in 'settings.json'.");
-    assert!(detail.contains("line 3"), "{detail}");
-    cx.simulate_prompt_answer("OK");
+    // An error notification, not a question.
+    assert!(!cx.has_pending_prompt());
+    let problems = listed(&shell, cx);
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].severity, Severity::Error);
+    let message = &problems[0].message;
+    assert!(
+        message.starts_with("There is a problem in 'settings.json': "),
+        "{message}"
+    );
+    assert!(message.contains("line 3"), "{message}");
     assert_eq!(options(&shell, cx).tab_size, 2);
     come_back(cx);
-    assert!(!cx.has_pending_prompt());
+    assert_eq!(listed(&shell, cx).len(), 1);
 }
 
 #[gpui::test]
@@ -154,13 +163,12 @@ fn one_bad_keybinding_does_not_stop_the_others(cx: &mut TestAppContext) {
         { "key": "ctrl+e", "command": "type", "args": { "text": "x" } }
     ]"#;
     let (_dir, shell, cx) = start(cx, None, Some(keys));
-    let (message, detail) = cx.pending_prompt().unwrap();
-    assert_eq!(message, "There is a problem in 'keybindings.json'.");
+    assert!(!cx.has_pending_prompt());
     assert_eq!(
-        detail,
-        "Keybinding 1: The key 'ctrl+numpad1' is not supported."
+        listed(&shell, cx)[0].message,
+        "There is a problem in 'keybindings.json': Keybinding 1: The key 'ctrl+numpad1' is not \
+         supported."
     );
-    cx.simulate_prompt_answer("OK");
     cx.simulate_keystrokes("ctrl-e");
     assert_eq!(text(&shell, cx), "x");
 }
@@ -226,16 +234,20 @@ fn a_theme_of_an_extension_is_used(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_theme_that_cannot_be_read_is_reported_and_the_old_one_stays(cx: &mut TestAppContext) {
-    let (dir, _shell, cx) = start(cx, Some(r#"{ "workbench.colorTheme": "Dark+" }"#), None);
+    let (dir, shell, cx) = start(cx, Some(r#"{ "workbench.colorTheme": "Dark+" }"#), None);
     write_night(&dir, "{ \"include\": \"./missing.json\" }");
     write(&dir, SETTINGS, r#"{ "workbench.colorTheme": "Night" }"#);
     come_back(cx);
-    let (message, _) = cx.pending_prompt().unwrap();
+    assert!(!cx.has_pending_prompt());
+    let problem = listed(&shell, cx).remove(0);
+    assert_eq!(problem.severity, Severity::Error);
     assert!(
-        message.starts_with("Could not load the color theme 'Night'"),
-        "{message}"
+        problem
+            .message
+            .starts_with("Could not load the color theme 'Night'"),
+        "{}",
+        problem.message
     );
-    cx.simulate_prompt_answer("OK");
     assert_eq!(theme_id(cx), "Dark+");
 }
 
@@ -276,27 +288,73 @@ fn toggling_without_a_settings_file_makes_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn save_and_retry_writes_the_settings_and_not_the_active_file(cx: &mut TestAppContext) {
+    let (dir, shell, cx) = start(cx, Some(r#"{ "editor.tabSize": 2 }"#), None);
+    let other = dir.path().join("a.txt");
+    fs::write(&other, "one").unwrap();
+    cx.simulate_keystrokes("ctrl-,");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-end enter");
+    let file = other.clone();
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open(file, window, cx)));
+    cx.run_until_parked();
+    cx.simulate_input("x");
+    run(&shell, "editor.action.toggleStickyScroll", cx);
+    press(&shell, "Save and Retry", cx);
+    let written = fs::read_to_string(path(&dir, SETTINGS)).unwrap();
+    assert!(
+        written.contains(r#""editor.stickyScroll.enabled": false"#),
+        "{written}"
+    );
+    assert_eq!(fs::read_to_string(&other).unwrap(), "one");
+}
+
+#[gpui::test]
 fn settings_with_a_mistake_or_unsaved_changes_are_not_written(cx: &mut TestAppContext) {
     let (dir, shell, cx) = start(cx, Some(r#"{ "editor.tabSize": 2 }"#), None);
     cx.simulate_keystrokes("ctrl-,");
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-end x");
+    cx.simulate_keystrokes("ctrl-end enter");
     run(&shell, "editor.action.toggleStickyScroll", cx);
-    let (message, _) = cx.pending_prompt().unwrap();
-    assert!(message.contains("unsaved changes"), "{message}");
-    cx.simulate_prompt_answer("OK");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(
+        listed(&shell, cx),
+        [Listed {
+            severity: Severity::Error,
+            message: "Unable to write into user settings because the file has unsaved changes. \
+                      Please save the user settings file first and then try again."
+                .to_owned(),
+            buttons: vec!["Save and Retry".to_owned(), "Open Settings".to_owned()],
+        }]
+    );
     assert_eq!(
         fs::read_to_string(path(&dir, SETTINGS)).unwrap(),
         r#"{ "editor.tabSize": 2 }"#
     );
-    write(&dir, SETTINGS, "{ \"a\": ");
-    shell.update(cx, |shell, _| shell.forget_editors());
-    run(&shell, "editor.action.toggleStickyScroll", cx);
-    let (message, _) = cx.pending_prompt().unwrap();
+    // Save and Retry saves the file, then writes the setting.
+    press(&shell, "Save and Retry", cx);
+    let written = fs::read_to_string(path(&dir, SETTINGS)).unwrap();
     assert!(
-        message.starts_with("Unable to write into user settings"),
-        "{message}"
+        written.contains(r#""editor.stickyScroll.enabled": false"#),
+        "{written}"
     );
+    assert_eq!(listed(&shell, cx), []);
+
+    write(&dir, SETTINGS, "{ \"a\": ");
+    shell.update(cx, |shell, cx| shell.forget_editors(cx));
+    run(&shell, "editor.action.toggleStickyScroll", cx);
+    assert!(!cx.has_pending_prompt());
+    let mistake = listed(&shell, cx).remove(0);
+    assert_eq!(
+        mistake.message,
+        "Unable to write into user settings. Please open the user settings to correct \
+         errors/warnings in it and try again."
+    );
+    assert_eq!(mistake.buttons, ["Open Settings"]);
+    // Open Settings opens the file.
+    press(&shell, "Open Settings", cx);
+    let title = shell.read_with(cx, |shell, _| shell.title.clone());
+    assert!(title.starts_with("settings.json"), "{title}");
 }
 
 /// An open `settings.json` with nothing unsaved takes the change and is saved, as VS Code's

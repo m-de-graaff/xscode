@@ -45,7 +45,7 @@ impl Shell {
         MenuItem {
             label: label.to_owned().into(),
             command,
-            keys: keymap::label_for(command, &[self.key_context()], cx).map(Into::into),
+            keys: keymap::label_for(command, &[self.key_context(cx)], cx).map(Into::into),
             enabled: true,
             checked: false,
         }
@@ -82,7 +82,7 @@ impl Shell {
                 count == 1,
             ),
         ];
-        if self.settings.editors.show_tabs == settings::ShowTabs::Multiple {
+        if self.tab_options().show_tabs == settings::ShowTabs::Multiple {
             let right = item(
                 "Close to the Right",
                 "workbench.action.closeEditorsToTheRight",

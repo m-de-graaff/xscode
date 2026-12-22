@@ -95,6 +95,8 @@ pub fn title_bar(
     } else {
         Icon::Maximize
     };
+    // `.fullscreen` hides the window's buttons, and nothing drags the window.
+    let full_screen = window.is_fullscreen();
 
     div()
         .debug_selector(|| "title-bar".into())
@@ -111,7 +113,9 @@ pub fn title_bar(
             div()
                 .id("title-drag")
                 .debug_selector(|| "title-drag".into())
-                .window_control_area(WindowControlArea::Drag)
+                .when(!full_screen, |area| {
+                    area.window_control_area(WindowControlArea::Drag)
+                })
                 .flex_1()
                 .h_full()
                 .flex()
@@ -133,36 +137,39 @@ pub fn title_bar(
                 .gap(px(CONTROL_GAP))
                 .children(controls),
         )
-        .child(caption_button(
-            "caption-min",
-            Icon::Minimize,
-            WindowControlArea::Min,
-            fg,
-            (fg, colors.caption_hover_bg),
-            scale,
-            false,
-        ))
-        .child(caption_button(
-            "caption-max",
-            maximize,
-            WindowControlArea::Max,
-            fg,
-            (fg, colors.caption_hover_bg),
-            scale,
-            false,
-        ))
-        .child(caption_button(
-            "caption-close",
-            Icon::Close,
-            WindowControlArea::Close,
-            fg,
-            (colors.caption_close_hover_fg, colors.caption_close_hover_bg),
-            scale,
-            true,
-        ))
+        .when(!full_screen, |bar| {
+            bar.child(caption_button(
+                "caption-min",
+                Icon::Minimize,
+                WindowControlArea::Min,
+                fg,
+                (fg, colors.caption_hover_bg),
+                scale,
+                false,
+            ))
+            .child(caption_button(
+                "caption-max",
+                maximize,
+                WindowControlArea::Max,
+                fg,
+                (fg, colors.caption_hover_bg),
+                scale,
+                false,
+            ))
+            .child(caption_button(
+                "caption-close",
+                Icon::Close,
+                WindowControlArea::Close,
+                fg,
+                (colors.caption_close_hover_fg, colors.caption_close_hover_bg),
+                scale,
+                true,
+            ))
+        })
 }
 
-/// A layout control: Toggle Primary Side Bar or Toggle Panel, its icon `icon`.
+/// A control before the caption buttons: Toggle Primary Side Bar, Toggle Panel or the
+/// notifications' bell, its icon `icon`.
 pub fn layout_control(
     name: &'static str,
     icon: &'static str,

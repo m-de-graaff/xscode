@@ -11,6 +11,7 @@ mod search;
 mod values;
 mod when;
 mod workbench;
+mod zen_mode;
 
 pub use chord::{Chord, parse_chords};
 pub use editors::{
@@ -33,5 +34,7 @@ pub use serde_json::Value;
 pub use values::{AutoSave, FileOptions, HotExit, Settings};
 pub use when::{Context, When};
 pub use workbench::{
-    ActivityBarLocation, OpensMaximized, PanelLocation, SideBarLocation, WorkbenchOptions,
+    ActivityBarLocation, NotificationsPosition, OpensMaximized, PanelLocation, SideBarLocation,
+    WorkbenchOptions,
 };
+pub use zen_mode::ZenModeOptions;

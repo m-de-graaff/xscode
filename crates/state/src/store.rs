@@ -31,6 +31,8 @@ const RECENTLY_OPENED: &str = "history.recentlyOpenedPathsList";
 const EMPTY_WINDOW_HISTORY: &str = "history.entries.emptyWindow";
 /// VS Code's `commandPalette.mru.cache` and `commandPalette.mru.counter`.
 const COMMAND_HISTORY: &str = "commandPalette.mru";
+/// Do Not Disturb mode, for every window: VS Code's application key.
+const DO_NOT_DISTURB: &str = "notifications.doNotDisturbMode";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
@@ -168,6 +170,15 @@ impl StateStore {
         self.save(COMMAND_HISTORY, commands)
     }
 
+    /// Whether Do Not Disturb mode is on.
+    pub fn load_do_not_disturb(&self) -> Result<bool, StateError> {
+        self.load_or_default(DO_NOT_DISTURB)
+    }
+
+    pub fn save_do_not_disturb(&self, on: bool) -> Result<(), StateError> {
+        self.save(DO_NOT_DISTURB, &on)
+    }
+
     fn load_or_default<T: serde::de::DeserializeOwned + Default>(
         &self,
         key: &str,
@@ -278,6 +289,19 @@ mod tests {
             .unwrap();
         let store = StateStore::open(tmp.path()).unwrap();
         assert_eq!(store.load_window().unwrap(), Some(sample()));
+    }
+
+    #[test]
+    fn do_not_disturb_is_off_until_turned_on_and_survives_reopening() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = StateStore::open(tmp.path()).unwrap();
+        assert!(!store.load_do_not_disturb().unwrap());
+        store.save_do_not_disturb(true).unwrap();
+        drop(store);
+        let store = StateStore::open(tmp.path()).unwrap();
+        assert!(store.load_do_not_disturb().unwrap());
+        // VS Code's key, `notifications.doNotDisturbMode`, with its value.
+        assert_eq!(store.get(DO_NOT_DISTURB).unwrap().unwrap(), b"true");
     }
 
     #[test]

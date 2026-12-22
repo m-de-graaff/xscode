@@ -9,7 +9,7 @@
 
 use buffer::Eol;
 use editor::Editor;
-use gpui::{AnyElement, Context, IntoElement, SharedString, div, prelude::*, px, rgba};
+use gpui::{AnyElement, App, Context, IntoElement, SharedString, div, prelude::*, px, rgba, svg};
 
 use crate::colors::Colors;
 use crate::keymap;
@@ -23,6 +23,8 @@ const ITEM_PADDING: f32 = 5.0;
 const COLORED_ITEM_PADDING: f32 = 8.0;
 const BORDER: f32 = 1.0;
 const FONT_SIZE: f32 = 12.0;
+/// A codicon's size: `font: 16px codicon`.
+const ICON_SIZE: f32 = 16.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -36,6 +38,10 @@ pub struct StatusItem {
     pub name: &'static str,
     pub side: Side,
     pub text: String,
+    /// An icon in place of the text, as VS Code's `$(bell)`.
+    pub icon: Option<&'static str>,
+    /// What shows under the mouse.
+    pub tooltip: Option<String>,
     /// The command a click runs.
     pub command: Option<&'static str>,
     /// VS Code's `statusBarItem.errorBackground`.
@@ -111,23 +117,34 @@ pub fn eol_label(eol: Eol) -> &'static str {
 }
 
 impl Shell {
-    /// The items, left ones first, each side in the order they are shown.
-    pub fn status_items(&self, cx: &Context<Self>) -> Vec<StatusItem> {
+    /// The items, left ones first, each side in the order they are shown. The notifications' bell
+    /// is the first on the left or the last on the right (`notificationsStatus.ts`).
+    pub fn status_items(&self, cx: &App) -> Vec<StatusItem> {
+        let mut items = self.editor_status_items(cx);
+        if let Some(bell) = self
+            .notifications
+            .read(cx)
+            .bell(self.settings.workbench.notifications_position)
+        {
+            match bell.side {
+                Side::Left => items.insert(0, bell),
+                Side::Right => items.push(bell),
+            }
+        }
+        items
+    }
+
+    fn editor_status_items(&self, cx: &App) -> Vec<StatusItem> {
         let item = |name, side, text: String| StatusItem {
             name,
             side,
             text,
+            icon: None,
+            tooltip: None,
             command: None,
             error: false,
         };
         let mut items = Vec::new();
-        if let Some(failure) = self.active_doc().and_then(|doc| doc.save_failure()) {
-            items.push(StatusItem {
-                command: Some("workbench.action.files.save"),
-                error: true,
-                ..item("status-save-error", Side::Left, failure.to_owned())
-            });
-        }
         if let Some(message) = keymap::status_message(cx) {
             items.push(item("status-message", Side::Left, message.to_owned()));
         }
@@ -259,7 +276,15 @@ fn status_item(item: &StatusItem, colors: &Colors, cx: &mut Context<Shell>) -> A
         .when(command.is_some(), |element| {
             element.hover(move |style| style.bg(rgba(hover_bg)).text_color(rgba(hover_fg)))
         })
-        .child(SharedString::from(item.text.clone()))
+        .map(|element| match item.icon {
+            Some(icon) => element.child(
+                svg()
+                    .data(icon.as_bytes())
+                    .size(px(ICON_SIZE))
+                    .text_color(rgba(fg)),
+            ),
+            None => element.child(SharedString::from(item.text.clone())),
+        })
         .when_some(command, |element, command| {
             element.on_click(cx.listener(move |shell, _, window, cx| {
                 shell.run(command, window, cx);
@@ -342,6 +367,8 @@ mod tests {
             shell
                 .status_items(cx)
                 .into_iter()
+                // The notifications' bell has tests of its own (`notifications/center.rs`).
+                .filter(|item| item.name != "status-notifications")
                 .map(|item| item.text)
                 .collect()
         })
@@ -357,11 +384,14 @@ mod tests {
         cx.simulate_keystrokes("end");
         cx.run_until_parked();
         assert_eq!(texts(&shell, cx)[0], "Ln 1, Col 6");
-        // The last item 3 px inside its edge, 2 px from the window's, as high as the bar.
+        // The last item, the notifications' bell, 3 px inside its edge, 2 px from the window's;
+        // the language 3 px before it, with its own 3 px.
+        let bell = cx.debug_bounds("status-notifications").unwrap();
+        assert_eq!(bell.origin.x + bell.size.width, px(1200.0 - 2.0 - 3.0));
         let language = cx.debug_bounds("status-language").unwrap();
         assert_eq!(
             language.origin.x + language.size.width,
-            px(1200.0 - 2.0 - 3.0)
+            bell.origin.x - px(3.0 + 3.0)
         );
         let bar = cx.debug_bounds("status-bar").unwrap();
         assert_eq!(bar.size.height, px(22.0));

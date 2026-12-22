@@ -49,6 +49,10 @@ pub enum Shown {
     PanelVisible,
     /// `inSearchEditor`: the active editor is a Search editor.
     SearchEditor,
+    /// `notificationCenterVisible`.
+    NotificationCenterVisible,
+    /// `notificationToastsVisible`.
+    NotificationToastsVisible,
 }
 
 /// A command of the palette.
@@ -877,6 +881,24 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::Always,
     },
     PaletteCommand {
+        id: "workbench.action.toggleCenteredLayout",
+        category: Some("View"),
+        title: "Toggle Centered Layout",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "workbench.action.toggleFullScreen",
+        category: Some("View"),
+        title: "Toggle Full Screen",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "workbench.action.toggleZenMode",
+        category: Some("View"),
+        title: "Toggle Zen Mode",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
         id: "workbench.action.positionPanelLeft",
         category: Some("View"),
         title: "Move Panel Left",
@@ -911,6 +933,42 @@ pub const PALETTE: &[PaletteCommand] = &[
         category: Some("View"),
         title: "Toggle Status Bar Visibility",
         shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "notifications.showList",
+        category: Some("Notifications"),
+        title: "Show Notifications",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "notifications.hideList",
+        category: Some("Notifications"),
+        title: "Hide Notifications",
+        shown: Shown::NotificationCenterVisible,
+    },
+    PaletteCommand {
+        id: "notifications.clearAll",
+        category: Some("Notifications"),
+        title: "Clear All Notifications",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "notification.acceptPrimaryAction",
+        category: Some("Notifications"),
+        title: "Accept Notification Primary Action",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "notifications.toggleDoNotDisturbMode",
+        category: Some("Notifications"),
+        title: "Toggle Do Not Disturb Mode",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "notifications.focusToasts",
+        category: Some("Notifications"),
+        title: "Focus Notification Toast",
+        shown: Shown::NotificationToastsVisible,
     },
     PaletteCommand {
         id: "workbench.action.editor.changeEOL",
@@ -1141,6 +1199,8 @@ impl Shell {
             Shown::Workspace => self.workspace.is_some(),
             Shown::SearchEditor => self.active_search_editor().is_some(),
             Shown::PreviewEditors => self.settings.editors.enable_preview,
+            Shown::NotificationCenterVisible => self.notifications.read(cx).center_visible,
+            Shown::NotificationToastsVisible => self.notifications.read(cx).toasts_visible(),
             Shown::NotLastInGroup => group
                 .model
                 .active_index()

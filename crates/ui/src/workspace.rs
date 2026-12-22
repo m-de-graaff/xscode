@@ -96,6 +96,7 @@ impl Shell {
             self.remember_recent_file(file);
         }
         self.open_or_restore(file, kept, window, cx);
+        self.restore_zen_mode(window, cx);
     }
 
     /// Makes `folder` the workspace, or none, now: what was kept of the folder before is saved,
@@ -108,7 +109,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<EditorsState> {
         self.save_workspace_state(cx);
-        self.forget_editors();
+        self.forget_editors(cx);
         self.workspace = folder.and_then(|folder| {
             let id = WorkspaceId::for_folder(&folder)?;
             Some(Workspace {
@@ -315,6 +316,9 @@ pub enum MenuOwner {
     /// A tab, or the actions beside the tabs: the items work on the editor or the group the
     /// menu was opened on (`editors.menu_editor`), and the editor has the keyboard after them.
     Editors,
+    /// A dropdown of the notification center, which has the keyboard after it: its items run in
+    /// the window.
+    Notifications,
 }
 
 impl Shell {
@@ -352,6 +356,15 @@ impl Shell {
                 (MenuOwner::Editors, MenuEvent::Dismissed { refocus }) => {
                     if *refocus {
                         shell.focus_active_editor(window, cx);
+                    }
+                }
+                (MenuOwner::Notifications, MenuEvent::Picked(command)) => {
+                    shell.focus_notification_center(window, cx);
+                    shell.run(command, window, cx);
+                }
+                (MenuOwner::Notifications, MenuEvent::Dismissed { refocus }) => {
+                    if *refocus {
+                        shell.focus_notification_center(window, cx);
                     }
                 }
             }

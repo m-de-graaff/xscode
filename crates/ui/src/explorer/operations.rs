@@ -15,6 +15,7 @@ use settings::IncrementalNaming;
 use super::names::increment_name;
 use super::{Explorer, ExplorerEvent, undo};
 use crate::files::ask;
+use crate::notifications;
 
 /// `MAX_CONFIRM_FILES`: more names than this are counted, not listed.
 const MAX_CONFIRM_FILES: usize = 10;
@@ -452,7 +453,7 @@ pub(super) async fn paste_items(
     for source in &clipboard.paths {
         if element.path != *source && relative(source, &element.path).is_some() {
             let message = "File to paste is an ancestor of the destination folder";
-            ask(cx, message, None, &["OK"]).await;
+            notifications::show(notifications::error(message), cx);
             return pasted;
         }
         let Ok(stat) = cx.background_spawn(backend.stat(source)).await else {
@@ -497,7 +498,7 @@ pub(super) async fn paste_items(
         match done {
             Ok(()) => pasted.push((source.clone(), target)),
             Err(err) => {
-                ask(cx, &err.to_string(), None, &["OK"]).await;
+                notifications::show(notifications::error(err.to_string()), cx);
                 return pasted;
             }
         }
@@ -727,7 +728,8 @@ pub(crate) mod tests {
         // The click opened src: lib.rs, in it, is next.
         keys(cx, "down");
         keys(cx, "ctrl-v");
-        answer(cx, "OK");
+        // An error notification, not a question.
+        assert!(!cx.has_pending_prompt());
         assert!(!dir.path().join("src").join("src").exists());
         assert_eq!(fs::read_dir(dir.path().join("src")).unwrap().count(), 1);
     }

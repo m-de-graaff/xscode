@@ -101,6 +101,18 @@ impl ContextMenu {
         }
     }
 
+    /// The items, without the lines between them.
+    #[cfg(test)]
+    pub fn items(&self) -> Vec<MenuItem> {
+        self.entries
+            .iter()
+            .filter_map(|entry| match entry {
+                MenuEntry::Item(item) => Some(item.clone()),
+                MenuEntry::Separator => None,
+            })
+            .collect()
+    }
+
     /// The items, as `label (keys)`, `-` for a line, and `(disabled)` after those that are.
     #[cfg(test)]
     pub fn labels(&self) -> Vec<String> {

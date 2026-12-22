@@ -6,10 +6,12 @@ use std::sync::Arc;
 
 use backend::Backend;
 use gpui::{
-    Context, Entity, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*,
-    rgba,
+    App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Task, Window, div,
+    prelude::*, rgba,
 };
-use settings::{ActivityBarLocation, PanelLocation, Settings, SideBarLocation};
+use settings::{
+    ActivityBarLocation, NotificationsPosition, PanelLocation, Settings, SideBarLocation,
+};
 use state::{
     Backups, CommandHistory, EditorHistory, LayoutState, PanelPosition, RecentlyOpened,
     SideBarView, StateStore,
@@ -28,6 +30,8 @@ use crate::keymap::{self, RunCommand};
 use crate::layout::{
     LayoutInput, PanelInput, SashTarget, Side, default_panel_size, default_side_bar_width,
 };
+use crate::notifications::model::{ItemId, Notification};
+use crate::notifications::{Notifications, NotificationsEvent};
 use crate::panel::{self, PanelAction};
 use crate::parts;
 use crate::quick_access::{Closing, QuickInput};
@@ -105,6 +109,13 @@ pub struct Shell {
     pub search_view: Entity<SearchView>,
     /// What is shown, where and how big.
     pub layout: LayoutState,
+    /// The window is full screen, as it was at the last frame: `isFullscreen`.
+    pub full_screen: bool,
+    /// The window opens full screen: Windows makes it so only after the window is built, so
+    /// until then `is_fullscreen` does not say it.
+    pub opens_full_screen: bool,
+    /// The window has started: until then its settings are not changes to zen mode's.
+    pub(crate) zen_mode_restored: bool,
     /// The panel is in the editor's place.
     pub panel_maximized: bool,
     /// The sash that is dragged.
@@ -119,6 +130,8 @@ pub struct Shell {
     pub quick_closing: Option<Closing>,
     /// How many picks were opened: each animates anew.
     pub quick_opened: usize,
+    /// The notifications, shown as toasts.
+    pub notifications: Entity<Notifications>,
 }
 
 impl Shell {
@@ -231,6 +244,52 @@ impl Shell {
                 })
             })
             .unwrap_or_default();
+        let notifications = cx.new(Notifications::new);
+        cx.subscribe_in(&notifications, window, |shell, _, event, window, cx| {
+            shell.notification_event(event.clone(), window, cx);
+        })
+        .detach();
+        // Do Not Disturb is the app's, for every window.
+        let do_not_disturb = store
+            .as_ref()
+            .and_then(|store| store.load_do_not_disturb().ok())
+            .unwrap_or(false);
+        notifications.update(cx, |notifications, cx| {
+            notifications.set_do_not_disturb(do_not_disturb, cx)
+        });
+        // A notification is focused only while the center or a toast has the keyboard.
+        let notification_focus = notifications.read(cx).focus.clone();
+        cx.on_blur(&notification_focus, window, |shell, window, cx| {
+            shell.notifications.update(cx, |notifications, cx| {
+                // The window stopped being active: the keyboard comes back here with it.
+                if !notifications.focus.is_focused(window) {
+                    notifications.forget_focus(cx);
+                }
+            });
+        })
+        .detach();
+        cx.on_focus(&notification_focus, window, |shell, _, cx| {
+            shell.notifications.update(cx, |notifications, cx| {
+                notifications.regain_focus(cx);
+            });
+        })
+        .detach();
+        // Toasts wait for the window to be active before they start to hide.
+        let active = window.is_window_active();
+        notifications.update(cx, |notifications, cx| {
+            notifications.set_window_active(active, cx)
+        });
+        cx.observe_window_activation(window, |shell, window, cx| {
+            let active = window.is_window_active();
+            shell.notifications.update(cx, |notifications, cx| {
+                notifications.set_window_active(active, cx);
+                // The keyboard went elsewhere meanwhile, which `on_blur` does not tell.
+                if active && !notifications.focus.is_focused(window) {
+                    notifications.forget_focus(cx);
+                }
+            });
+        })
+        .detach();
         let search_view = cx.new(SearchView::new);
         cx.subscribe_in(&search_view, window, |shell, _, event, window, cx| {
             shell.search_view_event(event.clone(), window, cx);
@@ -242,6 +301,9 @@ impl Shell {
             // A panel that was maximized when it was last shown opens so again.
             panel_maximized: !layout.panel_hidden && layout.panel_was_last_maximized,
             layout,
+            full_screen: false,
+            opens_full_screen: false,
+            zen_mode_restored: false,
             sash_drag: None,
             sash_hover: None,
             sash_hover_task: None,
@@ -249,6 +311,7 @@ impl Shell {
             quick_input: None,
             quick_closing: None,
             quick_opened: 0,
+            notifications,
             backend,
             settings: Settings::default(),
             user_files: None,
@@ -278,6 +341,35 @@ impl Shell {
         }
     }
 
+    /// Shows a notification. `None` when it has nothing to show.
+    pub fn notify(&mut self, notification: Notification, cx: &mut Context<Self>) -> Option<ItemId> {
+        self.notifications
+            .update(cx, |notifications, cx| notifications.add(notification, cx))
+    }
+
+    fn notification_event(
+        &mut self,
+        event: NotificationsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            NotificationsEvent::Run(run) => run(self, window, cx),
+            NotificationsEvent::Command(id) => {
+                self.run(&id, window, cx);
+            }
+            NotificationsEvent::OpenUrl(url) => cx.open_url(&url),
+            NotificationsEvent::FocusEditor => {
+                if self.notifications.read(cx).focus.is_focused(window) {
+                    self.focus_active_editor(window, cx);
+                }
+            }
+            NotificationsEvent::Menu(entries, position) => {
+                self.show_context_menu(entries, position, MenuOwner::Notifications, window, cx);
+            }
+        }
+    }
+
     pub fn save_placement(&mut self, window: &Window, cx: &mut Context<Self>) {
         if let Some(store) = &self.store {
             window_state::save(window, cx, store);
@@ -304,8 +396,9 @@ impl Shell {
             width,
             height,
             // Above or below the side bar is not ported: no bar.
-            activity_bar: workbench.activity_bar_location == ActivityBarLocation::Default,
-            status_bar: workbench.status_bar_visible,
+            activity_bar: workbench.activity_bar_location == ActivityBarLocation::Default
+                && !self.zen_hides_activity_bar(),
+            status_bar: workbench.status_bar_visible && !self.zen_hides_status_bar(),
             side_bar: (!self.layout.side_bar_hidden).then(|| {
                 self.layout
                     .side_bar_width
@@ -335,8 +428,9 @@ pub fn panel_location(position: PanelPosition) -> PanelLocation {
 }
 
 impl Shell {
-    /// The window's context for keys: `editorIsOpen`, `activeEditorIsPinned`, and the groups'.
-    pub(crate) fn key_context(&self) -> gpui::KeyContext {
+    /// The window's context for keys: `editorIsOpen`, `activeEditorIsPinned`, the groups', and
+    /// whether the notification center or toasts show.
+    pub(crate) fn key_context(&self, cx: &App) -> gpui::KeyContext {
         let mut context = gpui::KeyContext::default();
         if self.active_doc().is_some() {
             context.add("editorIsOpen");
@@ -351,12 +445,37 @@ impl Shell {
         if self.editors.history.can_go_forward() {
             context.add("canNavigateForward");
         }
+        if self.layout.editor_centered {
+            context.add("isCenteredLayout");
+        }
+        if self.full_screen {
+            context.add("isFullscreen");
+        }
+        // A context menu has the keyboard: Escape closes it, and not what is behind it.
+        if self.context_menu.is_some() {
+            return context;
+        }
+        if self.in_zen_mode() {
+            context.add("inZenMode");
+        }
+        let notifications = self.notifications.read(cx);
+        if notifications.center_visible {
+            context.add("notificationCenterVisible");
+        }
+        if notifications.toasts_visible() {
+            context.add("notificationToastsVisible");
+        }
         context
     }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let was_full_screen = self.full_screen;
+        self.full_screen = window.is_fullscreen();
+        if was_full_screen && !self.full_screen {
+            self.full_screen_left(window, cx);
+        }
         let viewport = window.viewport_size();
         let parts = self
             .layout_input(viewport.width.as_f32(), viewport.height.as_f32())
@@ -378,12 +497,24 @@ impl Render for Shell {
         } else {
             icons::PANEL_BOTTOM_OFF
         };
-        let controls = vec![
+        let mut controls = vec![
             title_bar::layout_control("layout-toggle-side-bar", side_bar_icon, &colors, window)
                 .on_click(cx.listener(|shell, _, window, cx| shell.toggle_side_bar(window, cx))),
             title_bar::layout_control("layout-toggle-panel", panel_icon, &colors, window)
                 .on_click(cx.listener(|shell, _, window, cx| shell.toggle_panel(window, cx))),
         ];
+        // The bell of notifications at the top right (`notificationsCommands.ts`).
+        let workbench = &self.settings.workbench;
+        if workbench.notifications_position == NotificationsPosition::TopRight
+            && workbench.notifications_show_in_title_bar
+        {
+            controls.push(
+                title_bar::layout_control("title-bar-notifications", icons::BELL, &colors, window)
+                    .on_click(
+                        cx.listener(|shell, _, window, cx| shell.toggle_notifications(window, cx)),
+                    ),
+            );
+        }
         let title_bar = title_bar::title_bar(self.title.clone(), controls, &colors, window);
         let side_bar_shown = parts.side_bar.is_some();
         let view = self.layout.side_bar_view;
@@ -450,10 +581,20 @@ impl Render for Shell {
             .map(|bounds| self.render_status_bar(bounds, &colors, cx));
 
         let sashes = self.render_sashes(&parts.sashes, &colors, cx);
+        // The toasts sit above the status bar while it shows.
+        let status_bar_shown = parts.status_bar.is_some();
+        let position = self.settings.workbench.notifications_position;
+        let frame = self.notifications.read(cx);
+        if frame.status_bar != status_bar_shown || frame.position != position {
+            self.notifications.update(cx, |notifications, _| {
+                notifications.status_bar = status_bar_shown;
+                notifications.position = position;
+            });
+        }
         let quick_pick = self.render_quick_pick(cx);
 
         div()
-            .key_context(self.key_context())
+            .key_context(self.key_context(cx))
             .track_focus(&self.focus)
             .on_action(cx.listener(|shell, command: &RunCommand, window, cx| {
                 if shell.run(&command.id, window, cx) {
@@ -479,6 +620,7 @@ impl Render for Shell {
             .children(panel)
             .children(status_bar)
             .children(sashes)
+            .child(self.notifications.clone())
             .children(quick_pick)
             .children(self.context_menu.as_ref().map(|(menu, _)| menu.clone()))
     }

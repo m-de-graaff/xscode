@@ -53,6 +53,8 @@ pub struct EditorPart {
     options: ModelOptions,
     /// A sash between groups being dragged.
     pub sash_drag: Option<super::area::GroupSashDrag>,
+    /// A sash of the centered layout being dragged.
+    pub centered_drag: Option<super::centered::CenteredDrag>,
     /// Where a tab dragged over tabs would go.
     pub tab_drop: Option<super::dnd::TabDrop>,
     /// Where something dragged over an editor would go.
@@ -73,6 +75,7 @@ impl EditorPart {
             next_group: 1,
             options,
             sash_drag: None,
+            centered_drag: None,
             tab_drop: None,
             editor_drop: None,
             menu_editor: None,
@@ -444,6 +447,7 @@ impl Shell {
             } else {
                 // A preview is never unsaved: typing keeps it.
                 self.throw_away_backup(replaced, cx);
+                self.close_save_error(replaced, cx);
                 self.documents.retain(|doc| doc.id != replaced);
             }
         }
@@ -704,7 +708,11 @@ impl Shell {
     }
 
     /// Closes every file at once, keeping their backups: the window changes folder.
-    pub(crate) fn forget_editors(&mut self) {
+    pub(crate) fn forget_editors(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<DocId> = self.documents.iter().map(|doc| doc.id).collect();
+        for id in ids {
+            self.close_save_error(id, cx);
+        }
         self.documents.clear();
         self.editors = EditorPart::new(model_options(&self.settings));
     }
@@ -728,6 +736,7 @@ impl Shell {
         }
         if self.doc(id).is_some() {
             self.throw_away_backup(id, cx);
+            self.close_save_error(id, cx);
             self.documents.retain(|doc| doc.id != id);
         }
     }
@@ -757,6 +766,7 @@ impl Shell {
             self.drop_view(id, group);
         } else if self.doc(id).is_some() {
             self.throw_away_backup(id, cx);
+            self.close_save_error(id, cx);
             self.documents.retain(|doc| doc.id != id);
         }
         let empty = self

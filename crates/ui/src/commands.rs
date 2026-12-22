@@ -829,6 +829,22 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::toggle_maximized_panel),
     ),
     (
+        "workbench.action.toggleCenteredLayout",
+        Command::Window(Shell::toggle_centered_layout),
+    ),
+    (
+        "workbench.action.toggleFullScreen",
+        Command::Window(Shell::toggle_full_screen),
+    ),
+    (
+        "workbench.action.toggleZenMode",
+        Command::Window(Shell::toggle_zen_mode),
+    ),
+    (
+        "workbench.action.exitZenMode",
+        Command::Window(Shell::exit_zen_mode),
+    ),
+    (
         "workbench.action.positionPanelLeft",
         Command::Window(Shell::position_panel_left),
     ),
@@ -851,6 +867,83 @@ const COMMANDS: &[(&str, Command)] = &[
     (
         "workbench.action.toggleStatusbarVisibility",
         Command::Window(Shell::toggle_status_bar),
+    ),
+    // `notificationsCommands.ts`.
+    (
+        "notifications.showList",
+        Command::Window(Shell::show_notifications),
+    ),
+    (
+        "notifications.hideList",
+        Command::Window(Shell::hide_notifications),
+    ),
+    (
+        "notifications.toggleList",
+        Command::Window(Shell::toggle_notifications),
+    ),
+    (
+        "notifications.clearAll",
+        Command::Window(Shell::clear_all_notifications),
+    ),
+    (
+        "notifications.toggleDoNotDisturbMode",
+        Command::Window(Shell::toggle_do_not_disturb),
+    ),
+    (
+        "notifications.focusToasts",
+        Command::Window(Shell::focus_toasts),
+    ),
+    (
+        "notifications.hideToasts",
+        Command::Window(Shell::hide_toasts),
+    ),
+    (
+        "notifications.focusNextToast",
+        Command::Window(Shell::focus_next_toast),
+    ),
+    (
+        "notifications.focusPreviousToast",
+        Command::Window(Shell::focus_previous_toast),
+    ),
+    (
+        "notifications.focusFirstToast",
+        Command::Window(Shell::focus_first_toast),
+    ),
+    (
+        "notifications.focusLastToast",
+        Command::Window(Shell::focus_last_toast),
+    ),
+    (
+        "notification.expand",
+        Command::Window(Shell::expand_notification),
+    ),
+    (
+        "notification.collapse",
+        Command::Window(Shell::collapse_notification),
+    ),
+    (
+        "notification.toggle",
+        Command::Window(Shell::toggle_notification),
+    ),
+    (
+        "notification.clear",
+        Command::Window(Shell::clear_notification),
+    ),
+    (
+        "notification.acceptPrimaryAction",
+        Command::Window(Shell::accept_notification_primary_action),
+    ),
+    (
+        "workbench.action.setNotificationsPosition.bottomRight",
+        Command::Window(Shell::notifications_bottom_right),
+    ),
+    (
+        "workbench.action.setNotificationsPosition.bottomLeft",
+        Command::Window(Shell::notifications_bottom_left),
+    ),
+    (
+        "workbench.action.setNotificationsPosition.topRight",
+        Command::Window(Shell::notifications_top_right),
     ),
     (
         "workbench.action.toggleActivityBarVisibility",

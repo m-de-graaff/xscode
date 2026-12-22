@@ -191,7 +191,7 @@ impl Shell {
             return;
         }
         self.start(window, cx, async move |shell, cx| {
-            save_in(&shell, id, false, Some(encoding), cx).await;
+            save_in(&shell, id, false, Some(encoding), None, cx).await;
         });
     }
 }
@@ -239,6 +239,7 @@ async fn reopen(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
     use std::sync::Arc;
 
     use backend::LocalBackend;
@@ -246,6 +247,7 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+    use crate::notifications::testing::{listed, press};
 
     #[test]
     fn the_configured_encoding_comes_first_and_a_guess_before_it() {
@@ -341,6 +343,61 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), "日本".as_bytes());
         assert_eq!(encoding_label(&shell, cx), "UTF-8");
         assert!(!dirty(&shell, cx));
+    }
+
+    /// Saves a read-only file with Windows 1252, which fails.
+    fn fail_to_save_with(shell: &Entity<Shell>, path: &Path, cx: &mut VisualTestContext) {
+        let mut permissions = fs::metadata(path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(path, permissions).unwrap();
+        let windows_1252 = encoding_of("windows1252").unwrap();
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.save_with(windows_1252, window, cx))
+        });
+        cx.run_until_parked();
+        assert_eq!(fs::read(path).unwrap(), "é".as_bytes());
+    }
+
+    #[gpui::test]
+    fn overwrite_after_a_failed_save_with_an_encoding_uses_that_encoding(cx: &mut TestAppContext) {
+        let (_dir, path, shell, cx) = open("é".as_bytes(), cx);
+        fail_to_save_with(&shell, &path, cx);
+        press(&shell, "Overwrite", cx);
+        assert_eq!(fs::read(&path).unwrap(), [0xe9]);
+        assert_ne!(encoding_label(&shell, cx), "UTF-8");
+    }
+
+    #[gpui::test]
+    fn save_as_after_a_failed_save_with_an_encoding_uses_that_encoding(cx: &mut TestAppContext) {
+        let (dir, path, shell, cx) = open("é".as_bytes(), cx);
+        fail_to_save_with(&shell, &path, cx);
+        press(&shell, "Save As...", cx);
+        let other = dir.path().join("b.txt");
+        cx.simulate_new_path_selection(|_| Some(other.clone()));
+        cx.run_until_parked();
+        assert_eq!(fs::read(&other).unwrap(), [0xe9]);
+    }
+
+    #[gpui::test]
+    fn a_preview_that_is_replaced_takes_its_save_error_with_it(cx: &mut TestAppContext) {
+        let (dir, _path, shell, cx) = open(b"first", cx);
+        let preview = |path: &Path, cx: &mut VisualTestContext| {
+            let path = path.to_owned();
+            cx.update(|window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.open_from_explorer(path, false, window, cx)
+                })
+            });
+            cx.run_until_parked();
+        };
+        let (one, two) = (dir.path().join("b.txt"), dir.path().join("c.txt"));
+        fs::write(&one, "é").unwrap();
+        fs::write(&two, "two").unwrap();
+        preview(&one, cx);
+        fail_to_save_with(&shell, &one, cx);
+        assert_eq!(listed(&shell, cx).len(), 1);
+        preview(&two, cx);
+        assert_eq!(listed(&shell, cx), []);
     }
 
     #[gpui::test]

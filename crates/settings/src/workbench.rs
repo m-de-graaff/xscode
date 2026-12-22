@@ -90,6 +90,25 @@ impl ActivityBarLocation {
     }
 }
 
+/// `workbench.notifications.position`: the corner of the toasts and the notification center.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NotificationsPosition {
+    #[default]
+    BottomRight,
+    BottomLeft,
+    TopRight,
+}
+
+impl NotificationsPosition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NotificationsPosition::BottomRight => "bottom-right",
+            NotificationsPosition::BottomLeft => "bottom-left",
+            NotificationsPosition::TopRight => "top-right",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkbenchOptions {
     pub side_bar_location: SideBarLocation,
@@ -98,6 +117,9 @@ pub struct WorkbenchOptions {
     pub activity_bar_location: ActivityBarLocation,
     /// `workbench.statusBar.visible`.
     pub status_bar_visible: bool,
+    pub notifications_position: NotificationsPosition,
+    /// `workbench.notifications.showInTitleBar`: the bell in the title bar, at the top right only.
+    pub notifications_show_in_title_bar: bool,
 }
 
 impl Default for WorkbenchOptions {
@@ -108,6 +130,8 @@ impl Default for WorkbenchOptions {
             panel_opens_maximized: OpensMaximized::Preserve,
             activity_bar_location: ActivityBarLocation::Default,
             status_bar_visible: true,
+            notifications_position: NotificationsPosition::BottomRight,
+            notifications_show_in_title_bar: true,
         }
     }
 }
@@ -152,8 +176,63 @@ impl WorkbenchOptions {
                     self.status_bar_visible = *visible;
                 }
             }
+            // `getNotificationsPosition`: anything else is the bottom right.
+            "workbench.notifications.position" => {
+                self.notifications_position = match text {
+                    Some("bottom-left") => NotificationsPosition::BottomLeft,
+                    Some("top-right") => NotificationsPosition::TopRight,
+                    _ => NotificationsPosition::BottomRight,
+                }
+            }
+            "workbench.notifications.showInTitleBar" => {
+                if let Value::Bool(show) = value {
+                    self.notifications_show_in_title_bar = *show;
+                }
+            }
             _ => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Settings;
+
+    #[test]
+    fn notifications_are_at_the_bottom_right_with_a_button_in_the_title_bar() {
+        let workbench = WorkbenchOptions::default();
+        assert_eq!(
+            workbench.notifications_position,
+            NotificationsPosition::BottomRight
+        );
+        assert!(workbench.notifications_show_in_title_bar);
+        assert_eq!(Settings::default().workbench, workbench);
+    }
+
+    #[test]
+    fn the_notifications_settings_are_read() {
+        for (text, position) in [
+            ("bottom-right", NotificationsPosition::BottomRight),
+            ("bottom-left", NotificationsPosition::BottomLeft),
+            ("top-right", NotificationsPosition::TopRight),
+        ] {
+            let json = format!(r#"{{ "workbench.notifications.position": "{text}" }}"#);
+            let workbench = Settings::parse(&json).unwrap().workbench;
+            assert_eq!(workbench.notifications_position, position);
+            assert_eq!(position.as_str(), text);
+        }
+        let text = r#"{
+            "workbench.notifications.position": "top-left",
+            "workbench.notifications.showInTitleBar": false
+        }"#;
+        let workbench = Settings::parse(text).unwrap().workbench;
+        // `getNotificationsPosition` takes any other value as the bottom right.
+        assert_eq!(
+            workbench.notifications_position,
+            NotificationsPosition::BottomRight
+        );
+        assert!(!workbench.notifications_show_in_title_bar);
     }
 }

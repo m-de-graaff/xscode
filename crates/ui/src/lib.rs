@@ -20,12 +20,14 @@ mod explorer;
 mod file_icons;
 mod files;
 mod find_widget;
+mod full_screen;
 mod go_to_file;
 mod go_to_symbol;
 mod goto_line;
 mod icons;
 mod keymap;
 mod layout;
+mod notifications;
 mod open_recent;
 mod panel;
 mod parts;
@@ -48,6 +50,7 @@ mod window_icon;
 mod window_state;
 mod workbench_layout;
 mod workspace;
+mod zen_mode;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -55,7 +58,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use backend::Backend;
-use gpui::{App, TitlebarOptions, WindowOptions, prelude::*, px, size};
+use gpui::{App, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
 use state::StateStore;
 
@@ -95,6 +98,7 @@ pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
         active_theme::install(cx);
         keymap::install(cx);
         let (window_bounds, display_id) = window_state::initial(store.as_deref(), cx);
+        let full_screen = matches!(window_bounds, Some(WindowBounds::Fullscreen(_)));
         let window = cx.open_window(
             WindowOptions {
                 window_bounds,
@@ -119,6 +123,7 @@ pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
                 }
                 cx.new(|cx| {
                     let mut shell = Shell::new(backend, store, window, cx);
+                    shell.opens_full_screen = full_screen;
                     if let Some(dir) = &user_data_dir {
                         shell.use_files_in(dir, window, cx);
                         if shell.store.is_some() {

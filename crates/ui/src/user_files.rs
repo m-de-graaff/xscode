@@ -16,8 +16,12 @@ use settings::{AutoSave, Settings, Value, set_setting, user_rules};
 
 use crate::active_theme;
 use crate::file_icons;
-use crate::files::{Document, ask, open};
+use crate::files::{Document, open, save_doc};
 use crate::keymap;
+use crate::notifications::{
+    self,
+    model::{Action, Actions, Notification},
+};
 use crate::shell::Shell;
 
 const SETTINGS: &str = "settings.json";
@@ -165,17 +169,19 @@ impl Shell {
                 Err(error) => problems.push((KEYBINDINGS, error)),
             }
         }
-        if !problems.is_empty() {
-            self.start(window, cx, async move |_, cx| {
-                for (name, problem) in problems {
-                    let message = format!("There is a problem in '{name}'.");
-                    ask(cx, &message, Some(&problem), &["OK"]).await;
-                }
-            });
+        // VS Code has only its Problems view for these.
+        for (name, problem) in problems {
+            let message = format!("There is a problem in '{name}': {problem}");
+            self.notify(notifications::error(message), cx);
         }
     }
 
-    fn set_settings(&mut self, settings: Settings, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_settings(
+        &mut self,
+        settings: Settings,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         // Extensions are next to the user's files, as in a VS Code profile folder.
         let extensions = self
             .user_files
@@ -188,12 +194,11 @@ impl Shell {
             file_icons::use_icon_theme(icon_theme, extensions.as_deref(), cx),
         ];
         for error in errors.into_iter().filter_map(Result::err) {
-            self.start(window, cx, async move |_, cx| {
-                ask(cx, &error, None, &["OK"]).await;
-            });
+            self.notify(notifications::error(error), cx);
         }
+        let options = crate::zen_mode::editor_options(&settings, self.in_zen_mode());
         for view in self.documents.iter().flat_map(Document::views) {
-            let options = settings.editor.clone();
+            let options = options.clone();
             view.update(cx, |view, cx| view.set_options(options, cx));
         }
         self.editors
@@ -206,7 +211,9 @@ impl Shell {
         // Turning auto-save on saves what is unsaved, as in VS Code.
         let auto_save_on = self.settings.files.auto_save == AutoSave::Off
             && settings.files.auto_save != AutoSave::Off;
+        let zen_before = self.settings.zen_mode;
         self.settings = settings;
+        self.zen_settings_changed(zen_before, cx);
         self.index_files(cx);
         self.refresh_untitled_names(cx);
         if auto_save_on {
@@ -250,15 +257,33 @@ impl Shell {
         };
         let path = files.folder.join(SETTINGS);
         let open = self.doc_by_path(&path).and_then(|id| self.doc(id));
-        if open.is_some_and(|doc| doc.is_dirty(cx)) {
+        if let Some(doc) = open.filter(|doc| doc.is_dirty(cx)) {
+            let id = doc.id;
             let message = "Unable to write into user settings because the file has unsaved \
                            changes. Please save the user settings file first and then try again.";
-            self.start(window, cx, async move |_, cx| {
-                ask(cx, message, None, &["OK"]).await;
+            let save_and_retry = Action::new(
+                "saveAndRetry",
+                "Save and Retry",
+                move |shell, window, cx| {
+                    let value = value.clone();
+                    shell.start(window, cx, async move |shell, cx| {
+                        if save_doc(&shell, id, cx).await {
+                            let _ = shell.update_in(cx, |shell, window, cx| {
+                                shell.set_user_setting(key, value, window, cx)
+                            });
+                        }
+                    });
+                },
+            );
+            let notification = notifications::error(message).with_actions(Actions {
+                primary: vec![save_and_retry, open_settings()],
+                secondary: Vec::new(),
             });
+            self.notify(notification, cx);
             return;
         }
         if let Some(doc) = open {
+            let id = doc.id;
             let view = doc.view.clone();
             let text = view.read(cx).editor.buffer().text();
             match set_setting(&text, key, &value) {
@@ -268,19 +293,25 @@ impl Shell {
                         view.editor.edit(&[edit]);
                         cx.notify();
                     });
-                    // Saving applies the settings.
-                    self.save_file(window, cx);
+                    // Saving applies the settings. Another file can be the active one.
+                    self.start(window, cx, async move |shell, cx| {
+                        save_doc(&shell, id, cx).await;
+                    });
                 }
-                Err(error) => self.start(window, cx, async move |_, cx| {
-                    ask(cx, &error, None, &["OK"]).await;
-                }),
+                Err(_) => {
+                    self.notify(invalid_settings(), cx);
+                }
             }
             return;
         }
         self.start(window, cx, async move |shell, cx| {
             let written = cx.background_spawn(async move { write_setting(&path, key, &value) });
             if let Err(error) = written.await {
-                ask(cx, &error, None, &["OK"]).await;
+                let notification = match error {
+                    WriteError::Invalid => invalid_settings(),
+                    WriteError::File(error) => notifications::error(error),
+                };
+                notifications::show(notification, cx);
                 return;
             }
             let _ = shell.update_in(cx, |shell, window, cx| shell.reload_user_files(window, cx));
@@ -313,8 +344,8 @@ impl Shell {
             let target = path.clone();
             let created = cx.background_spawn(async move { create(&target, content) });
             if let Err(error) = created.await {
-                let message = format!("Could not create '{name}'.");
-                ask(cx, &message, Some(&error.to_string()), &["OK"]).await;
+                let message = format!("Could not create '{name}': {error}");
+                notifications::show(notifications::error(message), cx);
                 return;
             }
             open(&shell, path, false, cx).await;
@@ -351,18 +382,43 @@ pub(crate) fn edit_between(buffer: &TextBuffer, old: &str, new: &str) -> Edit {
     )
 }
 
+/// Why a setting was not written.
+enum WriteError {
+    /// The file has mistakes: `ERROR_INVALID_CONFIGURATION`.
+    Invalid,
+    File(String),
+}
+
 /// Changes one setting in the file, or makes the file with it.
-fn write_setting(path: &Path, key: &str, value: &Value) -> Result<(), String> {
+fn write_setting(path: &Path, key: &str, value: &Value) -> Result<(), WriteError> {
+    let file = |err: io::Error| WriteError::File(err.to_string());
     let text = match fs::read(path) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(err) => return Err(err.to_string()),
+        Err(err) => return Err(file(err)),
     };
-    let text = set_setting(&text, key, value)?;
+    let text = set_setting(&text, key, value).map_err(|_| WriteError::Invalid)?;
     if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder).map_err(|err| err.to_string())?;
+        fs::create_dir_all(folder).map_err(file)?;
     }
-    fs::write(path, text).map_err(|err| err.to_string())
+    fs::write(path, text).map_err(file)
+}
+
+/// `ConfigurationEditing.onInvalidConfigurationError`.
+fn invalid_settings() -> Notification {
+    let message = "Unable to write into user settings. Please open the user settings to correct \
+                   errors/warnings in it and try again.";
+    notifications::error(message).with_actions(Actions {
+        primary: vec![open_settings()],
+        secondary: Vec::new(),
+    })
+}
+
+/// The Open Settings button of `ConfigurationEditing`: the JSON file.
+fn open_settings() -> Action {
+    Action::new("open", "Open Settings", |shell, window, cx| {
+        shell.open_settings(window, cx)
+    })
 }
 
 /// Writes a new file. One that exists stays as it is.

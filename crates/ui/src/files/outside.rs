@@ -11,6 +11,8 @@ use std::time::Duration;
 use backend::{ChangeKind, Expected, FileChange, FileError, relative};
 use gpui::{AppContext, AsyncWindowContext, Context, WeakEntity, Window};
 
+use crate::editors::part::DocId;
+use crate::notifications;
 use crate::shell::Shell;
 use crate::user_files::edit_between;
 
@@ -100,32 +102,66 @@ async fn check(shell: &WeakEntity<Shell>, path: PathBuf, cx: &mut AsyncWindowCon
     }
 }
 
+/// `workbench.files.action.revertModel`: reads the file again into the editor, unsaved changes
+/// or not. A file that cannot be read leaves them, and says so.
+pub(super) async fn revert(shell: &WeakEntity<Shell>, id: DocId, cx: &mut AsyncWindowContext) {
+    let path = shell.read_with(cx, |shell, _| shell.doc(id)?.path.clone());
+    if let Ok(Some(path)) = path
+        && let Err(error) = read_again(shell, &path, true, cx).await
+    {
+        let message = format!("Failed to revert '{}': {error}", super::name(&path));
+        notifications::show(notifications::error(message), cx);
+    }
+}
+
 /// Reads the file again into the editor, which has no unsaved changes, as one edit.
 async fn reload(shell: &WeakEntity<Shell>, path: &Path, cx: &mut AsyncWindowContext) {
+    // One that cannot be read now stays as it is.
+    let _ = read_again(shell, path, false, cx).await;
+}
+
+/// Reads the file again into the editor as one edit: unless `revert`, only while it has no unsaved
+/// changes.
+async fn read_again(
+    shell: &WeakEntity<Shell>,
+    path: &Path,
+    revert: bool,
+    cx: &mut AsyncWindowContext,
+) -> Result<(), FileError> {
     let start = shell.read_with(cx, |shell, _| {
         let doc = shell.doc(shell.doc_by_path(path)?)?;
         Some((shell.backend.read(path), doc.encoding))
     });
     let Ok(Some((read, encoding))) = start else {
-        return;
+        return Ok(());
     };
-    let Ok(content) = cx.background_spawn(read).await else {
-        return;
-    };
+    let content = cx.background_spawn(read).await?;
     let decoded = encoding::decode_as(&content.bytes, encoding);
     let _ = shell.update_in(cx, |shell, window, cx| {
         let Some(doc) = shell.doc_by_path(path).and_then(|id| shell.doc_mut(id)) else {
             return;
         };
         // Typed into meanwhile.
-        if doc.is_dirty(cx) {
+        if !revert && doc.is_dirty(cx) {
             return;
         }
+        // The file's line breaks are the buffer's: only the text is compared.
+        let eol = doc.view.read(cx).editor.buffer().eol();
+        let mut new = buffer::TextBuffer::exact(&decoded.text, eol).text();
+        // A Search editor shows its results, and its settings in its inputs.
+        if let Some(search) = &mut doc.search
+            && let Ok((config, body)) = crate::search_editor::parse_serialized(&new)
+        {
+            new = body;
+            if revert {
+                search.query = config.query.clone();
+                search
+                    .view
+                    .update(cx, |view, cx| view.apply_config(&config, cx));
+            }
+        }
         doc.view.update(cx, |view, cx| {
-            let buffer = view.editor.buffer();
-            let old = buffer.text();
-            // The file's line breaks are the buffer's: only the text is compared.
-            let new = buffer::TextBuffer::exact(&decoded.text, buffer.eol()).text();
+            let old = view.editor.buffer().text();
             if old != new {
                 let edit = edit_between(view.editor.buffer(), &old, &new);
                 view.editor.push_undo_stop();
@@ -140,7 +176,10 @@ async fn reload(shell: &WeakEntity<Shell>, path: &Path, cx: &mut AsyncWindowCont
         doc.on_disk = Expected::Same(content.stat);
         doc.exact = decoded.exact;
         doc.deleted = false;
+        let id = doc.id;
+        shell.close_save_error(id, cx);
         shell.update_title(window, cx);
         cx.notify();
     });
+    Ok(())
 }

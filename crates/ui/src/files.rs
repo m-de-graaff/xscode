@@ -26,6 +26,7 @@ use crate::WINDOW_TITLE;
 use crate::editor_view::EditorView;
 use crate::editors::part::{DocId, GroupId};
 use crate::file_icons;
+use crate::notifications::model::{Action, Actions, ItemId, Notification, Severity};
 use crate::shell::Shell;
 use editor::Editor;
 
@@ -57,9 +58,11 @@ pub struct Document {
     pub deleted: bool,
     /// `Editor::alternative_version` when the text was the same as the file.
     saved_version: u64,
-    /// Why the last save without asking failed: no more of them until a save the user asked for
-    /// works. VS Code's error mode. The status bar shows it.
-    save_failed: Option<String>,
+    /// The last save without asking failed: no more of them until a save the user asked for
+    /// works. VS Code's error mode.
+    save_failed: bool,
+    /// The notification of the last save that failed, until the file is saved or reverted.
+    save_error: Option<ItemId>,
     /// What the backup is of, and the version it has.
     backed_up: Option<(Resource, u64)>,
     /// The version the timers of auto-save and of the backup were started for.
@@ -125,11 +128,6 @@ impl SaveError {
 }
 
 impl Document {
-    /// Why the last save without asking failed, as VS Code's notification says it.
-    pub fn save_failure(&self) -> Option<&str> {
-        self.save_failed.as_deref()
-    }
-
     pub fn encoding(&self) -> Encoding {
         self.encoding
     }
@@ -529,7 +527,8 @@ impl Shell {
     ) -> Document {
         let language = path.as_deref().and_then(Language::for_path);
         let language_id = language_id(path.as_deref(), &loaded.buffer);
-        let editor = Editor::new(loaded.buffer, self.settings.editor.clone());
+        let options = crate::zen_mode::editor_options(&self.settings, self.in_zen_mode());
+        let editor = Editor::new(loaded.buffer, options);
         let (view, subscriptions) = self.new_view(id, editor, language, window, cx);
         let version = view.read(cx).editor.alternative_version();
         Document {
@@ -543,7 +542,8 @@ impl Shell {
             on_disk: loaded.on_disk,
             deleted: false,
             saved_version: version,
-            save_failed: None,
+            save_failed: false,
+            save_error: None,
             backed_up: None,
             seen_version: version,
             auto_save: None,
@@ -837,7 +837,7 @@ async fn save(
     save_as: bool,
     cx: &mut AsyncWindowContext,
 ) -> bool {
-    save_in(shell, id, save_as, None, cx).await
+    save_in(shell, id, save_as, None, None, cx).await
 }
 
 /// Saves the file, in this encoding when one is given, which the document takes only once the
@@ -847,6 +847,7 @@ async fn save_in(
     id: DocId,
     save_as: bool,
     with: Option<Encoding>,
+    again: Option<(Option<PathBuf>, WriteOptions)>,
     cx: &mut AsyncWindowContext,
 ) -> bool {
     let start = shell.read_with(cx, |shell, cx| {
@@ -881,6 +882,12 @@ async fn save_in(
         expected: on_disk,
         unlock: false,
     };
+    // A button of the notification of a save that failed: to the file it names, or without one to
+    // the document's own, which may have been renamed since.
+    if let Some((path, again)) = again {
+        target = path.or(target);
+        options = again;
+    }
     loop {
         let path = match target.take() {
             Some(path) => path,
@@ -899,9 +906,9 @@ async fn save_in(
             None => return false,
         };
 
-        let message = format!("Failed to save '{}'.", name(&path));
         match error {
             SaveError::Encoding(error) => {
+                let message = format!("Failed to save '{}'.", name(&path));
                 let detail = format!("{error}.");
                 let buttons = ["Save as UTF-8", "Cancel"];
                 if ask(cx, &message, Some(&detail), &buttons).await != 0 {
@@ -910,33 +917,149 @@ async fn save_in(
                 encoding = Encoding::UTF8;
                 target = Some(path);
             }
-            SaveError::File(error) => {
-                let mut next = options;
-                let first = match error {
-                    FileError::Changed | FileError::Exists => {
-                        next.expected = Expected::Anything;
-                        "Overwrite"
-                    }
-                    FileError::ReadOnly => {
-                        next.unlock = true;
-                        "Overwrite"
-                    }
-                    FileError::Incomplete(_) => {
-                        next.expected = Expected::Anything;
-                        "Retry"
-                    }
-                    _ => "Retry",
-                };
-                let buttons = [first, "Save As...", "Cancel"];
-                match ask(cx, &message, Some(&error.to_string()), &buttons).await {
-                    0 => {
-                        options = next;
-                        target = Some(path);
-                    }
-                    1 => {}
-                    _ => return false,
-                }
+            error @ SaveError::File(_) => {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.save_failed(id, &path, encoding, options, &error, cx)
+                });
+                return false;
             }
+        }
+    }
+}
+
+impl Shell {
+    /// `TextFileSaveErrorHandler.onSaveError`: an error notification, one for each file, with
+    /// VS Code's message and buttons. `encoding` and `options` are those of the write that failed,
+    /// and the buttons save in that encoding: the document takes it only once it is written.
+    fn save_failed(
+        &mut self,
+        id: DocId,
+        path: &Path,
+        encoding: Encoding,
+        options: WriteOptions,
+        error: &SaveError,
+        cx: &mut Context<Self>,
+    ) {
+        let name = name(path);
+        // Save As... can fail for another file than the document's own.
+        let own = self
+            .doc(id)
+            .is_some_and(|doc| doc.path.as_deref() == Some(path));
+        let target = (!own).then(|| path.to_owned());
+        let save_again = move |options: WriteOptions| {
+            let target = target.clone();
+            move |shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>| {
+                let again = Some((target.clone(), options));
+                shell.start(window, cx, async move |shell, cx| {
+                    save_in(&shell, id, false, Some(encoding), again, cx).await;
+                });
+            }
+        };
+        let save_as = || {
+            Action::new(
+                "workbench.files.action.saveModelAs",
+                "Save As...",
+                move |shell, window, cx| {
+                    shell.start(window, cx, async move |shell, cx| {
+                        save_in(&shell, id, true, Some(encoding), None, cx).await;
+                    });
+                },
+            )
+        };
+        // Reads the document's own file again: no answer to a problem with another.
+        let revert = || {
+            own.then(|| {
+                Action::new(
+                    "workbench.files.action.revertModel",
+                    "Revert",
+                    move |shell, window, cx| {
+                        shell.start(window, cx, async move |shell, cx| {
+                            outside::revert(&shell, id, cx).await;
+                        });
+                    },
+                )
+            })
+        };
+        let (message, primary) = match error {
+            // Dirty write prevention. VS Code's Compare needs a diff editor.
+            SaveError::File(FileError::Changed | FileError::Exists) => (
+                format!(
+                    "Failed to save '{name}': The content of the file is newer. Please compare \
+                     your version with the file contents or overwrite the content of the file \
+                     with your changes."
+                ),
+                vec![Action::new(
+                    "workbench.files.action.saveIgnoreModifiedSince",
+                    "Overwrite",
+                    save_again(WriteOptions {
+                        expected: Expected::Anything,
+                        ..options
+                    }),
+                )],
+            ),
+            SaveError::File(FileError::ReadOnly) => (
+                format!(
+                    "Failed to save '{name}': File is read-only. Select 'Overwrite' to attempt \
+                     to make it writeable."
+                ),
+                vec![
+                    Action::new(
+                        "workbench.files.action.unlock",
+                        "Overwrite",
+                        save_again(WriteOptions {
+                            unlock: true,
+                            ..options
+                        }),
+                    ),
+                    save_as(),
+                ]
+                .into_iter()
+                .chain(revert())
+                .collect(),
+            ),
+            error => {
+                let mut again = options;
+                // A write that stopped halfway changed the file.
+                if let SaveError::File(FileError::Incomplete(_)) = error {
+                    again.expected = Expected::Anything;
+                }
+                (
+                    format!("Failed to save '{name}': {}", error.message()),
+                    vec![
+                        Action::new(
+                            "workbench.files.action.saveModel",
+                            "Retry",
+                            save_again(again),
+                        ),
+                        save_as(),
+                    ]
+                    .into_iter()
+                    .chain(revert())
+                    .collect(),
+                )
+            }
+        };
+        let notification = Notification::new(Severity::Error, message)
+            .with_id(&format!("save-error-{id}"))
+            .with_actions(Actions {
+                primary,
+                secondary: Vec::new(),
+            });
+        let item = self.notify(notification, cx);
+        if let Some(doc) = self.doc_mut(id) {
+            doc.save_error = item;
+        }
+    }
+
+    /// The file was saved, reverted or closed: its save error goes, with its notification.
+    pub(crate) fn close_save_error(&mut self, id: DocId, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc_mut(id) else {
+            return;
+        };
+        doc.save_failed = false;
+        if let Some(item) = doc.save_error.take() {
+            self.notifications
+                .update(cx, |notifications, cx| notifications.close(item, cx));
         }
     }
 }
@@ -1031,8 +1154,8 @@ async fn write(
         doc.deleted = false;
         doc.exact = true;
         doc.saved_version = version;
-        doc.save_failed = None;
         let saved = !doc.is_dirty(cx);
+        shell.close_save_error(id, cx);
         if renamed {
             shell.editor_changed(window, cx);
         }
