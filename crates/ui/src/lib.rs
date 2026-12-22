@@ -20,6 +20,7 @@ mod explorer;
 mod file_icons;
 mod files;
 mod find_widget;
+mod full_screen;
 mod go_to_file;
 mod go_to_symbol;
 mod goto_line;
