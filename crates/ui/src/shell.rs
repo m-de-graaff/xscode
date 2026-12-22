@@ -317,8 +317,6 @@ impl Shell {
     }
 
     /// Shows a notification. `None` when it has nothing to show.
-    // The app shows its first notifications from Task 8 of P25 on.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn notify(&mut self, notification: Notification, cx: &mut Context<Self>) -> Option<ItemId> {
         self.notifications
             .update(cx, |notifications, cx| notifications.add(notification, cx))

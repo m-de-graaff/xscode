@@ -118,8 +118,6 @@ impl Notifications {
     }
 
     /// Shows a notification: `INotificationService.notify`. `None` when it has nothing to show.
-    // The app shows its first notifications from Task 8 of P25 on.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn add(&mut self, notification: Notification, cx: &mut Context<Self>) -> Option<ItemId> {
         let id = self.model.add(notification);
         self.changed(cx);

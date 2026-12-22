@@ -191,7 +191,7 @@ impl Shell {
             return;
         }
         self.start(window, cx, async move |shell, cx| {
-            save_in(&shell, id, false, Some(encoding), cx).await;
+            save_in(&shell, id, false, Some(encoding), None, cx).await;
         });
     }
 }

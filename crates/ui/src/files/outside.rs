@@ -11,6 +11,7 @@ use std::time::Duration;
 use backend::{ChangeKind, Expected, FileChange, FileError, relative};
 use gpui::{AppContext, AsyncWindowContext, Context, WeakEntity, Window};
 
+use crate::editors::part::DocId;
 use crate::shell::Shell;
 use crate::user_files::edit_between;
 
@@ -100,8 +101,28 @@ async fn check(shell: &WeakEntity<Shell>, path: PathBuf, cx: &mut AsyncWindowCon
     }
 }
 
+/// `workbench.files.action.revertModel`: reads the file again into the editor, unsaved changes
+/// or not.
+pub(super) async fn revert(shell: &WeakEntity<Shell>, id: DocId, cx: &mut AsyncWindowContext) {
+    let path = shell.read_with(cx, |shell, _| shell.doc(id)?.path.clone());
+    if let Ok(Some(path)) = path {
+        read_again(shell, &path, true, cx).await;
+    }
+}
+
 /// Reads the file again into the editor, which has no unsaved changes, as one edit.
 async fn reload(shell: &WeakEntity<Shell>, path: &Path, cx: &mut AsyncWindowContext) {
+    read_again(shell, path, false, cx).await;
+}
+
+/// Reads the file again into the editor as one edit: unless `revert`, only while it has no unsaved
+/// changes.
+async fn read_again(
+    shell: &WeakEntity<Shell>,
+    path: &Path,
+    revert: bool,
+    cx: &mut AsyncWindowContext,
+) {
     let start = shell.read_with(cx, |shell, _| {
         let doc = shell.doc(shell.doc_by_path(path)?)?;
         Some((shell.backend.read(path), doc.encoding))
@@ -118,7 +139,7 @@ async fn reload(shell: &WeakEntity<Shell>, path: &Path, cx: &mut AsyncWindowCont
             return;
         };
         // Typed into meanwhile.
-        if doc.is_dirty(cx) {
+        if !revert && doc.is_dirty(cx) {
             return;
         }
         doc.view.update(cx, |view, cx| {
@@ -140,6 +161,8 @@ async fn reload(shell: &WeakEntity<Shell>, path: &Path, cx: &mut AsyncWindowCont
         doc.on_disk = Expected::Same(content.stat);
         doc.exact = decoded.exact;
         doc.deleted = false;
+        let id = doc.id;
+        shell.close_save_error(id, cx);
         shell.update_title(window, cx);
         cx.notify();
     });

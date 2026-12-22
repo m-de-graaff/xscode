@@ -13,7 +13,7 @@ use gpui::{AsyncWindowContext, Context, WeakEntity, Window, prelude::*};
 use settings::{AutoSave, HotExit};
 use state::{Backup, Backups, EditorsState, Meta, Resource};
 
-use super::{Document, Loaded, ask, name, open, write};
+use super::{Document, Loaded, ask, open, write};
 use crate::editors::part::DocId;
 
 #[cfg(test)]
@@ -60,7 +60,7 @@ impl Document {
     /// `files.autoSaveWorkspaceFilesOnly`, files outside the folder.
     fn can_auto_save(&self, shell: &Shell) -> bool {
         self.exact
-            && self.save_failed.is_none()
+            && !self.save_failed
             && self
                 .path
                 .as_deref()
@@ -411,10 +411,10 @@ async fn save_quietly(shell: &WeakEntity<Shell>, id: DocId, cx: &mut AsyncWindow
         unlock: false,
     };
     if let Some(Err(error)) = write(shell, id, &path, encoding, options, cx).await {
-        let message = format!("Failed to save '{}': {}", name(&path), error.message());
         let _ = shell.update(cx, |shell, cx| {
+            shell.save_failed(id, &path, options, &error, cx);
             if let Some(doc) = shell.doc_mut(id) {
-                doc.save_failed = Some(message);
+                doc.save_failed = true;
             }
             cx.notify();
         });

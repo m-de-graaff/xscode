@@ -145,13 +145,6 @@ impl Shell {
             error: false,
         };
         let mut items = Vec::new();
-        if let Some(failure) = self.active_doc().and_then(|doc| doc.save_failure()) {
-            items.push(StatusItem {
-                command: Some("workbench.action.files.save"),
-                error: true,
-                ..item("status-save-error", Side::Left, failure.to_owned())
-            });
-        }
         if let Some(message) = keymap::status_message(cx) {
             items.push(item("status-message", Side::Left, message.to_owned()));
         }
