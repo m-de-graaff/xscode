@@ -8416,7 +8416,7 @@ index 19876f0..cd857e5 100644
 - [ ] **Step 2: Run them, confirm they fail**
 
 Run: `cargo test -p ui --lib`.
-Expect: FAIL, 8 tests: a dialog shows where a notification should (`user_files`, `explorer::edit`, `search_view::replace`).
+Expect: FAIL, 9 tests: a dialog shows where a notification should (`user_files`, `explorer::edit`, `search_view::replace`).
 
 Commit the tests alone:
 
@@ -10226,7 +10226,7 @@ index 0000000..8dadd73
 - [ ] **Step 2: Run them, confirm they fail**
 
 Run: `cargo test -p ui --lib zen_mode`.
-Expect: FAIL, 6 of 9: Ctrl+K Z does nothing, the palette has no "View: Toggle Zen Mode", and the next window is not in zen mode.
+Expect: does not compile: "method `set_settings` is private". With `set_settings` made `pub(crate)`, as Step 3 makes it: FAIL, 6 of 9: Ctrl+K Z does nothing, the palette has no "View: Toggle Zen Mode", and the next window is not in zen mode.
 
 Commit the tests alone:
 
@@ -10663,7 +10663,7 @@ No commit unless a difference is found. This is the first time the app runs with
 
 - [ ] **Step 1: Build and open both**
 
-Run `cargo build --release -p app`. Open the same folder (this repository) in VS Code 1.150.0 and in `target\release\xscode.exe`, side by side on the laptop screen, with the same window size and no extensions in VS Code (`code --disable-extensions`). Do it by hand: nothing drives the mouse or keyboard.
+Run `cargo build --release -p app`. Open the same folder (this repository) in VS Code 1.150.0 and in `target\release\app.exe`, side by side on the laptop screen, with the same window size and no extensions in VS Code (`code --disable-extensions`). Do it by hand: nothing drives the mouse or keyboard.
 
 - [ ] **Step 2: Go through VS Code's notifications and zen mode in both**
 
@@ -10722,6 +10722,8 @@ The plan was written from its own build, so most of what was learned is already 
 6. **Task 9:** the backend makes missing parent folders, so a create that fails is tested with another program making the file meanwhile; a row in a closed folder cannot be renamed, so the rename test renames `src`. Pasting a folder into itself now shows a notification and asks nothing.
 7. **Task 10:** the fixed-width test needs a 1600 px window (the editor area is 852 px wide in a 1200 px one); a drag that leaves the window is not delivered, so the drag is 200 px; the next window shares the first one's store.
 8. **Task 12:** restarting in a test closes the window (`close_window`) and opens it with `start_again`, both made `pub(crate)` in `editors::tests`. Zen mode turns Do Not Disturb on and off through `Shell::set_do_not_disturb`, which keeps it as VS Code's `setFilter` does, so a window closed in zen mode with silent notifications opens quiet. Leaving full screen while in zen mode leaves zen mode on the next frame (`full_screen_left`, deferred from `render`).
+9. **The review after Task 12** found four differences from VS Code, each fixed with a failing test first: Overwrite, Retry and Save As... of a failed "Save with Encoding" wrote the file in its old encoding; a file closed without saving left its save error behind, with buttons that had no file; a drag of a centered layout's sash went on when the button went up outside the editor area; and with `workbench.notifications.position` at the top right there was no bell, as `workbench.notifications.showInTitleBar` was read and not used: it is in the title bar now, after the layout controls (`notifications.toggleList`).
+10. **The code review of the branch** found thirteen more, and one of its tests a fourteenth, each fixed with a failing test first. Zen mode: Windows makes a window full screen only after it is built, so a restored zen mode toggled it back out, or with `zenMode.restore` off left it full screen (`Shell.opens_full_screen`; tested headless only, so step 9 of Task 13 has to confirm it); and the settings read at the start counted as changes, which turned off centering and Do Not Disturb. Save errors: Revert was offered when Save As failed for another file; Overwrite and Retry wrote the old name after a rename; the error stayed when the window changed folder or a preview was replaced; a Revert that could not read the file said nothing; and Revert put a `.code-search` file's settings into its results. Settings: with `settings.json` in a background tab, a changed setting saved the active file instead. Keyboard: the focused notification was lost after another app or a dropdown of the center, the center did not scroll to it, Accept Notification Primary Action needed a toast, and Escape in a menu closed the center or the toasts behind it.
 
 ## Self-review
 
