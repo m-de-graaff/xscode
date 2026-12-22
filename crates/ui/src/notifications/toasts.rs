@@ -103,6 +103,7 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
     use std::sync::Arc;
+    use std::time::Duration;
 
     use gpui::{
         Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px, size,
@@ -113,6 +114,7 @@ mod tests {
         Action, Actions, ItemId, Notification, ProgressStart, Severity, Source, Text,
     };
     use crate::shell::Shell;
+    use settings::NotificationsPosition;
 
     fn start(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
         cx.update(keymap::install);
@@ -380,5 +382,215 @@ mod tests {
         cx.simulate_click(message.origin + point(px(2.0), px(11.0)), Modifiers::none());
         cx.run_until_parked();
         assert!(cx.debug_bounds("side-bar").is_none());
+    }
+
+    fn wait(cx: &mut VisualTestContext, seconds: f32) {
+        cx.executor()
+            .advance_clock(Duration::from_secs_f32(seconds));
+        cx.run_until_parked();
+    }
+
+    fn shown_toasts(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<ItemId> {
+        let ids: Vec<ItemId> = shell.read_with(cx, |shell, cx| {
+            shell
+                .notifications
+                .read(cx)
+                .model
+                .notifications()
+                .iter()
+                .map(|item| item.id)
+                .collect()
+        });
+        ids.into_iter()
+            .filter(|id| shown(cx, part("toast", *id)))
+            .collect()
+    }
+
+    #[gpui::test]
+    fn a_toast_hides_after_its_severitys_time_and_the_notification_stays(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        let info = notify(&shell, Notification::new(Severity::Info, "Info"), cx);
+        let warning = notify(&shell, Notification::new(Severity::Warning, "Warning"), cx);
+        let error = notify(&shell, Notification::new(Severity::Error, "Error"), cx);
+        wait(cx, 9.9);
+        assert_eq!(shown_toasts(&shell, cx), [error, warning, info]);
+        // Info after 10 s, warnings after 12 s, errors after 15 s.
+        wait(cx, 0.2);
+        assert_eq!(shown_toasts(&shell, cx), [error, warning]);
+        wait(cx, 2.0);
+        assert_eq!(shown_toasts(&shell, cx), [error]);
+        wait(cx, 3.0);
+        assert!(shown_toasts(&shell, cx).is_empty());
+        // The center still has them.
+        assert_eq!(count(&shell, cx), 3);
+        let visible = shell.read_with(cx, |shell, cx| {
+            shell
+                .notifications
+                .read(cx)
+                .model
+                .notifications()
+                .iter()
+                .any(|item| item.visible)
+        });
+        assert!(!visible);
+    }
+
+    #[gpui::test]
+    fn a_toast_under_the_mouse_stays(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        let id = notify(&shell, Notification::new(Severity::Info, "Hello"), cx);
+        let toast = bounds(cx, part("toast", id));
+        cx.simulate_mouse_move(toast.center(), None, Modifiers::none());
+        wait(cx, 25.0);
+        assert!(shown(cx, part("toast", id)));
+        cx.simulate_mouse_move(point(px(10.0), px(300.0)), None, Modifiers::none());
+        // The time starts again from the last time it looked: at 30 s.
+        wait(cx, 4.9);
+        assert!(shown(cx, part("toast", id)));
+        wait(cx, 0.2);
+        assert!(!shown(cx, part("toast", id)));
+    }
+
+    #[gpui::test]
+    fn a_sticky_toast_stays(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        let id = notify(
+            &shell,
+            Notification::new(Severity::Info, "Hello").sticky(),
+            cx,
+        );
+        wait(cx, 60.0);
+        assert!(shown(cx, part("toast", id)));
+    }
+
+    #[gpui::test]
+    fn a_toast_waits_for_the_window_to_be_active(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        let id = notify(&shell, Notification::new(Severity::Info, "Hello"), cx);
+        cx.deactivate_window();
+        wait(cx, 30.0);
+        assert!(shown(cx, part("toast", id)));
+        // Back in the window, it shows its whole time again.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        wait(cx, 9.9);
+        assert!(shown(cx, part("toast", id)));
+        wait(cx, 0.2);
+        assert!(!shown(cx, part("toast", id)));
+    }
+
+    #[gpui::test]
+    fn at_most_three_toasts_show_and_the_next_shows_when_one_closes(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        let mut ids = Vec::new();
+        for index in 0..4 {
+            let message = format!("Message {index}");
+            ids.push(notify(
+                &shell,
+                Notification::new(Severity::Error, message.as_str()),
+                cx,
+            ));
+            wait(cx, 1.0);
+        }
+        // Newest at the top, each 52 px below the one before: 42 px, 1 px borders and 4 px
+        // around each.
+        assert_eq!(shown_toasts(&shell, cx), [ids[3], ids[2], ids[1]]);
+        let top = bounds(cx, part("toast", ids[3]));
+        let next = bounds(cx, part("toast", ids[2]));
+        assert_eq!(next.origin.y - top.origin.y, px(52.0));
+
+        shell.update(cx, |shell, cx| {
+            shell
+                .notifications
+                .update(cx, |notifications, cx| notifications.close(ids[3], cx))
+        });
+        cx.run_until_parked();
+        assert_eq!(shown_toasts(&shell, cx), [ids[2], ids[1], ids[0]]);
+    }
+
+    #[gpui::test]
+    fn many_notifications_at_once_show_three_toasts(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        let ids: Vec<ItemId> = (0..5)
+            .map(|index| {
+                let message = format!("Message {index}");
+                notify(
+                    &shell,
+                    Notification::new(Severity::Error, message.as_str()),
+                    cx,
+                )
+            })
+            .collect();
+        assert_eq!(shown_toasts(&shell, cx), [ids[2], ids[1], ids[0]]);
+        // The two after them never show as toasts, even when one closes.
+        shell.update(cx, |shell, cx| {
+            shell
+                .notifications
+                .update(cx, |notifications, cx| notifications.close(ids[2], cx))
+        });
+        cx.run_until_parked();
+        assert_eq!(shown_toasts(&shell, cx), [ids[1], ids[0]]);
+        assert_eq!(count(&shell, cx), 4);
+        // 800 ms on, they show again.
+        wait(cx, 0.9);
+        let later = notify(&shell, Notification::new(Severity::Error, "Later"), cx);
+        assert_eq!(shown_toasts(&shell, cx), [later, ids[1], ids[0]]);
+    }
+
+    #[gpui::test]
+    fn a_low_window_shows_fewer_toasts(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        cx.simulate_resize(size(px(800.0), px(200.0)));
+        let first = notify(&shell, Notification::new(Severity::Error, "First"), cx);
+        // 200 less the status bar, the title bar and 24 px leaves 132 px: the first toast gets
+        // all of it, the others 0.618 of it, 82 px, which two toasts of 52 px do not fit in.
+        let second = notify(&shell, Notification::new(Severity::Error, "Second"), cx);
+        assert_eq!(shown_toasts(&shell, cx), [second]);
+        cx.simulate_resize(size(px(800.0), px(300.0)));
+        cx.run_until_parked();
+        assert_eq!(shown_toasts(&shell, cx), [second, first]);
+    }
+
+    fn set_position(
+        shell: &Entity<Shell>,
+        position: NotificationsPosition,
+        cx: &mut VisualTestContext,
+    ) {
+        shell.update(cx, |shell, cx| {
+            shell.settings.workbench.notifications_position = position;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn toasts_show_where_the_position_setting_says(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        let id = notify(&shell, Notification::new(Severity::Info, "Hello"), cx);
+
+        set_position(&shell, NotificationsPosition::BottomLeft, cx);
+        let toast = bounds(cx, part("toast", id));
+        assert_eq!(toast.origin, point(px(8.0), px(728.0)));
+
+        // At the top right, 3 px below the 35 px title bar.
+        set_position(&shell, NotificationsPosition::TopRight, cx);
+        let toast = bounds(cx, part("toast", id));
+        assert_eq!(toast.origin, point(px(742.0), px(43.0)));
+    }
+
+    #[gpui::test]
+    fn without_the_status_bar_toasts_show_3_px_from_the_bottom(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        let id = notify(&shell, Notification::new(Severity::Info, "Hello"), cx);
+        shell.update(cx, |shell, cx| {
+            shell.settings.workbench.status_bar_visible = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let toast = bounds(cx, part("toast", id));
+        assert_eq!(
+            toast.origin.y + toast.size.height,
+            px(800.0 - 3.0 - 4.0 - 1.0)
+        );
     }
 }
