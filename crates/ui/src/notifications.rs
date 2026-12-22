@@ -11,11 +11,14 @@ pub mod row;
 pub mod toasts;
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
-use gpui::{Context, EventEmitter, IntoElement, Render, Window};
+use gpui::{Context, EventEmitter, IntoElement, Render, Task, Window};
 use settings::NotificationsPosition;
 
-use crate::notifications::model::{ChangeKind, ItemId, Model, Node, Notification, Priority, Run};
+use crate::notifications::model::{
+    ChangeKind, ItemId, Model, Node, Notification, Priority, Run, Severity,
+};
 use crate::notifications::row::RowLayout;
 
 /// What a notification asks the window to do.
@@ -35,13 +38,36 @@ pub struct Notifications {
     pub position: NotificationsPosition,
     /// The status bar shows: the toasts are above it.
     pub status_bar: bool,
-    /// The notifications shown as toasts, newest first.
+    /// The title bar shows: toasts at the top right are below it.
+    pub title_bar: bool,
+    /// The notifications that have a toast, newest first; those that do not fit are not drawn.
     toasts: Vec<ItemId>,
     /// The toast under the mouse.
     hovered: Option<ItemId>,
     /// How each shown notification was laid out at the last draw.
     layouts: HashMap<ItemId, RowLayout>,
+    /// The window is the active one: toasts wait for it before they start to hide.
+    window_active: bool,
+    /// The timer that hides each toast.
+    purges: HashMap<ItemId, Task<()>>,
+    /// Toasts whose time ran out while the window was not active.
+    waiting: Vec<ItemId>,
+    /// `IntervalCounter`: when the toasts being counted started, and how many there were.
+    added: Option<(Instant, usize)>,
 }
+
+/// `NotificationsToasts.PURGE_TIMEOUT`.
+fn purge_timeout(severity: Severity) -> Duration {
+    match severity {
+        Severity::Info => Duration::from_secs(10),
+        Severity::Warning => Duration::from_secs(12),
+        Severity::Error => Duration::from_secs(15),
+    }
+}
+
+/// `SPAM_PROTECTION`: no more than 3 toasts in 800 ms.
+const SPAM_INTERVAL: Duration = Duration::from_millis(800);
+const SPAM_LIMIT: usize = 3;
 
 impl EventEmitter<NotificationsEvent> for Notifications {}
 
@@ -57,9 +83,14 @@ impl Notifications {
             model: Model::default(),
             position: NotificationsPosition::BottomRight,
             status_bar: true,
+            title_bar: true,
             toasts: Vec::new(),
             hovered: None,
             layouts: HashMap::new(),
+            window_active: true,
+            purges: HashMap::new(),
+            waiting: Vec::new(),
+            added: None,
         }
     }
 
@@ -152,6 +183,85 @@ impl Notifications {
         item.expanded().then(|| format!("Source: {source}"))
     }
 
+    /// The window became active or stopped being: toasts whose time ran out meanwhile start it
+    /// again.
+    pub fn set_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.window_active = active;
+        if active {
+            for id in std::mem::take(&mut self.waiting) {
+                self.arm(id, cx);
+            }
+        }
+    }
+
+    /// `addToast`: a toast for the notification, unless too many came at once.
+    fn add_toast(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        let Some(item) = self.model.get(id) else {
+            return;
+        };
+        if item.priority == Priority::Silent {
+            return;
+        }
+        let now = cx.background_executor().now();
+        let count = match self.added {
+            Some((start, count)) if now.duration_since(start) <= SPAM_INTERVAL => count + 1,
+            _ => {
+                self.added = Some((now, 0));
+                1
+            }
+        };
+        if let Some(added) = &mut self.added {
+            added.1 = count;
+        }
+        if count > SPAM_LIMIT {
+            return;
+        }
+        self.toasts.insert(0, id);
+        self.arm(id, cx);
+    }
+
+    /// `purgeNotification`: hides the toast after its severity's time, unless then it is sticky,
+    /// under the mouse or the window is not active.
+    fn arm(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        let Some(item) = self.model.get(id) else {
+            return;
+        };
+        let timeout = purge_timeout(item.severity);
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(timeout).await;
+            let _ = this.update(cx, |this, cx| this.purge(id, cx));
+        });
+        self.purges.insert(id, task);
+    }
+
+    fn purge(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        let Some(item) = self.model.get(id) else {
+            return;
+        };
+        if !self.window_active {
+            if !self.waiting.contains(&id) {
+                self.waiting.push(id);
+            }
+        } else if item.sticky() || self.hovered == Some(id) {
+            self.arm(id, cx);
+        } else {
+            self.remove_toast(id, cx);
+        }
+    }
+
+    /// `removeToast`: the notification stays, without its toast.
+    fn remove_toast(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        self.toasts.retain(|toast| *toast != id);
+        self.purges.remove(&id);
+        self.waiting.retain(|waiting| *waiting != id);
+        self.layouts.remove(&id);
+        if self.hovered == Some(id) {
+            self.hovered = None;
+        }
+        self.model.update_visibility(id, false);
+        cx.notify();
+    }
+
     fn set_hovered(&mut self, id: ItemId, hovered: bool, cx: &mut Context<Self>) {
         if hovered {
             self.hovered = Some(id);
@@ -165,23 +275,8 @@ impl Notifications {
     fn changed(&mut self, cx: &mut Context<Self>) {
         for change in self.model.take_changes() {
             match change.kind {
-                ChangeKind::Add => {
-                    let silent = self
-                        .model
-                        .get(change.item)
-                        .is_none_or(|item| item.priority == Priority::Silent);
-                    if !silent {
-                        self.toasts.insert(0, change.item);
-                        self.model.update_visibility(change.item, true);
-                    }
-                }
-                ChangeKind::Remove => {
-                    self.toasts.retain(|id| *id != change.item);
-                    self.layouts.remove(&change.item);
-                    if self.hovered == Some(change.item) {
-                        self.hovered = None;
-                    }
-                }
+                ChangeKind::Add => self.add_toast(change.item, cx),
+                ChangeKind::Remove => self.remove_toast(change.item, cx),
                 ChangeKind::Content(_) | ChangeKind::ExpandCollapse => {}
             }
         }

@@ -240,6 +240,18 @@ impl Shell {
             shell.notification_event(event.clone(), window, cx);
         })
         .detach();
+        // Toasts wait for the window to be active before they start to hide.
+        let active = window.is_window_active();
+        notifications.update(cx, |notifications, cx| {
+            notifications.set_window_active(active, cx)
+        });
+        cx.observe_window_activation(window, |shell, window, cx| {
+            let active = window.is_window_active();
+            shell.notifications.update(cx, |notifications, cx| {
+                notifications.set_window_active(active, cx)
+            });
+        })
+        .detach();
         let search_view = cx.new(SearchView::new);
         cx.subscribe_in(&search_view, window, |shell, _, event, window, cx| {
             shell.search_view_event(event.clone(), window, cx);

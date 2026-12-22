@@ -3,14 +3,22 @@
 //! from the window's side and above the status bar, the newest at the top, each with 4 px
 //! around it and at most 450 px wide, with 4 px corners and VS Code's large shadow.
 
-use gpui::{AnyElement, BoxShadow, Context, IntoElement, Window, div, point, prelude::*, px, rgba};
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt, AnyElement, BoxShadow, Context, IntoElement, Window, div, point,
+    prelude::*, px, rgba,
+};
+use settings::NotificationsPosition;
 
 use crate::active_theme;
+use crate::layout::TITLE_BAR_HEIGHT;
 use crate::notifications::Notifications;
 use crate::notifications::row;
 
-/// `NotificationsToasts.MAX_WIDTH`.
+/// `NotificationsToasts.MAX_WIDTH` and `MAX_NOTIFICATIONS`.
 const MAX_WIDTH: f32 = 450.0;
+const MAX_TOASTS: usize = 3;
 /// From the window's side, and from the bottom: `notificationsToasts.css`.
 const INSET: f32 = 3.0;
 const STATUS_BAR_HEIGHT: f32 = 22.0;
@@ -20,8 +28,15 @@ const RADIUS: f32 = 4.0;
 /// `--vscode-shadow-lg`.
 const SHADOW_BLUR: f32 = 12.0;
 const SHADOW: u32 = 0x00000024;
+/// `transition: transform 300ms ease-out, opacity 300ms ease-out`.
+pub const FADE_IN: Duration = Duration::from_millis(300);
 
-/// The toasts, at the bottom right of the window.
+/// CSS's `ease-out`, `cubic-bezier(0, 0, 0.58, 1)`.
+fn ease_out(t: f32) -> f32 {
+    crate::quick_pick::cubic_bezier(0.0, 0.0, 0.58, 1.0)(t)
+}
+
+/// The toasts, where `workbench.notifications.position` puts them.
 pub fn render(
     notifications: &mut Notifications,
     window: &mut Window,
@@ -29,8 +44,23 @@ pub fn render(
 ) -> AnyElement {
     let colors = active_theme::colors(cx);
     let viewport = window.viewport_size();
-    // `computeMaxDimensions`: 8 px from each side at most.
+    // `computeMaxDimensions`: 8 px from each side at most, and the height less the status bar,
+    // the title bar and 12 px above and below.
     let width = MAX_WIDTH.min(viewport.width.as_f32() - 2.0 * 8.0).max(0.0);
+    let mut available = viewport.height.as_f32() - 2.0 * 12.0;
+    if notifications.status_bar {
+        available -= STATUS_BAR_HEIGHT;
+    }
+    if notifications.title_bar {
+        available -= 22.0;
+    }
+    // `layoutContainer`: the first toast may take all of it, the others together 0.618 of it.
+    let mut single = available;
+    let mut multiple = (available * 0.618).round();
+    let border = colors.notification_toast_border;
+    let bordered = border & 0xff != 0;
+    let top_right = notifications.position == NotificationsPosition::TopRight;
+    let mut shown = 0;
     let mut elements = Vec::new();
     for id in notifications.toasts.clone() {
         let Some(item) = notifications.model.get(id) else {
@@ -43,18 +73,36 @@ pub fn render(
             notifications.model.collapse_quietly(id);
         }
         notifications.layouts.insert(id, layout);
+        let Some(height) = notifications
+            .model
+            .get(id)
+            .map(|item| row::height(item, layout))
+        else {
+            continue;
+        };
+        let toast_height = height + if bordered { 2.0 } else { 0.0 };
+        let outer = toast_height + 2.0 * TOAST_MARGIN;
+        single -= outer;
+        multiple -= outer;
+        let fits =
+            shown < MAX_TOASTS && ((shown == 0 && single >= 0.0) || (shown > 0 && multiple >= 0.0));
+        notifications.model.update_visibility(id, fits);
+        if !fits {
+            continue;
+        }
+        shown += 1;
         let Some(item) = notifications.model.get(id) else {
             continue;
         };
-        let height = row::height(item, layout);
         let hovered = notifications.hovered == Some(id);
         let content = row::row(item, layout, hovered, notifications.position, &colors, cx);
-        let border = colors.notification_toast_border;
+        let toast_width = width + if bordered { 2.0 } else { 0.0 };
         let toast = div()
             .id(("notification-toast", id.0))
+            .relative()
             .m(px(TOAST_MARGIN))
             .rounded(px(RADIUS))
-            .when(border & 0xff != 0, |toast| {
+            .when(bordered, |toast| {
                 toast.border_1().border_color(rgba(border))
             })
             .bg(rgba(colors.notifications_bg))
@@ -79,6 +127,20 @@ pub fn render(
                     .overflow_hidden()
                     .rounded(px(RADIUS))
                     .child(content),
+            )
+            // `notification-fade-in`: from its own height below (at the top right, its width to
+            // the right), and transparent.
+            .with_animation(
+                ("notification-fade-in", id.0),
+                Animation::new(FADE_IN).with_easing(ease_out),
+                move |toast, delta| {
+                    let toast = toast.opacity(delta);
+                    if top_right {
+                        toast.left(px(toast_width * (1.0 - delta)))
+                    } else {
+                        toast.top(px(toast_height * (1.0 - delta)))
+                    }
+                },
             );
         elements.push(toast.into_any_element());
     }
@@ -87,15 +149,22 @@ pub fn render(
     } else {
         INSET
     };
-    div()
+    let top = if notifications.title_bar {
+        INSET + TITLE_BAR_HEIGHT
+    } else {
+        INSET
+    };
+    let container = div()
         .debug_selector(|| "notification-toasts".into())
         .absolute()
-        .right(px(INSET))
-        .bottom(px(bottom))
         .flex()
-        .flex_col()
-        .children(elements)
-        .into_any_element()
+        .flex_col();
+    let container = match notifications.position {
+        NotificationsPosition::BottomRight => container.right(px(INSET)).bottom(px(bottom)),
+        NotificationsPosition::BottomLeft => container.left(px(INSET)).bottom(px(bottom)),
+        NotificationsPosition::TopRight => container.right(px(INSET)).top(px(top)),
+    };
+    container.children(elements).into_any_element()
 }
 
 #[cfg(test)]
@@ -109,6 +178,7 @@ mod tests {
         Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px, size,
     };
 
+    use super::FADE_IN;
     use crate::keymap;
     use crate::notifications::model::{
         Action, Actions, ItemId, Notification, ProgressStart, Severity, Source, Text,
@@ -123,10 +193,32 @@ mod tests {
         });
         cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.run_until_parked();
+        // A test's window starts inactive; the app's is active when it opens.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
         (shell, cx)
     }
 
+    /// Adds a notification and waits for its toast to fade in.
     fn notify(
+        shell: &Entity<Shell>,
+        notification: Notification,
+        cx: &mut VisualTestContext,
+    ) -> ItemId {
+        let id = notify_now(shell, notification, cx);
+        cx.executor().advance_clock(FADE_IN);
+        next_frame(cx);
+        id
+    }
+
+    /// Tests have no frames of their own: this delivers the one an animation asked for.
+    fn next_frame(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+
+    /// Adds a notification, and draws its toast as it starts to fade in.
+    fn notify_now(
         shell: &Entity<Shell>,
         notification: Notification,
         cx: &mut VisualTestContext,
@@ -387,7 +479,7 @@ mod tests {
     fn wait(cx: &mut VisualTestContext, seconds: f32) {
         cx.executor()
             .advance_clock(Duration::from_secs_f32(seconds));
-        cx.run_until_parked();
+        next_frame(cx);
     }
 
     fn shown_toasts(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<ItemId> {
@@ -407,11 +499,21 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_toast_slides_up_and_fades_in(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        // It starts its own height lower, 44 px with its borders, and comes up in 300 ms.
+        let id = notify_now(&shell, Notification::new(Severity::Info, "Hello"), cx);
+        assert_eq!(bounds(cx, part("toast", id)).origin.y, px(728.0 + 44.0));
+        wait(cx, 0.3);
+        assert_eq!(bounds(cx, part("toast", id)).origin.y, px(728.0));
+    }
+
+    #[gpui::test]
     fn a_toast_hides_after_its_severitys_time_and_the_notification_stays(cx: &mut TestAppContext) {
         let (shell, cx) = start(cx);
-        let info = notify(&shell, Notification::new(Severity::Info, "Info"), cx);
-        let warning = notify(&shell, Notification::new(Severity::Warning, "Warning"), cx);
-        let error = notify(&shell, Notification::new(Severity::Error, "Error"), cx);
+        let info = notify_now(&shell, Notification::new(Severity::Info, "Info"), cx);
+        let warning = notify_now(&shell, Notification::new(Severity::Warning, "Warning"), cx);
+        let error = notify_now(&shell, Notification::new(Severity::Error, "Error"), cx);
         wait(cx, 9.9);
         assert_eq!(shown_toasts(&shell, cx), [error, warning, info]);
         // Info after 10 s, warnings after 12 s, errors after 15 s.
@@ -441,7 +543,8 @@ mod tests {
         let id = notify(&shell, Notification::new(Severity::Info, "Hello"), cx);
         let toast = bounds(cx, part("toast", id));
         cx.simulate_mouse_move(toast.center(), None, Modifiers::none());
-        wait(cx, 25.0);
+        // 25 s after it showed.
+        wait(cx, 24.7);
         assert!(shown(cx, part("toast", id)));
         cx.simulate_mouse_move(point(px(10.0), px(300.0)), None, Modifiers::none());
         // The time starts again from the last time it looked: at 30 s.
@@ -514,7 +617,7 @@ mod tests {
         let ids: Vec<ItemId> = (0..5)
             .map(|index| {
                 let message = format!("Message {index}");
-                notify(
+                notify_now(
                     &shell,
                     Notification::new(Severity::Error, message.as_str()),
                     cx,
@@ -533,7 +636,7 @@ mod tests {
         assert_eq!(count(&shell, cx), 4);
         // 800 ms on, they show again.
         wait(cx, 0.9);
-        let later = notify(&shell, Notification::new(Severity::Error, "Later"), cx);
+        let later = notify_now(&shell, Notification::new(Severity::Error, "Later"), cx);
         assert_eq!(shown_toasts(&shell, cx), [later, ids[1], ids[0]]);
     }
 
