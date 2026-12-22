@@ -379,7 +379,6 @@ pub(crate) fn edit_between(buffer: &TextBuffer, old: &str, new: &str) -> Edit {
     )
 }
 
-/// Changes one setting in the file, or makes the file with it.
 /// Why a setting was not written.
 enum WriteError {
     /// The file has mistakes: `ERROR_INVALID_CONFIGURATION`.
@@ -387,6 +386,7 @@ enum WriteError {
     File(String),
 }
 
+/// Changes one setting in the file, or makes the file with it.
 fn write_setting(path: &Path, key: &str, value: &Value) -> Result<(), WriteError> {
     let file = |err: io::Error| WriteError::File(err.to_string());
     let text = match fs::read(path) {
