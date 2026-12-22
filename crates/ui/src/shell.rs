@@ -111,6 +111,11 @@ pub struct Shell {
     pub layout: LayoutState,
     /// The window is full screen, as it was at the last frame: `isFullscreen`.
     pub full_screen: bool,
+    /// The window opens full screen: Windows makes it so only after the window is built, so
+    /// until then `is_fullscreen` does not say it.
+    pub opens_full_screen: bool,
+    /// The window has started: until then its settings are not changes to zen mode's.
+    pub(crate) zen_mode_restored: bool,
     /// The panel is in the editor's place.
     pub panel_maximized: bool,
     /// The sash that is dragged.
@@ -284,6 +289,8 @@ impl Shell {
             panel_maximized: !layout.panel_hidden && layout.panel_was_last_maximized,
             layout,
             full_screen: false,
+            opens_full_screen: false,
+            zen_mode_restored: false,
             sash_drag: None,
             sash_hover: None,
             sash_hover_task: None,

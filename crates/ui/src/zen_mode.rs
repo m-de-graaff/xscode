@@ -45,6 +45,8 @@ impl Shell {
             self.layout.zen_mode_active = !self.settings.zen_mode.restore;
             self.toggle_zen(true, window, cx);
         }
+        self.opens_full_screen = false;
+        self.zen_mode_restored = true;
     }
 
     /// `toggleZenMode`. `restoring` keeps what was kept when it began.
@@ -56,9 +58,10 @@ impl Shell {
             let search = self.search_view.focus_handle(cx);
             explorer.contains_focused(window, cx) || search.contains_focused(window, cx)
         };
+        let full_screen = window.is_fullscreen() || self.opens_full_screen;
         let toggle_full_screen;
         if self.layout.zen_mode_active {
-            toggle_full_screen = !window.is_fullscreen() && config.full_screen;
+            toggle_full_screen = !full_screen && config.full_screen;
             if !restoring {
                 let quiet = self.notifications.read(cx).do_not_disturb();
                 let info = &mut self.layout.zen_mode_exit_info;
@@ -92,7 +95,7 @@ impl Shell {
             if info.handle_notifications_do_not_disturb_mode {
                 self.set_do_not_disturb(false, cx);
             }
-            toggle_full_screen = info.transitioned_to_full_screen && window.is_fullscreen();
+            toggle_full_screen = info.transitioned_to_full_screen && full_screen;
         }
         self.apply_editor_options(cx);
         self.save_layout();
@@ -136,7 +139,7 @@ impl Shell {
 
     /// Zen mode's settings changed while in it: what is not drawn from them afresh follows them.
     pub(crate) fn zen_settings_changed(&mut self, before: ZenModeOptions, cx: &mut Context<Self>) {
-        if !self.in_zen_mode() {
+        if !self.in_zen_mode() || !self.zen_mode_restored {
             return;
         }
         let config = self.settings.zen_mode;
@@ -372,6 +375,82 @@ mod tests {
         let (next, cx) = start_again(cx, &setup);
         assert!(!in_zen_mode(&next, cx));
         assert!(shown(cx, "side-bar") && shown(cx, "panel") && shown(cx, "status-bar"));
+    }
+
+    /// The next window as Windows opens it: full screen, but not yet when it is built.
+    fn start_full_screen<'a>(
+        cx: &'a mut TestAppContext,
+        setup: &Setup,
+    ) -> (Entity<Shell>, &'a mut VisualTestContext) {
+        cx.update(|_| {});
+        let user = setup.user.path().to_owned();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let store = std::rc::Rc::new(state::StateStore::open(&user).unwrap());
+            let backend = std::sync::Arc::new(backend::LocalBackend);
+            let mut shell = Shell::new(backend, Some(store), window, cx);
+            shell.opens_full_screen = true;
+            shell.use_files_in(&user, window, cx);
+            shell.start_up(None, None, window, cx);
+            shell
+        });
+        cx.run_until_parked();
+        (shell, cx)
+    }
+
+    fn user_settings(setup: &Setup, text: &str) {
+        let user = setup.user.path().join("User");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(user.join("settings.json"), text).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_window_that_opens_full_screen_is_not_toggled_out_of_it(cx: &mut TestAppContext) {
+        let setup = setup();
+        {
+            let (shell, cx) = window(cx, &setup);
+            run(&shell, "workbench.action.toggleZenMode", cx);
+            close_window(&shell, cx);
+        }
+        let (next, cx) = start_full_screen(cx, &setup);
+        assert!(in_zen_mode(&next, cx));
+        // No toggle: the one that opens the window full screen is the only one.
+        assert!(!full_screen(cx));
+    }
+
+    #[gpui::test]
+    fn without_restore_a_window_that_opens_full_screen_leaves_it(cx: &mut TestAppContext) {
+        let setup = setup();
+        user_settings(&setup, r#"{ "zenMode.restore": false }"#);
+        {
+            let (shell, cx) = window(cx, &setup);
+            run(&shell, "workbench.action.toggleZenMode", cx);
+            close_window(&shell, cx);
+        }
+        let (next, cx) = start_full_screen(cx, &setup);
+        assert!(!in_zen_mode(&next, cx));
+        // One toggle, which undoes the one that opens the window full screen.
+        assert!(full_screen(cx));
+    }
+
+    #[gpui::test]
+    fn the_next_window_keeps_what_the_user_turned_on(cx: &mut TestAppContext) {
+        let setup = setup();
+        user_settings(
+            &setup,
+            r#"{ "zenMode.centerLayout": false, "zenMode.silentNotifications": false }"#,
+        );
+        {
+            let (shell, cx) = window(cx, &setup);
+            run(&shell, "workbench.action.toggleCenteredLayout", cx);
+            run(&shell, "workbench.action.toggleZenMode", cx);
+            run(&shell, "notifications.toggleDoNotDisturbMode", cx);
+            assert!(centered(&shell, cx) && quiet(&shell, cx));
+            close_window(&shell, cx);
+        }
+        let (next, cx) = start_again(cx, &setup);
+        assert!(in_zen_mode(&next, cx));
+        assert!(centered(&next, cx), "centered");
+        assert!(quiet(&next, cx), "quiet");
     }
 
     #[test]
