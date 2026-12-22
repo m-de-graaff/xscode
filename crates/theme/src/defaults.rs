@@ -653,6 +653,16 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         [Hex(0x53595d80), Hex(0x2677cb2e), Unset, Hex(0x0f4a8580)],
     ),
     (
+        "editorGroup.border",
+        [
+            Hex(0x444444ff),
+            Hex(0xe7e7e7ff),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    ("editorPane.background", [Ref("editor.background"); 4]),
+    (
         "tab.inactiveModifiedBorder",
         [
             Transparent("tab.activeModifiedBorder", 0.5),

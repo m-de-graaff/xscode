@@ -391,6 +391,9 @@ pub struct Colors {
     pub activity_item_active_bg: u32,
     /// A sash under the mouse.
     pub sash_hover: u32,
+    /// The margins of the centered layout, and the lines beside the editors.
+    pub editor_pane_bg: u32,
+    pub editor_group_border: u32,
     pub side_bar_bg: u32,
     pub side_bar_border: u32,
     pub panel_bg: u32,
@@ -603,6 +606,8 @@ impl Colors {
             activity_item_active_border: opaque(ICON_ACTIVE),
             activity_item_active_bg: 0,
             sash_hover: opaque(BORDER_FOCUS),
+            editor_pane_bg: opaque(EDITOR_BG),
+            editor_group_border: opaque(BORDER_DEFAULT),
             side_bar_bg: opaque(SIDE_BAR_BG),
             side_bar_border: opaque(BORDER),
             panel_bg: opaque(PANEL_BG),
@@ -786,6 +791,8 @@ impl Colors {
             activity_item_active_border: color("activityBar.activeBorder"),
             activity_item_active_bg: color("activityBar.activeBackground"),
             sash_hover: color("sash.hoverBorder"),
+            editor_pane_bg: color("editorPane.background"),
+            editor_group_border: color("editorGroup.border"),
             side_bar_bg: color("sideBar.background"),
             side_bar_border: color("sideBar.border"),
             panel_bg: color("panel.background"),

@@ -881,6 +881,12 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::Always,
     },
     PaletteCommand {
+        id: "workbench.action.toggleCenteredLayout",
+        category: Some("View"),
+        title: "Toggle Centered Layout",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
         id: "workbench.action.positionPanelLeft",
         category: Some("View"),
         title: "Move Panel Left",

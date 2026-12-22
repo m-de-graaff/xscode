@@ -419,6 +419,9 @@ impl Shell {
         if self.editors.history.can_go_forward() {
             context.add("canNavigateForward");
         }
+        if self.layout.editor_centered {
+            context.add("isCenteredLayout");
+        }
         let notifications = self.notifications.read(cx);
         if notifications.center_visible {
             context.add("notificationCenterVisible");

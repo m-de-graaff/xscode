@@ -39,8 +39,11 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        if self.editors.grid.size() != (width, height) {
-            self.editors.grid.layout(width, height);
+        // Centered, the groups have the middle of the area.
+        let split = self.editors_centered().then(|| self.centered_split(width));
+        let (left, grid_width) = split.map_or((0.0, width), |split| (split.left, split.center));
+        if self.editors.grid.size() != (grid_width, height) {
+            self.editors.grid.layout(grid_width, height);
         }
         let visible: Vec<GroupId> = self
             .editors
@@ -79,6 +82,10 @@ impl Shell {
                 )
             })
             .collect();
+        let centered = match split {
+            Some(split) => self.render_centered(split, colors, cx),
+            None => Vec::new(),
+        };
         let hover = colors.sash_hover;
         let sashes: Vec<AnyElement> = self
             .editors
@@ -145,6 +152,7 @@ impl Shell {
                 shell.items_dropped(dragged, window, cx);
             }))
             .on_mouse_move(cx.listener(|shell, event: &MouseMoveEvent, _, cx| {
+                shell.centered_drag_moved(event, cx);
                 let Some(drag) = &shell.editors.sash_drag else {
                     return;
                 };
@@ -161,10 +169,22 @@ impl Shell {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|shell, _, _, _| shell.editors.sash_drag = None),
+                cx.listener(|shell, _, _, _| {
+                    shell.editors.sash_drag = None;
+                    shell.centered_drag_ended();
+                }),
             )
-            .children(groups)
-            .children(sashes)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(left))
+                    .top_0()
+                    .w(px(grid_width))
+                    .h_full()
+                    .children(groups)
+                    .children(sashes),
+            )
+            .children(centered)
     }
 
     /// A group: its tabs above its active editor.

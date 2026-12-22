@@ -53,6 +53,8 @@ pub struct EditorPart {
     options: ModelOptions,
     /// A sash between groups being dragged.
     pub sash_drag: Option<super::area::GroupSashDrag>,
+    /// A sash of the centered layout being dragged.
+    pub centered_drag: Option<super::centered::CenteredDrag>,
     /// Where a tab dragged over tabs would go.
     pub tab_drop: Option<super::dnd::TabDrop>,
     /// Where something dragged over an editor would go.
@@ -73,6 +75,7 @@ impl EditorPart {
             next_group: 1,
             options,
             sash_drag: None,
+            centered_drag: None,
             tab_drop: None,
             editor_drop: None,
             menu_editor: None,

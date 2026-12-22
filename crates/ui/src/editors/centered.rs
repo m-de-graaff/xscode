@@ -4,6 +4,269 @@
 //! `workbench.editor.centeredLayoutFixedWidth` leave the editors 900 px; a sash beside each moves
 //! both margins, or with Alt only its own.
 
+use gpui::{
+    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, Window, div,
+    prelude::*, px, rgba,
+};
+use state::CenteredViewState;
+
+use crate::colors::Colors;
+use crate::shell::Shell;
+
+/// `createEmptyView`'s `minimumSize`.
+pub const MARGIN_MIN: f32 = 60.0;
+/// How wide a sash is to the mouse.
+const SASH_SIZE: f32 = 4.0;
+
+/// The widths of the left margin, the editors and the right margin.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Split {
+    pub left: f32,
+    pub center: f32,
+    pub right: f32,
+}
+
+impl Split {
+    /// `resizeSplitViews`, with the least sizes `SplitView` keeps: 60 px for a margin, the
+    /// groups' least width for the editors, which the margins give up first.
+    pub fn new(width: f32, state: &CenteredViewState, fixed: bool, center_min: f32) -> Self {
+        let (left, right) = if fixed {
+            let center = width.min(state.target_width);
+            let margin = (width - center) / 2.0;
+            (margin.floor(), margin.ceil())
+        } else {
+            (
+                state.left_margin_ratio * width,
+                state.right_margin_ratio * width,
+            )
+        };
+        let (mut left, mut right) = (left.max(MARGIN_MIN), right.max(MARGIN_MIN));
+        let short = center_min - (width - left - right);
+        if short > 0.0 {
+            let from_left = (short / 2.0).min(left - MARGIN_MIN);
+            let from_right = (short - from_left).min(right - MARGIN_MIN);
+            let from_left = (short - from_right).min(left - MARGIN_MIN);
+            left -= from_left;
+            right -= from_right;
+        }
+        Split {
+            left,
+            center: (width - left - right).max(0.0),
+            right,
+        }
+    }
+
+    /// `onSashChange` with `inverseAltBehavior`: without Alt a sash moves both margins, the
+    /// editors staying in the middle; with Alt only its own.
+    pub fn dragged(self, sash: usize, delta: f32, alt: bool, center_min: f32) -> Self {
+        let Split {
+            left,
+            center,
+            right,
+        } = self;
+        let clamp = |delta: f32, low: f32, high: f32| {
+            if low > high {
+                0.0
+            } else {
+                delta.clamp(low, high)
+            }
+        };
+        match (sash, alt) {
+            (0, false) => {
+                let low = (MARGIN_MIN - left).max(MARGIN_MIN - right);
+                let d = clamp(delta, low, (center - center_min) / 2.0);
+                Split {
+                    left: left + d,
+                    center: center - 2.0 * d,
+                    right: right + d,
+                }
+            }
+            (_, false) => {
+                let high = (left - MARGIN_MIN).min(right - MARGIN_MIN);
+                let d = clamp(delta, -(center - center_min) / 2.0, high);
+                Split {
+                    left: left - d,
+                    center: center + 2.0 * d,
+                    right: right - d,
+                }
+            }
+            (0, true) => {
+                let d = clamp(delta, MARGIN_MIN - left, center - center_min);
+                Split {
+                    left: left + d,
+                    center: center - d,
+                    right,
+                }
+            }
+            (_, true) => {
+                let d = clamp(delta, center_min - center, right - MARGIN_MIN);
+                Split {
+                    left,
+                    center: center + d,
+                    right: right - d,
+                }
+            }
+        }
+    }
+
+    /// `updateState`.
+    fn state(self) -> CenteredViewState {
+        let width = self.left + self.center + self.right;
+        CenteredViewState {
+            target_width: self.center,
+            left_margin_ratio: self.left / width,
+            right_margin_ratio: self.right / width,
+        }
+    }
+}
+
+/// A sash of the centered layout being dragged: the split when the drag began, and where the
+/// mouse was then.
+#[derive(Debug, Clone, Copy)]
+pub struct CenteredDrag {
+    sash: usize,
+    start: f32,
+    split: Split,
+}
+
+impl Shell {
+    /// `workbench.action.toggleCenteredLayout`: kept, and the keyboard goes to the editors.
+    pub fn toggle_centered_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.layout.editor_centered = !self.layout.editor_centered;
+        self.save_layout();
+        self.focus_editor(window, cx);
+        cx.notify();
+    }
+
+    /// The editors are centered: wanted, unless `workbench.editor.centeredLayoutAutoResize`
+    /// turns it off for groups side by side that are not maximized.
+    pub(crate) fn editors_centered(&self) -> bool {
+        let grid = &self.editors.grid;
+        let columns = grid.has_more_than_one_column() && grid.maximized().is_none();
+        self.layout.editor_centered
+            && !(self.settings.editors.centered_layout_auto_resize && columns)
+    }
+
+    fn centered_state(&self) -> CenteredViewState {
+        self.layout.centered_view.unwrap_or_default()
+    }
+
+    /// The margins and the editors across an editor area this wide.
+    pub(crate) fn centered_split(&self, width: f32) -> Split {
+        let fixed = self.settings.editors.centered_layout_fixed_width;
+        let center_min = self.editors.grid.minimum_width();
+        Split::new(width, &self.centered_state(), fixed, center_min)
+    }
+
+    /// Keeps the sizes, none while they are VS Code's (`isDefault`).
+    fn set_centered_state(&mut self, state: CenteredViewState) {
+        let default = CenteredViewState::default();
+        let is_default = if self.settings.editors.centered_layout_fixed_width {
+            state.target_width == default.target_width
+        } else {
+            state.left_margin_ratio == default.left_margin_ratio
+                && state.right_margin_ratio == default.right_margin_ratio
+        };
+        self.layout.centered_view = (!is_default).then_some(state);
+        self.save_layout();
+    }
+
+    /// A move of the mouse while a sash of the centered layout is dragged.
+    pub(crate) fn centered_drag_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = self.editors.centered_drag else {
+            return;
+        };
+        let center_min = self.editors.grid.minimum_width();
+        let delta = f32::from(event.position.x) - drag.start;
+        let split = drag
+            .split
+            .dragged(drag.sash, delta, event.modifiers.alt, center_min);
+        // `onDidSashChange` keeps the state as the sash moves.
+        self.layout.centered_view = Some(split.state());
+        cx.notify();
+    }
+
+    /// The drag ended: the sizes are kept.
+    pub(crate) fn centered_drag_ended(&mut self) {
+        if self.editors.centered_drag.take().is_some()
+            && let Some(state) = self.layout.centered_view
+        {
+            self.set_centered_state(state);
+        }
+    }
+
+    /// The margins, the lines beside the editors, and the sashes on them.
+    pub(crate) fn render_centered(
+        &mut self,
+        split: Split,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let margin = |name: &'static str, left: f32, width: f32| {
+            div()
+                .debug_selector(move || name.to_owned())
+                .absolute()
+                .left(px(left))
+                .top_0()
+                .w(px(width))
+                .h_full()
+                .bg(rgba(colors.editor_pane_bg))
+                .into_any_element()
+        };
+        // `separator-border`: a line on the left of each view but the first.
+        let line = |left: f32| {
+            div()
+                .absolute()
+                .left(px(left))
+                .top_0()
+                .w(px(1.0))
+                .h_full()
+                .bg(rgba(colors.editor_group_border))
+                .into_any_element()
+        };
+        let right_edge = split.left + split.center;
+        let mut elements = vec![
+            margin("editor-centered-margin-left", 0.0, split.left),
+            margin("editor-centered-margin-right", right_edge, split.right),
+            line(split.left),
+            line(right_edge),
+        ];
+        let hover = colors.sash_hover;
+        for (sash, at) in [(0, split.left), (1, right_edge)] {
+            let sash_div = div()
+                .id(("editor-centered-sash", sash))
+                .debug_selector(move || format!("editor-centered-sash-{sash}"))
+                .absolute()
+                .left(px(at - SASH_SIZE / 2.0))
+                .top_0()
+                .w(px(SASH_SIZE))
+                .h_full()
+                .cursor(CursorStyle::ResizeLeftRight)
+                .hover(move |style| style.bg(rgba(hover)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |shell, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        // `onDidSashReset`: VS Code's sizes again.
+                        if event.click_count == 2 {
+                            shell.editors.centered_drag = None;
+                            shell.set_centered_state(CenteredViewState::default());
+                            cx.notify();
+                            return;
+                        }
+                        shell.editors.centered_drag = Some(CenteredDrag {
+                            sash,
+                            start: event.position.x.into(),
+                            split,
+                        });
+                    }),
+                );
+            elements.push(sash_div.into_any_element());
+        }
+        elements
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

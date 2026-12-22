@@ -869,6 +869,23 @@ impl Grid {
         self.root.orientation
     }
 
+    /// Groups side by side: `hasMoreThanOneColumn` of `centerMainEditorLayout`, from
+    /// `getLayout`.
+    pub fn has_more_than_one_column(&self) -> bool {
+        match self.root.orientation {
+            Orientation::Horizontal => self.root.items.len() > 1,
+            Orientation::Vertical => self.root.items.iter().any(|item| match &item.node {
+                Node::Branch(branch) => branch.items.len() > 1,
+                Node::Leaf(_) => false,
+            }),
+        }
+    }
+
+    /// The least width the groups can have.
+    pub fn minimum_width(&self) -> f32 {
+        Node::Branch(self.root.clone()).minimum(Orientation::Horizontal, self.ctx())
+    }
+
     /// Turns every row into a column and back: `toggleEditorGroupLayout` (gridview.ts
     /// `set orientation`).
     pub fn set_orientation(&mut self, orientation: Orientation) {
