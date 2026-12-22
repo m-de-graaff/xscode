@@ -176,7 +176,12 @@ impl Shell {
         }
     }
 
-    fn set_settings(&mut self, settings: Settings, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_settings(
+        &mut self,
+        settings: Settings,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         // Extensions are next to the user's files, as in a VS Code profile folder.
         let extensions = self
             .user_files
@@ -191,8 +196,9 @@ impl Shell {
         for error in errors.into_iter().filter_map(Result::err) {
             self.notify(notifications::error(error), cx);
         }
+        let options = crate::zen_mode::editor_options(&settings, self.in_zen_mode());
         for view in self.documents.iter().flat_map(Document::views) {
-            let options = settings.editor.clone();
+            let options = options.clone();
             view.update(cx, |view, cx| view.set_options(options, cx));
         }
         self.editors
@@ -205,7 +211,9 @@ impl Shell {
         // Turning auto-save on saves what is unsaved, as in VS Code.
         let auto_save_on = self.settings.files.auto_save == AutoSave::Off
             && settings.files.auto_save != AutoSave::Off;
+        let zen_before = self.settings.zen_mode;
         self.settings = settings;
+        self.zen_settings_changed(zen_before, cx);
         self.index_files(cx);
         self.refresh_untitled_names(cx);
         if auto_save_on {

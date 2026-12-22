@@ -4,6 +4,164 @@
 //! and the line numbers; it can go full screen, center the editors and keep notifications quiet.
 //! What it turned on it turns off again, from what it kept when it began.
 
+use editor::{EditorOptions, LineNumbers};
+use gpui::{Context, Focusable, Window};
+use settings::{EditorPartOptions, Settings, ZenModeOptions};
+
+use crate::files::Document;
+use crate::shell::Shell;
+
+/// The editor's options as the settings give them, without line numbers in zen mode with
+/// `zenMode.hideLineNumbers`.
+pub fn editor_options(settings: &Settings, zen_mode: bool) -> EditorOptions {
+    let mut options = settings.editor.clone();
+    if zen_mode && settings.zen_mode.hide_line_numbers {
+        options.line_numbers = LineNumbers::Off;
+    }
+    options
+}
+
+impl Shell {
+    pub(crate) fn in_zen_mode(&self) -> bool {
+        self.layout.zen_mode_active
+    }
+
+    /// `workbench.action.toggleZenMode`.
+    pub fn toggle_zen_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_zen(false, window, cx);
+    }
+
+    /// `workbench.action.exitZenMode`: Escape twice.
+    pub fn exit_zen_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_zen_mode() {
+            self.toggle_zen(false, window, cx);
+        }
+    }
+
+    /// `restoreParts`: a window that was closed in zen mode comes back in it with
+    /// `zenMode.restore`, and otherwise leaves it as it starts.
+    pub(crate) fn restore_zen_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_zen_mode() {
+            self.layout.zen_mode_active = !self.settings.zen_mode.restore;
+            self.toggle_zen(true, window, cx);
+        }
+    }
+
+    /// `toggleZenMode`. `restoring` keeps what was kept when it began.
+    fn toggle_zen(&mut self, restoring: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let config = self.settings.zen_mode;
+        self.layout.zen_mode_active = !self.layout.zen_mode_active;
+        let side_bar_focused = {
+            let explorer = self.explorer.focus_handle(cx);
+            let search = self.search_view.focus_handle(cx);
+            explorer.contains_focused(window, cx) || search.contains_focused(window, cx)
+        };
+        let toggle_full_screen;
+        if self.layout.zen_mode_active {
+            toggle_full_screen = !window.is_fullscreen() && config.full_screen;
+            if !restoring {
+                let quiet = self.notifications.read(cx).do_not_disturb();
+                let info = &mut self.layout.zen_mode_exit_info;
+                info.transitioned_to_full_screen = toggle_full_screen;
+                info.transitioned_to_centered_editor_layout =
+                    !self.layout.editor_centered && config.center_layout;
+                info.handle_notifications_do_not_disturb_mode = !quiet;
+                info.was_visible.side_bar = !self.layout.side_bar_hidden;
+                info.was_visible.panel = !self.layout.panel_hidden;
+            }
+            self.hide_panel(cx);
+            self.layout.side_bar_hidden = true;
+            let info = self.layout.zen_mode_exit_info;
+            if config.silent_notifications && info.handle_notifications_do_not_disturb_mode {
+                self.set_do_not_disturb(true, cx);
+            }
+            if config.center_layout {
+                self.layout.editor_centered = true;
+            }
+        } else {
+            let info = self.layout.zen_mode_exit_info;
+            if info.was_visible.panel {
+                self.show_panel(cx);
+            }
+            if info.was_visible.side_bar {
+                self.layout.side_bar_hidden = false;
+            }
+            if info.transitioned_to_centered_editor_layout {
+                self.layout.editor_centered = false;
+            }
+            if info.handle_notifications_do_not_disturb_mode {
+                self.set_do_not_disturb(false, cx);
+            }
+            toggle_full_screen = info.transitioned_to_full_screen && window.is_fullscreen();
+        }
+        self.apply_editor_options(cx);
+        self.save_layout();
+        if toggle_full_screen {
+            window.toggle_fullscreen();
+        }
+        // The keyboard stays where it was if that still shows, and otherwise goes to the editor.
+        if side_bar_focused && self.layout.side_bar_hidden {
+            self.focus_editor(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The editors take the options again, as zen mode or its settings changed.
+    fn apply_editor_options(&mut self, cx: &mut Context<Self>) {
+        let options = editor_options(&self.settings, self.in_zen_mode());
+        for view in self.documents.iter().flat_map(Document::views) {
+            let options = options.clone();
+            view.update(cx, |view, cx| view.set_options(options, cx));
+        }
+    }
+
+    /// The tab bar's options: `zenMode.showTabs` in zen mode.
+    pub(crate) fn tab_options(&self) -> EditorPartOptions {
+        let mut options = self.settings.editors;
+        if self.in_zen_mode() {
+            options.show_tabs = self.settings.zen_mode.show_tabs;
+        }
+        options
+    }
+
+    /// The activity bar shows, unless zen mode hides it.
+    pub(crate) fn zen_hides_activity_bar(&self) -> bool {
+        self.in_zen_mode() && self.settings.zen_mode.hide_activity_bar
+    }
+
+    /// The status bar shows, unless zen mode hides it.
+    pub(crate) fn zen_hides_status_bar(&self) -> bool {
+        self.in_zen_mode() && self.settings.zen_mode.hide_status_bar
+    }
+
+    /// Zen mode's settings changed while in it: what is not drawn from them afresh follows them.
+    pub(crate) fn zen_settings_changed(&mut self, before: ZenModeOptions, cx: &mut Context<Self>) {
+        if !self.in_zen_mode() {
+            return;
+        }
+        let config = self.settings.zen_mode;
+        if config.center_layout != before.center_layout {
+            self.layout.editor_centered = config.center_layout;
+            self.save_layout();
+        }
+        let info = self.layout.zen_mode_exit_info;
+        if config.silent_notifications != before.silent_notifications
+            && info.handle_notifications_do_not_disturb_mode
+        {
+            self.set_do_not_disturb(config.silent_notifications, cx);
+        }
+    }
+
+    /// The window left full screen: zen mode, which went full screen, ends with it.
+    pub(crate) fn full_screen_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_zen_mode() && self.layout.zen_mode_exit_info.transitioned_to_full_screen {
+            cx.defer_in(window, |shell, window, cx| {
+                shell.toggle_zen_mode(window, cx)
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use editor::LineNumbers;

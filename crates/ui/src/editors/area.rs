@@ -241,10 +241,11 @@ impl Shell {
                 })
             })
             .collect();
+        let tab_options = self.tab_options();
         let bar = tab_bar::TabBar {
             group,
             tabs,
-            options: &self.settings.editors,
+            options: &tab_options,
             hover: self.tab_hover,
             scroll: &state.scroll,
             drop: self

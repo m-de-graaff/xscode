@@ -2,6 +2,8 @@
 // commands that exist here, in VS Code's order: a later line wins. Taken from its "Open Default
 // Keyboard Shortcuts (JSON)". A phase that adds a command adds its line.
 [
+    // Weight `EditorContrib - 1000`: before every other line.
+    { "key": "escape escape", "command": "workbench.action.exitZenMode", "when": "inZenMode" },
     // Not in VS Code's list: there a hidden text box handles Enter.
     { "key": "enter", "command": "type", "when": "textInputFocus && !editorReadonly", "args": { "text": "\n" } },
     { "key": "shift+enter", "command": "type", "when": "textInputFocus && !editorReadonly", "args": { "text": "\n" } },
@@ -195,6 +197,7 @@
     { "key": "ctrl+,", "command": "workbench.action.openSettings" },
     { "key": "ctrl+b", "command": "workbench.action.toggleSidebarVisibility" },
     { "key": "f11", "command": "workbench.action.toggleFullScreen" },
+    { "key": "ctrl+k z", "command": "workbench.action.toggleZenMode" },
     { "key": "ctrl+shift+e", "command": "workbench.view.explorer" },
     { "key": "ctrl+shift+f", "command": "workbench.action.findInFiles" },
     { "key": "ctrl+shift+h", "command": "workbench.action.replaceInFiles" },

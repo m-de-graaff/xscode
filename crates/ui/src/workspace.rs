@@ -96,6 +96,7 @@ impl Shell {
             self.remember_recent_file(file);
         }
         self.open_or_restore(file, kept, window, cx);
+        self.restore_zen_mode(window, cx);
     }
 
     /// Makes `folder` the workspace, or none, now: what was kept of the folder before is saved,

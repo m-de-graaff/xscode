@@ -82,7 +82,7 @@ impl Shell {
                 count == 1,
             ),
         ];
-        if self.settings.editors.show_tabs == settings::ShowTabs::Multiple {
+        if self.tab_options().show_tabs == settings::ShowTabs::Multiple {
             let right = item(
                 "Close to the Right",
                 "workbench.action.closeEditorsToTheRight",

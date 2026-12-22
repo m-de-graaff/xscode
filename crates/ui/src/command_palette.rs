@@ -893,6 +893,12 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::Always,
     },
     PaletteCommand {
+        id: "workbench.action.toggleZenMode",
+        category: Some("View"),
+        title: "Toggle Zen Mode",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
         id: "workbench.action.positionPanelLeft",
         category: Some("View"),
         title: "Move Panel Left",

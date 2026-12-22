@@ -53,6 +53,11 @@ impl Shell {
     /// `notifications.toggleDoNotDisturbMode`, kept for every window.
     pub fn toggle_do_not_disturb(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let on = !self.notifications.read(cx).do_not_disturb();
+        self.set_do_not_disturb(on, cx);
+    }
+
+    /// `setFilter`, kept for every window.
+    pub(crate) fn set_do_not_disturb(&mut self, on: bool, cx: &mut Context<Self>) {
         self.notifications.update(cx, |notifications, cx| {
             notifications.set_do_not_disturb(on, cx)
         });

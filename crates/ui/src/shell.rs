@@ -374,8 +374,9 @@ impl Shell {
             width,
             height,
             // Above or below the side bar is not ported: no bar.
-            activity_bar: workbench.activity_bar_location == ActivityBarLocation::Default,
-            status_bar: workbench.status_bar_visible,
+            activity_bar: workbench.activity_bar_location == ActivityBarLocation::Default
+                && !self.zen_hides_activity_bar(),
+            status_bar: workbench.status_bar_visible && !self.zen_hides_status_bar(),
             side_bar: (!self.layout.side_bar_hidden).then(|| {
                 self.layout
                     .side_bar_width
@@ -428,6 +429,9 @@ impl Shell {
         if self.full_screen {
             context.add("isFullscreen");
         }
+        if self.in_zen_mode() {
+            context.add("inZenMode");
+        }
         let notifications = self.notifications.read(cx);
         if notifications.center_visible {
             context.add("notificationCenterVisible");
@@ -441,7 +445,11 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let was_full_screen = self.full_screen;
         self.full_screen = window.is_fullscreen();
+        if was_full_screen && !self.full_screen {
+            self.full_screen_left(window, cx);
+        }
         let viewport = window.viewport_size();
         let parts = self
             .layout_input(viewport.width.as_f32(), viewport.height.as_f32())

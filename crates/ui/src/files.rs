@@ -527,7 +527,8 @@ impl Shell {
     ) -> Document {
         let language = path.as_deref().and_then(Language::for_path);
         let language_id = language_id(path.as_deref(), &loaded.buffer);
-        let editor = Editor::new(loaded.buffer, self.settings.editor.clone());
+        let options = crate::zen_mode::editor_options(&self.settings, self.in_zen_mode());
+        let editor = Editor::new(loaded.buffer, options);
         let (view, subscriptions) = self.new_view(id, editor, language, window, cx);
         let version = view.read(cx).editor.alternative_version();
         Document {

@@ -837,6 +837,14 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::toggle_full_screen),
     ),
     (
+        "workbench.action.toggleZenMode",
+        Command::Window(Shell::toggle_zen_mode),
+    ),
+    (
+        "workbench.action.exitZenMode",
+        Command::Window(Shell::exit_zen_mode),
+    ),
+    (
         "workbench.action.positionPanelLeft",
         Command::Window(Shell::position_panel_left),
     ),
