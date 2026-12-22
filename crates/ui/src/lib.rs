@@ -26,6 +26,7 @@ mod goto_line;
 mod icons;
 mod keymap;
 mod layout;
+mod notifications;
 mod open_recent;
 mod panel;
 mod parts;
