@@ -918,7 +918,7 @@ async fn save_in(
             }
             error @ SaveError::File(_) => {
                 let _ = shell.update(cx, |shell, cx| {
-                    shell.save_failed(id, &path, options, &error, cx)
+                    shell.save_failed(id, &path, encoding, options, &error, cx)
                 });
                 return false;
             }
@@ -928,11 +928,13 @@ async fn save_in(
 
 impl Shell {
     /// `TextFileSaveErrorHandler.onSaveError`: an error notification, one for each file, with
-    /// VS Code's message and buttons. `options` are those of the write that failed.
+    /// VS Code's message and buttons. `encoding` and `options` are those of the write that failed,
+    /// and the buttons save in that encoding: the document takes it only once it is written.
     fn save_failed(
         &mut self,
         id: DocId,
         path: &Path,
+        encoding: Encoding,
         options: WriteOptions,
         error: &SaveError,
         cx: &mut Context<Self>,
@@ -944,7 +946,7 @@ impl Shell {
             move |shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>| {
                 let again = Some((target.clone(), options));
                 shell.start(window, cx, async move |shell, cx| {
-                    save_in(&shell, id, false, None, again, cx).await;
+                    save_in(&shell, id, false, Some(encoding), again, cx).await;
                 });
             }
         };
@@ -954,7 +956,7 @@ impl Shell {
                 "Save As...",
                 move |shell, window, cx| {
                     shell.start(window, cx, async move |shell, cx| {
-                        save(&shell, id, true, cx).await;
+                        save_in(&shell, id, true, Some(encoding), None, cx).await;
                     });
                 },
             )

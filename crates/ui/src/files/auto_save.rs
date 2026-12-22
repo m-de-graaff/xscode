@@ -412,7 +412,7 @@ async fn save_quietly(shell: &WeakEntity<Shell>, id: DocId, cx: &mut AsyncWindow
     };
     if let Some(Err(error)) = write(shell, id, &path, encoding, options, cx).await {
         let _ = shell.update(cx, |shell, cx| {
-            shell.save_failed(id, &path, options, &error, cx);
+            shell.save_failed(id, &path, encoding, options, &error, cx);
             if let Some(doc) = shell.doc_mut(id) {
                 doc.save_failed = true;
             }
