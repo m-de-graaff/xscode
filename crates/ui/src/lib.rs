@@ -50,6 +50,7 @@ mod window_icon;
 mod window_state;
 mod workbench_layout;
 mod workspace;
+mod zen_mode;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
