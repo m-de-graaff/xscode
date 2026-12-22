@@ -136,7 +136,9 @@ impl Notifications {
         } else {
             0
         };
-        let icon = if in_progress > 0 || self.new_count > 0 {
+        let icon = if self.do_not_disturb() {
+            icons::BELL_OFF
+        } else if in_progress > 0 || self.new_count > 0 {
             icons::BELL_DOT
         } else {
             icons::BELL
@@ -151,7 +153,11 @@ impl Notifications {
             side,
             text: "Notifications".to_owned(),
             icon: Some(icon),
-            tooltip: Some(self.bell_tooltip(in_progress)),
+            tooltip: Some(if self.do_not_disturb() {
+                "Do Not Disturb Mode is Enabled".to_owned()
+            } else {
+                self.bell_tooltip(in_progress)
+            }),
             command: Some(command),
             error: false,
         })
@@ -369,6 +375,20 @@ pub fn render(
                             cx.listener(|notifications, _, _, cx| notifications.clear_all(cx)),
                         )
                     }),
+                )
+                .child(
+                    header_action(
+                        "notification-center-do-not-disturb",
+                        icons::BELL_OFF,
+                        true,
+                        &colors,
+                    )
+                    .on_click(cx.listener(
+                        |notifications, event: &gpui::ClickEvent, _, cx| {
+                            let menu = notifications.do_not_disturb_menu();
+                            cx.emit(NotificationsEvent::Menu(menu, event.position()));
+                        },
+                    )),
                 )
                 .child(
                     header_action(

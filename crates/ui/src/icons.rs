@@ -179,3 +179,7 @@ pub const BELL_DOT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 
 /// Lucide's `arrow-left-right`, for VS Code's `arrow-swap`.
 pub const ARROW_LEFT_RIGHT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg>"##;
+
+/// Lucide's `bell-off`, for VS Code's `bell-slash` and `bell-slash-dot`: Lucide has no crossed
+/// out bell with a dot.
+pub const BELL_OFF: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742"/><path d="m2 2 20 20"/><path d="M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05"/></svg>"##;

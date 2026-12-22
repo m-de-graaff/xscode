@@ -941,6 +941,12 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::Always,
     },
     PaletteCommand {
+        id: "notifications.toggleDoNotDisturbMode",
+        category: Some("Notifications"),
+        title: "Toggle Do Not Disturb Mode",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
         id: "notifications.focusToasts",
         category: Some("Notifications"),
         title: "Focus Notification Toast",

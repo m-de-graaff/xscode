@@ -240,6 +240,14 @@ impl Shell {
             shell.notification_event(event.clone(), window, cx);
         })
         .detach();
+        // Do Not Disturb is the app's, for every window.
+        let do_not_disturb = store
+            .as_ref()
+            .and_then(|store| store.load_do_not_disturb().ok())
+            .unwrap_or(false);
+        notifications.update(cx, |notifications, cx| {
+            notifications.set_do_not_disturb(do_not_disturb, cx)
+        });
         // A notification is focused only while the center or a toast has the keyboard.
         let notification_focus = notifications.read(cx).focus.clone();
         cx.on_blur(&notification_focus, window, |shell, _, cx| {

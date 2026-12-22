@@ -7,7 +7,7 @@
 pub mod center;
 pub mod do_not_disturb;
 pub mod keyboard;
-// Priorities and filters are used from Task 7 of P25 on.
+// Not every priority is used yet: those of VS Code's extensions.
 #[allow(dead_code)]
 pub mod model;
 pub mod row;

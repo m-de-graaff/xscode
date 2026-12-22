@@ -870,6 +870,10 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::clear_all_notifications),
     ),
     (
+        "notifications.toggleDoNotDisturbMode",
+        Command::Window(Shell::toggle_do_not_disturb),
+    ),
+    (
         "notifications.focusToasts",
         Command::Window(Shell::focus_toasts),
     ),

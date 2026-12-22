@@ -4,6 +4,66 @@
 //! toasts and the center, the bell is crossed out, and the app keeps it for every window
 //! (`notifications.doNotDisturbMode`).
 
+use gpui::{Context, Window};
+
+use crate::context_menu::{MenuEntry, MenuItem, entries};
+use crate::notifications::Notifications;
+use crate::notifications::model::{Filter, Filters};
+use crate::shell::Shell;
+
+impl Notifications {
+    /// The global filter is `ERROR`.
+    pub fn do_not_disturb(&self) -> bool {
+        self.model.filters().global == Filter::Error
+    }
+
+    /// `setFilter`: on, the toasts and the center hide (`onDidChangeFilter`), and new
+    /// notifications that are no errors come without a toast.
+    pub fn set_do_not_disturb(&mut self, on: bool, cx: &mut Context<Self>) {
+        let filters = Filters {
+            global: if on { Filter::Error } else { Filter::Off },
+            ..self.model.filters().clone()
+        };
+        self.model.set_filters(filters);
+        if on {
+            self.hide_toasts(cx);
+            self.hide_center(cx);
+        }
+        cx.notify();
+    }
+
+    /// The center's Configure Do Not Disturb dropdown, without sources: they have none here.
+    pub fn do_not_disturb_menu(&self) -> Vec<MenuEntry> {
+        let label = if self.do_not_disturb() {
+            "Disable Do Not Disturb Mode"
+        } else {
+            "Enable Do Not Disturb Mode"
+        };
+        entries(vec![vec![MenuItem {
+            label: label.into(),
+            command: "notifications.toggleDoNotDisturbMode",
+            keys: None,
+            enabled: true,
+            checked: false,
+        }]])
+    }
+}
+
+impl Shell {
+    /// `notifications.toggleDoNotDisturbMode`, kept for every window.
+    pub fn toggle_do_not_disturb(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let on = !self.notifications.read(cx).do_not_disturb();
+        self.notifications.update(cx, |notifications, cx| {
+            notifications.set_do_not_disturb(on, cx)
+        });
+        if let Some(store) = &self.store
+            && let Err(error) = store.save_do_not_disturb(on)
+        {
+            eprintln!("could not keep Do Not Disturb: {error}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
