@@ -613,6 +613,39 @@ mod tests {
     }
 
     #[gpui::test]
+    fn at_the_top_right_the_bell_is_in_the_title_bar(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        let bell = || "title-bar-notifications".to_owned();
+        assert!(!shown(cx, bell()));
+        let set = |cx: &mut VisualTestContext, position, show| {
+            shell.update(cx, |shell, cx| {
+                shell.settings.workbench.notifications_position = position;
+                shell.settings.workbench.notifications_show_in_title_bar = show;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        set(cx, NotificationsPosition::TopRight, true);
+        // After the layout controls.
+        let at = bounds(cx, bell());
+        let panel = bounds(cx, "layout-toggle-panel".into());
+        assert!(at.origin.x > panel.origin.x);
+        // `notifications.toggleList`.
+        cx.simulate_click(at.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(shown(cx, "notification-center".into()));
+        let at = bounds(cx, bell());
+        cx.simulate_click(at.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(!shown(cx, "notification-center".into()));
+
+        set(cx, NotificationsPosition::TopRight, false);
+        assert!(!shown(cx, bell()));
+        set(cx, NotificationsPosition::BottomRight, true);
+        assert!(!shown(cx, bell()));
+    }
+
+    #[gpui::test]
     fn the_bell_is_the_last_item_and_shows_the_center(cx: &mut TestAppContext) {
         let (shell, cx) = start(cx);
         let items = shell.read_with(cx, |shell, cx| shell.status_items(cx));

@@ -168,7 +168,8 @@ pub fn title_bar(
         })
 }
 
-/// A layout control: Toggle Primary Side Bar or Toggle Panel, its icon `icon`.
+/// A control before the caption buttons: Toggle Primary Side Bar, Toggle Panel or the
+/// notifications' bell, its icon `icon`.
 pub fn layout_control(
     name: &'static str,
     icon: &'static str,

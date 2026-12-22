@@ -9,7 +9,9 @@ use gpui::{
     App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Task, Window, div,
     prelude::*, rgba,
 };
-use settings::{ActivityBarLocation, PanelLocation, Settings, SideBarLocation};
+use settings::{
+    ActivityBarLocation, NotificationsPosition, PanelLocation, Settings, SideBarLocation,
+};
 use state::{
     Backups, CommandHistory, EditorHistory, LayoutState, PanelPosition, RecentlyOpened,
     SideBarView, StateStore,
@@ -471,12 +473,24 @@ impl Render for Shell {
         } else {
             icons::PANEL_BOTTOM_OFF
         };
-        let controls = vec![
+        let mut controls = vec![
             title_bar::layout_control("layout-toggle-side-bar", side_bar_icon, &colors, window)
                 .on_click(cx.listener(|shell, _, window, cx| shell.toggle_side_bar(window, cx))),
             title_bar::layout_control("layout-toggle-panel", panel_icon, &colors, window)
                 .on_click(cx.listener(|shell, _, window, cx| shell.toggle_panel(window, cx))),
         ];
+        // The bell of notifications at the top right (`notificationsCommands.ts`).
+        let workbench = &self.settings.workbench;
+        if workbench.notifications_position == NotificationsPosition::TopRight
+            && workbench.notifications_show_in_title_bar
+        {
+            controls.push(
+                title_bar::layout_control("title-bar-notifications", icons::BELL, &colors, window)
+                    .on_click(
+                        cx.listener(|shell, _, window, cx| shell.toggle_notifications(window, cx)),
+                    ),
+            );
+        }
         let title_bar = title_bar::title_bar(self.title.clone(), controls, &colors, window);
         let side_bar_shown = parts.side_bar.is_some();
         let view = self.layout.side_bar_view;
