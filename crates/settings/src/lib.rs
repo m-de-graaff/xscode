@@ -11,6 +11,7 @@ mod search;
 mod values;
 mod when;
 mod workbench;
+mod zen_mode;
 
 pub use chord::{Chord, parse_chords};
 pub use editors::{

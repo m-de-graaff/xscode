@@ -281,6 +281,18 @@ mod tests {
     }
 
     #[test]
+    fn do_not_disturb_is_off_until_turned_on_and_survives_reopening() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = StateStore::open(tmp.path()).unwrap();
+        assert!(!store.load_do_not_disturb().unwrap());
+        store.save_do_not_disturb(true).unwrap();
+        let store = StateStore::open(tmp.path()).unwrap();
+        assert!(store.load_do_not_disturb().unwrap());
+        // VS Code's key, `notifications.doNotDisturbMode`, with its value.
+        assert_eq!(store.get(DO_NOT_DISTURB).unwrap().unwrap(), b"true");
+    }
+
+    #[test]
     fn an_unreadable_value_reads_as_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let store = StateStore::open(tmp.path()).unwrap();

@@ -75,6 +75,22 @@ mod tests {
             panel_height: Some(200.0),
             panel_width: Some(400.0),
             panel_was_last_maximized: true,
+            zen_mode_active: true,
+            zen_mode_exit_info: ZenModeExitInfo {
+                transitioned_to_full_screen: true,
+                transitioned_to_centered_editor_layout: true,
+                handle_notifications_do_not_disturb_mode: true,
+                was_visible: ZenModeWasVisible {
+                    side_bar: true,
+                    panel: false,
+                },
+            },
+            editor_centered: true,
+            centered_view: Some(CenteredViewState {
+                target_width: 1000.0,
+                left_margin_ratio: 0.25,
+                right_margin_ratio: 0.2,
+            }),
         };
         let json = serde_json::to_string(&state).unwrap();
         assert!(json.contains(r#""panel_position":"right""#), "{json}");
@@ -92,5 +108,22 @@ mod tests {
                 ..LayoutState::default()
             }
         );
+    }
+
+    #[test]
+    fn a_new_window_is_not_in_zen_mode_nor_centered() {
+        let state = LayoutState::default();
+        assert!(!state.zen_mode_active && !state.editor_centered);
+        assert_eq!(state.zen_mode_exit_info, ZenModeExitInfo::default());
+        assert_eq!(state.centered_view, None);
+    }
+
+    #[test]
+    fn the_centered_view_starts_as_vs_codes() {
+        // `centeredViewLayout.ts` `defaultState`.
+        let state = CenteredViewState::default();
+        assert_eq!(state.target_width, 900.0);
+        assert_eq!(state.left_margin_ratio, 0.1909);
+        assert_eq!(state.right_margin_ratio, 0.1909);
     }
 }

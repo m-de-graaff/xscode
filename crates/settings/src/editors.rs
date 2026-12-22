@@ -287,6 +287,27 @@ mod tests {
     }
 
     #[test]
+    fn the_centered_layout_resizes_with_groups_and_not_to_a_fixed_width_by_default() {
+        let editors = EditorPartOptions::default();
+        assert!(editors.centered_layout_auto_resize);
+        assert!(!editors.centered_layout_fixed_width);
+        let text = r#"{
+            "workbench.editor.centeredLayoutAutoResize": false,
+            "workbench.editor.centeredLayoutFixedWidth": true
+        }"#;
+        let editors = Settings::parse(text).unwrap().editors;
+        assert!(!editors.centered_layout_auto_resize);
+        assert!(editors.centered_layout_fixed_width);
+        let wrong = r#"{ "workbench.editor.centeredLayoutAutoResize": "no" }"#;
+        assert!(
+            Settings::parse(wrong)
+                .unwrap()
+                .editors
+                .centered_layout_auto_resize
+        );
+    }
+
+    #[test]
     fn every_editor_part_setting_is_read() {
         let text = r#"{
             "workbench.editor.showTabs": "single",
