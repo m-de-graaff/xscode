@@ -3,3 +3,4 @@
 //! does.
 
 pub mod model;
+pub mod toasts;
