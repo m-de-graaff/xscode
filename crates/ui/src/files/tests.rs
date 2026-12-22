@@ -270,6 +270,23 @@ fn the_notification_closes_when_the_file_is_saved(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_notification_closes_when_the_file_is_closed_without_saving(cx: &mut TestAppContext) {
+    let (_dir, path, shell, cx) = open(cx, Some(b"one"));
+    read_only(&path, true);
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert_eq!(listed(&shell, cx).len(), 1);
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Don't Save");
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.active_doc().is_none()));
+    // Its buttons would have no file to act on.
+    assert_eq!(listed(&shell, cx), []);
+}
+
+#[gpui::test]
 fn a_character_the_encoding_lacks_is_never_replaced(cx: &mut TestAppContext) {
     let (_dir, path, _, cx) = open(cx, Some(b"caf\xE9 cr\xE8me"));
     cx.simulate_input("\u{20AC}");

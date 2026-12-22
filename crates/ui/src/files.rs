@@ -1039,8 +1039,8 @@ impl Shell {
         }
     }
 
-    /// The file was saved or reverted: its save error goes, with its notification.
-    fn close_save_error(&mut self, id: DocId, cx: &mut Context<Self>) {
+    /// The file was saved, reverted or closed: its save error goes, with its notification.
+    pub(crate) fn close_save_error(&mut self, id: DocId, cx: &mut Context<Self>) {
         let Some(doc) = self.doc_mut(id) else {
             return;
         };

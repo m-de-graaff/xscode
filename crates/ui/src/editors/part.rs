@@ -731,6 +731,7 @@ impl Shell {
         }
         if self.doc(id).is_some() {
             self.throw_away_backup(id, cx);
+            self.close_save_error(id, cx);
             self.documents.retain(|doc| doc.id != id);
         }
     }
@@ -760,6 +761,7 @@ impl Shell {
             self.drop_view(id, group);
         } else if self.doc(id).is_some() {
             self.throw_away_backup(id, cx);
+            self.close_save_error(id, cx);
             self.documents.retain(|doc| doc.id != id);
         }
         let empty = self
