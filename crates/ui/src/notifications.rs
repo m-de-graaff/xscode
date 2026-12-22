@@ -6,6 +6,7 @@
 
 // Priorities, stickiness and filters are used from Tasks 4 and 7 of P25 on.
 pub mod center;
+pub mod keyboard;
 #[allow(dead_code)]
 pub mod model;
 pub mod row;
