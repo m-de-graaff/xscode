@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, AsyncWindowContext, Context, EventEmitter, FocusHandle, IntoElement, Pixels, Point,
-    Render, Task, Window, div, prelude::*,
+    Render, ScrollHandle, Task, Window, div, prelude::*,
 };
 use settings::NotificationsPosition;
 
@@ -74,6 +74,10 @@ pub struct Notifications {
     pub focus: FocusHandle,
     /// The focused notification of the center or of the toasts, while they have the keyboard.
     focused_id: Option<ItemId>,
+    /// The one that was focused when the keyboard went elsewhere, for when it comes back.
+    last_focused: Option<ItemId>,
+    /// How far the center's list is scrolled.
+    list_scroll: ScrollHandle,
     /// The toasts drawn at the last draw, newest first.
     shown_toasts: Vec<ItemId>,
     /// The notifications added while the center did not show, less those closed meanwhile: the
@@ -121,6 +125,8 @@ impl Notifications {
         Self {
             focus: cx.focus_handle(),
             focused_id: None,
+            last_focused: None,
+            list_scroll: ScrollHandle::new(),
             shown_toasts: Vec::new(),
             model: Model::default(),
             position: NotificationsPosition::BottomRight,

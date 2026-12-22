@@ -27,8 +27,38 @@ impl Notifications {
 
     /// The keyboard went elsewhere.
     pub fn forget_focus(&mut self, cx: &mut Context<Self>) {
-        self.focused_id = None;
+        if let Some(id) = self.focused_id.take() {
+            self.last_focused = Some(id);
+        }
         cx.notify();
+    }
+
+    /// The keyboard came back, as from a menu or the command palette: to the notification that
+    /// had it, or else to the first.
+    pub fn regain_focus(&mut self, cx: &mut Context<Self>) {
+        if self.focused_id.is_some() {
+            return;
+        }
+        let ids = self.focusable();
+        self.focused_id = self
+            .last_focused
+            .take()
+            .filter(|id| ids.contains(id))
+            .or_else(|| ids.first().copied());
+        cx.notify();
+    }
+
+    /// What the keyboard moves among: the rows of the center, or the toasts that show.
+    fn focusable(&self) -> Vec<ItemId> {
+        if self.center_visible {
+            self.model
+                .notifications()
+                .iter()
+                .map(|item| item.id)
+                .collect()
+        } else {
+            self.shown_toasts.clone()
+        }
     }
 
     /// `notificationToastsVisible`.
@@ -68,8 +98,21 @@ impl Notifications {
                 })
         };
         self.focused_id = next;
+        self.show_focused_row();
         if next.is_none() {
             cx.emit(NotificationsEvent::FocusEditor);
+        }
+    }
+
+    /// Scrolls the center to its focused row, as VS Code's list does (`reveal`).
+    fn show_focused_row(&self) {
+        let rows = self.model.notifications();
+        if self.center_visible
+            && let Some(at) = rows
+                .iter()
+                .position(|item| Some(item.id) == self.focused_id)
+        {
+            self.list_scroll.scroll_to_item(at);
         }
     }
 
@@ -80,6 +123,7 @@ impl Notifications {
         }
         if !self.center_visible {
             self.focused_id = None;
+            self.last_focused = None;
             cx.emit(NotificationsEvent::FocusEditor);
         }
     }
@@ -92,15 +136,7 @@ impl Notifications {
     /// Moves the focus among the shown toasts, or in the center among its rows: `by` rows, or to
     /// the first or the last.
     fn move_focus(&mut self, to: Move, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let ids: Vec<ItemId> = if self.center_visible {
-            self.model
-                .notifications()
-                .iter()
-                .map(|item| item.id)
-                .collect()
-        } else {
-            self.shown_toasts.clone()
-        };
+        let ids = self.focusable();
         let Some(last) = ids.len().checked_sub(1) else {
             return false;
         };
@@ -115,6 +151,7 @@ impl Notifications {
             (Move::Next | Move::Previous, None) => 0,
         };
         self.focus_on(ids[target], window, cx);
+        self.show_focused_row();
         true
     }
 
@@ -164,6 +201,22 @@ impl Shell {
         update: impl FnOnce(&mut Notifications, &mut Context<Notifications>) -> R,
     ) -> R {
         self.notifications.update(cx, update)
+    }
+
+    /// The keyboard goes back to the center after one of its dropdowns, or to the editor when the
+    /// center is gone.
+    pub(crate) fn focus_notification_center(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let notifications = self.notifications.read(cx);
+        if notifications.center_visible {
+            let focus = notifications.focus.clone();
+            window.focus(&focus, cx);
+        } else {
+            self.focus_active_editor(window, cx);
+        }
     }
 
     /// `notifications.focusToasts`: the newest toast.
@@ -247,10 +300,12 @@ impl Shell {
     }
 
     /// `notification.acceptPrimaryAction`: the first button of the focused notification, or of
-    /// the newest toast.
+    /// the newest.
     pub fn accept_notification_primary_action(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.with_notifications(cx, |n, cx| {
-            let id = n.current().or_else(|| n.shown_toasts.first().copied());
+            let id = n
+                .current()
+                .or_else(|| n.model.notifications().first().map(|item| item.id));
             if let Some(id) = id {
                 n.run_button(id, 0, cx);
             }
@@ -384,6 +439,119 @@ mod tests {
         assert!(!center_visible(&shell, cx));
         assert_eq!(focused(&shell, cx), None);
         assert_eq!(count(&shell, cx), 2);
+    }
+
+    #[gpui::test]
+    fn the_focused_notification_is_the_same_after_another_app(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        let older = notify(&shell, "Older", cx);
+        notify(&shell, "Newer", cx);
+        keys(cx, "ctrl-k ctrl-shift-n");
+        keys(cx, "down");
+        cx.deactivate_window();
+        cx.run_until_parked();
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert_eq!(focused(&shell, cx), Some(older));
+        keys(cx, "delete");
+        assert_eq!(count(&shell, cx), 1);
+    }
+
+    #[gpui::test]
+    fn a_dropdown_of_the_center_gives_the_keyboard_back(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show_text("", window, cx)));
+        cx.run_until_parked();
+        let older = notify(&shell, "Older", cx);
+        notify(&shell, "Newer", cx);
+        keys(cx, "ctrl-k ctrl-shift-n");
+        keys(cx, "down");
+        let open_menu = |cx: &mut VisualTestContext| {
+            let at = cx
+                .debug_bounds("notification-center-do-not-disturb")
+                .unwrap()
+                .center();
+            cx.simulate_click(at, Modifiers::none());
+            cx.run_until_parked();
+            assert!(shell.read_with(cx, |shell, _| shell.context_menu.is_some()));
+        };
+        open_menu(cx);
+        keys(cx, "escape");
+        assert!(center_visible(&shell, cx));
+        assert_eq!(focused(&shell, cx), Some(older));
+        // Do Not Disturb hides the center: the editor has the keyboard.
+        open_menu(cx);
+        keys(cx, "down enter");
+        assert!(!center_visible(&shell, cx));
+        cx.simulate_input("typed");
+        let text = shell.read_with(cx, |shell, cx| {
+            let doc = shell.active_doc().unwrap();
+            doc.view.read(cx).editor.buffer().text()
+        });
+        assert_eq!(text, "typed");
+    }
+
+    #[gpui::test]
+    fn escape_closes_a_menu_before_the_toasts(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        notify(&shell, "Error", cx);
+        let entries = shell.read_with(cx, |shell, cx| {
+            shell.notifications.read(cx).do_not_disturb_menu()
+        });
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                let at = gpui::point(px(300.0), px(300.0));
+                let owner = crate::workspace::MenuOwner::Editors;
+                shell.show_context_menu(entries, at, owner, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        keys(cx, "escape");
+        assert!(shell.read_with(cx, |shell, _| shell.context_menu.is_none()));
+        assert_eq!(contexts(&shell, cx), (false, true));
+        keys(cx, "escape");
+        assert_eq!(contexts(&shell, cx), (false, false));
+    }
+
+    #[gpui::test]
+    fn the_center_scrolls_to_the_focused_notification(cx: &mut TestAppContext) {
+        let (shell, cx) = start(cx);
+        let oldest = notify(&shell, "0", cx);
+        for n in 1..15 {
+            notify(&shell, &n.to_string(), cx);
+        }
+        keys(cx, "ctrl-k ctrl-shift-n");
+        let inside = |id: ItemId, cx: &mut VisualTestContext| {
+            let name = format!("notification-row-{}", id.0);
+            let row = cx.debug_bounds(Box::leak(name.into_boxed_str())).unwrap();
+            let center = cx.debug_bounds("notification-center").unwrap();
+            row.origin.y >= center.origin.y && row.bottom() <= center.bottom()
+        };
+        assert!(!inside(oldest, cx));
+        keys(cx, "end");
+        assert_eq!(focused(&shell, cx), Some(oldest));
+        assert!(inside(oldest, cx));
+    }
+
+    #[gpui::test]
+    fn accept_primary_action_takes_the_newest_notification_without_a_toast(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::notifications::model::{Action, Actions};
+        let (shell, cx) = start(cx);
+        let action = Action::new("quiet", "Quiet", |shell, _, cx| {
+            shell.set_do_not_disturb(true, cx)
+        });
+        let notification = Notification::new(Severity::Error, "Failed")
+            .with_actions(Actions::primary(vec![action]));
+        shell.update(cx, |shell, cx| shell.notify(notification, cx));
+        cx.run_until_parked();
+        run(&shell, "notifications.hideToasts", cx);
+        run(&shell, "notification.acceptPrimaryAction", cx);
+        assert!(shell.read_with(cx, |shell, cx| {
+            shell.notifications.read(cx).do_not_disturb()
+        }));
+        assert_eq!(count(&shell, cx), 0);
     }
 
     #[gpui::test]

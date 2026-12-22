@@ -316,7 +316,8 @@ pub enum MenuOwner {
     /// A tab, or the actions beside the tabs: the items work on the editor or the group the
     /// menu was opened on (`editors.menu_editor`), and the editor has the keyboard after them.
     Editors,
-    /// A dropdown of the notification center: its items run in the window.
+    /// A dropdown of the notification center, which has the keyboard after it: its items run in
+    /// the window.
     Notifications,
 }
 
@@ -358,9 +359,14 @@ impl Shell {
                     }
                 }
                 (MenuOwner::Notifications, MenuEvent::Picked(command)) => {
+                    shell.focus_notification_center(window, cx);
                     shell.run(command, window, cx);
                 }
-                (MenuOwner::Notifications, MenuEvent::Dismissed { .. }) => {}
+                (MenuOwner::Notifications, MenuEvent::Dismissed { refocus }) => {
+                    if *refocus {
+                        shell.focus_notification_center(window, cx);
+                    }
+                }
             }
             shell.editors.menu_editor = None;
             explorer.update(cx, |explorer, _| explorer.menu_closed());

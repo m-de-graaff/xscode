@@ -259,9 +259,18 @@ impl Shell {
         });
         // A notification is focused only while the center or a toast has the keyboard.
         let notification_focus = notifications.read(cx).focus.clone();
-        cx.on_blur(&notification_focus, window, |shell, _, cx| {
+        cx.on_blur(&notification_focus, window, |shell, window, cx| {
             shell.notifications.update(cx, |notifications, cx| {
-                notifications.forget_focus(cx);
+                // The window stopped being active: the keyboard comes back here with it.
+                if !notifications.focus.is_focused(window) {
+                    notifications.forget_focus(cx);
+                }
+            });
+        })
+        .detach();
+        cx.on_focus(&notification_focus, window, |shell, _, cx| {
+            shell.notifications.update(cx, |notifications, cx| {
+                notifications.regain_focus(cx);
             });
         })
         .detach();
@@ -273,7 +282,11 @@ impl Shell {
         cx.observe_window_activation(window, |shell, window, cx| {
             let active = window.is_window_active();
             shell.notifications.update(cx, |notifications, cx| {
-                notifications.set_window_active(active, cx)
+                notifications.set_window_active(active, cx);
+                // The keyboard went elsewhere meanwhile, which `on_blur` does not tell.
+                if active && !notifications.focus.is_focused(window) {
+                    notifications.forget_focus(cx);
+                }
             });
         })
         .detach();
@@ -437,6 +450,10 @@ impl Shell {
         }
         if self.full_screen {
             context.add("isFullscreen");
+        }
+        // A context menu has the keyboard: Escape closes it, and not what is behind it.
+        if self.context_menu.is_some() {
+            return context;
         }
         if self.in_zen_mode() {
             context.add("inZenMode");

@@ -51,6 +51,7 @@ impl Notifications {
         self.new_count = 0;
         // `focusFirst`.
         self.focused_id = self.model.notifications().first().map(|item| item.id);
+        self.list_scroll.scroll_to_item(0);
         let ids: Vec<_> = self
             .model
             .notifications()
@@ -71,6 +72,7 @@ impl Notifications {
         self.new_count = 0;
         self.hovered = None;
         self.focused_id = None;
+        self.last_focused = None;
         cx.emit(NotificationsEvent::FocusEditor);
         let ids: Vec<_> = self
             .model
@@ -464,6 +466,7 @@ pub fn render(
                 .flex_none()
                 .max_h(px(max_height))
                 .overflow_y_scroll()
+                .track_scroll(&notifications.list_scroll)
                 .flex()
                 .flex_col()
                 .children(rows),
