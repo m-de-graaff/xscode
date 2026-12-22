@@ -1,3 +1,4 @@
+use crate::notifications::testing::{listed, press};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -145,17 +146,18 @@ fn after_a_failed_auto_save_only_a_save_that_was_asked_for_saves(cx: &mut TestAp
     let (shell, cx) = window(cx, dir.path(), Some(path.clone()), files);
     cx.simulate_input("x");
     wait(cx, Duration::from_secs(2));
-    // No question: it failed quietly.
+    // No question: a notification.
     assert!(!cx.has_pending_prompt());
+    assert_eq!(listed(&shell, cx).len(), 1);
     shows(&shell, cx, &format!("{DIRTY}a.txt"), "xone");
     cx.simulate_input("y");
     wait(cx, Duration::from_secs(2));
     assert!(!cx.has_pending_prompt());
     assert_eq!(fs::read(&path).unwrap(), b"one");
-    // A save that was asked for asks, and can make the file writable.
+    // A save that was asked for can make the file writable.
     cx.simulate_keystrokes("ctrl-s");
-    cx.simulate_prompt_answer("Overwrite");
     cx.run_until_parked();
+    press(&shell, "Overwrite", cx);
     assert_eq!(fs::read(&path).unwrap(), b"xyone");
     // And then it saves itself again.
     cx.simulate_input("z");
@@ -318,9 +320,8 @@ fn a_file_changed_since_its_backup_asks_before_it_is_overwritten(cx: &mut TestAp
     shows(&shell, cx, &format!("{DIRTY}a.txt"), "xone");
     cx.simulate_keystrokes("ctrl-s");
     cx.run_until_parked();
-    assert!(cx.has_pending_prompt());
-    cx.simulate_prompt_answer("Overwrite");
-    cx.run_until_parked();
+    assert_eq!(fs::read(&path).unwrap(), b"theirs");
+    press(&shell, "Overwrite", cx);
     assert_eq!(fs::read(&path).unwrap(), b"xone");
 }
 
@@ -429,7 +430,7 @@ fn a_backup_that_fails_keeps_the_window_unless_told_otherwise(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn a_failed_auto_save_stays_in_the_status_bar_until_a_save_works(cx: &mut TestAppContext) {
+fn a_failed_auto_save_is_a_notification_until_a_save_works(cx: &mut TestAppContext) {
     let dir = tempdir().unwrap();
     let path = file(&dir, b"one");
     let files = FileOptions {
@@ -444,18 +445,21 @@ fn a_failed_auto_save_stays_in_the_status_bar_until_a_save_works(cx: &mut TestAp
     cx.simulate_input("x");
     wait(cx, Duration::from_millis(1000));
     let error = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
-        shell.update(cx, |shell, cx| {
-            shell
-                .status_items(cx)
-                .into_iter()
-                .find(|item| item.error)
-                .map(|item| item.text)
-        })
+        listed(shell, cx)
+            .first()
+            .map(|listed| listed.message.clone())
     };
     assert_eq!(
         error(&shell, cx).as_deref(),
-        Some("Failed to save 'a.txt': The file is read-only.")
+        Some(
+            "Failed to save 'a.txt': File is read-only. Select 'Overwrite' to attempt to make \
+             it writeable."
+        )
     );
+    // Not in the status bar.
+    shell.update(cx, |shell, cx| {
+        assert!(shell.status_items(cx).iter().all(|item| !item.error));
+    });
     // More typing does not take it away; a save that works does.
     cx.simulate_input("y");
     wait(cx, Duration::from_millis(1000));

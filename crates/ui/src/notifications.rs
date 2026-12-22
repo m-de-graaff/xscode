@@ -11,6 +11,8 @@ pub mod keyboard;
 #[allow(dead_code)]
 pub mod model;
 pub mod row;
+#[cfg(test)]
+pub mod testing;
 pub mod toasts;
 
 use std::collections::HashMap;

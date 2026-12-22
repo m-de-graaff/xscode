@@ -7,6 +7,8 @@ use gpui::{EntityInputHandler, TestAppContext, VisualTestContext};
 use tempfile::{TempDir, tempdir};
 
 use super::*;
+use crate::notifications::model::Severity;
+use crate::notifications::testing::{Listed, listed, press};
 
 /// A window that shows a file with these bytes. `None` is a file that does not exist.
 fn open<'a>(
@@ -157,35 +159,114 @@ fn saving_under_another_name_leaves_the_first_file(cx: &mut TestAppContext) {
     assert_eq!(fs::read(&other).unwrap(), b"xone");
 }
 
+/// VS Code's `staleSaveError`.
+const NEWER: &str = "Failed to save 'a.txt': The content of the file is newer. Please compare \
+                     your version with the file contents or overwrite the content of the file \
+                     with your changes.";
+
+fn read_only(path: &Path, on: bool) {
+    let mut permissions = fs::metadata(path).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(on);
+    fs::set_permissions(path, permissions).unwrap();
+}
+
 #[gpui::test]
-fn a_changed_file_is_overwritten_only_after_a_question(cx: &mut TestAppContext) {
+fn a_changed_file_is_overwritten_only_from_the_notification(cx: &mut TestAppContext) {
     let (_dir, path, shell, cx) = open(cx, Some(b"one"));
     cx.simulate_input("x");
     change(&path, b"theirs");
     cx.simulate_keystrokes("ctrl-s");
-    cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
+    // An error notification, not a question.
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(
+        listed(&shell, cx),
+        [Listed {
+            severity: Severity::Error,
+            message: NEWER.to_owned(),
+            buttons: vec!["Overwrite".to_owned()],
+        }]
+    );
     assert_eq!(fs::read(&path).unwrap(), b"theirs");
     shows(&shell, cx, "\u{25cf} a.txt", "xone");
-    cx.simulate_keystrokes("ctrl-s");
-    cx.simulate_prompt_answer("Overwrite");
-    cx.run_until_parked();
+    press(&shell, "Overwrite", cx);
     assert_eq!(fs::read(&path).unwrap(), b"xone");
     shows(&shell, cx, "a.txt", "xone");
+    assert_eq!(listed(&shell, cx), []);
 }
 
 #[gpui::test]
-fn a_read_only_file_is_overwritten_after_a_question(cx: &mut TestAppContext) {
-    let (_dir, path, _, cx) = open(cx, Some(b"one"));
-    let mut permissions = fs::metadata(&path).unwrap().permissions();
-    permissions.set_readonly(true);
-    fs::set_permissions(&path, permissions).unwrap();
+fn a_read_only_file_is_overwritten_from_the_notification(cx: &mut TestAppContext) {
+    let (_dir, path, shell, cx) = open(cx, Some(b"one"));
+    read_only(&path, true);
     cx.simulate_input("x");
     cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
     assert_eq!(fs::read(&path).unwrap(), b"one");
-    cx.simulate_prompt_answer("Overwrite");
+    assert_eq!(
+        listed(&shell, cx),
+        [Listed {
+            severity: Severity::Error,
+            message: "Failed to save 'a.txt': File is read-only. Select 'Overwrite' to attempt \
+                      to make it writeable."
+                .to_owned(),
+            buttons: vec![
+                "Overwrite".to_owned(),
+                "Save As...".to_owned(),
+                "Revert".to_owned()
+            ],
+        }]
+    );
+    press(&shell, "Overwrite", cx);
+    assert_eq!(fs::read(&path).unwrap(), b"xone");
+    assert_eq!(listed(&shell, cx), []);
+}
+
+#[gpui::test]
+fn revert_takes_the_text_of_the_file(cx: &mut TestAppContext) {
+    let (_dir, path, shell, cx) = open(cx, Some(b"one"));
+    read_only(&path, true);
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    press(&shell, "Revert", cx);
+    shows(&shell, cx, "a.txt", "one");
+    assert_eq!(listed(&shell, cx), []);
+}
+
+#[gpui::test]
+fn save_as_saves_under_another_name(cx: &mut TestAppContext) {
+    let (dir, path, shell, cx) = open(cx, Some(b"one"));
+    read_only(&path, true);
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    press(&shell, "Save As...", cx);
+    let other = dir.path().join("b.txt");
+    cx.simulate_new_path_selection(|_| Some(other.clone()));
+    cx.run_until_parked();
+    shows(&shell, cx, "b.txt", "xone");
+    assert_eq!(fs::read(&other).unwrap(), b"xone");
+    assert_eq!(fs::read(&path).unwrap(), b"one");
+}
+
+#[gpui::test]
+fn the_notification_closes_when_the_file_is_saved(cx: &mut TestAppContext) {
+    let (_dir, path, shell, cx) = open(cx, Some(b"one"));
+    read_only(&path, true);
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    // A second failure is the same notification.
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert_eq!(listed(&shell, cx).len(), 1);
+    read_only(&path, false);
+    cx.simulate_keystrokes("ctrl-s");
     cx.run_until_parked();
     assert_eq!(fs::read(&path).unwrap(), b"xone");
+    assert_eq!(listed(&shell, cx), []);
 }
 
 #[gpui::test]
@@ -307,16 +388,16 @@ fn the_window_waits_for_a_running_save(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_file_created_by_another_program_is_not_overwritten(cx: &mut TestAppContext) {
-    let (_dir, path, _, cx) = open(cx, None);
+    let (_dir, path, shell, cx) = open(cx, None);
     fs::write(&path, "theirs").unwrap();
     cx.simulate_keystrokes("ctrl-s");
-    cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
     assert_eq!(fs::read(&path).unwrap(), b"theirs");
+    assert_eq!(listed(&shell, cx)[0].message, NEWER);
     cx.simulate_input("x");
     cx.simulate_keystrokes("ctrl-s");
-    cx.simulate_prompt_answer("Overwrite");
     cx.run_until_parked();
+    press(&shell, "Overwrite", cx);
     assert_eq!(fs::read(&path).unwrap(), b"x");
 }
 
@@ -368,8 +449,13 @@ fn after_a_failed_write_the_text_counts_as_unsaved(cx: &mut TestAppContext) {
     shell.update(cx, |shell, _| shell.backend = Arc::new(FullDisk));
     cx.simulate_input("x");
     cx.simulate_keystrokes("ctrl-s");
-    cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
+    let message = "Failed to save 'a.txt': The file may now be incomplete. The disk is full.";
+    assert_eq!(listed(&shell, cx)[0].message, message);
+    assert_eq!(
+        listed(&shell, cx)[0].buttons,
+        ["Retry", "Save As...", "Revert"]
+    );
     // The text is as it was opened, but the file is not.
     cx.simulate_keystrokes("ctrl-z");
     shows(&shell, cx, "\u{25cf} a.txt", "one");
