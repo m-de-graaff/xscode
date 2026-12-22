@@ -447,6 +447,7 @@ impl Shell {
             } else {
                 // A preview is never unsaved: typing keeps it.
                 self.throw_away_backup(replaced, cx);
+                self.close_save_error(replaced, cx);
                 self.documents.retain(|doc| doc.id != replaced);
             }
         }
@@ -707,7 +708,11 @@ impl Shell {
     }
 
     /// Closes every file at once, keeping their backups: the window changes folder.
-    pub(crate) fn forget_editors(&mut self) {
+    pub(crate) fn forget_editors(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<DocId> = self.documents.iter().map(|doc| doc.id).collect();
+        for id in ids {
+            self.close_save_error(id, cx);
+        }
         self.documents.clear();
         self.editors = EditorPart::new(model_options(&self.settings));
     }

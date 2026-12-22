@@ -287,6 +287,91 @@ fn the_notification_closes_when_the_file_is_closed_without_saving(cx: &mut TestA
 }
 
 #[gpui::test]
+fn revert_is_not_offered_when_save_as_failed_for_another_file(cx: &mut TestAppContext) {
+    let (dir, _path, shell, cx) = open(cx, Some(b"one"));
+    let other = dir.path().join("b.txt");
+    fs::write(&other, b"two").unwrap();
+    read_only(&other, true);
+    cx.simulate_input("x");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.run("workbench.action.files.saveAs", window, cx)
+        })
+    });
+    cx.run_until_parked();
+    cx.simulate_new_path_selection(|_| Some(other.clone()));
+    cx.run_until_parked();
+    // It would throw away the changes of a.txt.
+    assert_eq!(
+        listed(&shell, cx).remove(0).buttons,
+        ["Overwrite", "Save As..."]
+    );
+    // Overwrite still means the file that was chosen.
+    press(&shell, "Overwrite", cx);
+    assert_eq!(fs::read(&other).unwrap(), b"xone");
+}
+
+#[gpui::test]
+fn overwrite_after_a_rename_writes_the_file_under_its_new_name(cx: &mut TestAppContext) {
+    let (dir, path, shell, cx) = open(cx, Some(b"one"));
+    read_only(&path, true);
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    let renamed = dir.path().join("b.txt");
+    fs::rename(&path, &renamed).unwrap();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.file_moved(&path, &renamed, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    press(&shell, "Overwrite", cx);
+    assert_eq!(fs::read(&renamed).unwrap(), b"xone");
+    assert!(!path.exists());
+    shows(&shell, cx, "b.txt", "xone");
+}
+
+#[gpui::test]
+fn the_notification_closes_when_the_window_changes_folder(cx: &mut TestAppContext) {
+    let (_dir, path, shell, cx) = open(cx, Some(b"one"));
+    read_only(&path, true);
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert_eq!(listed(&shell, cx).len(), 1);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.use_folder(None, window, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(listed(&shell, cx), []);
+}
+
+#[gpui::test]
+fn a_revert_that_cannot_read_the_file_says_so(cx: &mut TestAppContext) {
+    let (_dir, path, shell, cx) = open(cx, Some(b"one"));
+    read_only(&path, true);
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    read_only(&path, false);
+    fs::remove_file(&path).unwrap();
+    press(&shell, "Revert", cx);
+    let error = listed(&shell, cx).remove(0);
+    assert!(
+        error.message.starts_with("Failed to revert 'a.txt': "),
+        "{}",
+        error.message
+    );
+    // The changes stay.
+    let text = shell.read_with(cx, |shell, cx| {
+        let doc = shell.active_doc().unwrap();
+        doc.view.read(cx).editor.buffer().text()
+    });
+    assert_eq!(text, "xone");
+}
+
+#[gpui::test]
 fn a_character_the_encoding_lacks_is_never_replaced(cx: &mut TestAppContext) {
     let (_dir, path, _, cx) = open(cx, Some(b"caf\xE9 cr\xE8me"));
     cx.simulate_input("\u{20AC}");

@@ -247,7 +247,7 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
-    use crate::notifications::testing::press;
+    use crate::notifications::testing::{listed, press};
 
     #[test]
     fn the_configured_encoding_comes_first_and_a_guess_before_it() {
@@ -376,6 +376,28 @@ mod tests {
         cx.simulate_new_path_selection(|_| Some(other.clone()));
         cx.run_until_parked();
         assert_eq!(fs::read(&other).unwrap(), [0xe9]);
+    }
+
+    #[gpui::test]
+    fn a_preview_that_is_replaced_takes_its_save_error_with_it(cx: &mut TestAppContext) {
+        let (dir, _path, shell, cx) = open(b"first", cx);
+        let preview = |path: &Path, cx: &mut VisualTestContext| {
+            let path = path.to_owned();
+            cx.update(|window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.open_from_explorer(path, false, window, cx)
+                })
+            });
+            cx.run_until_parked();
+        };
+        let (one, two) = (dir.path().join("b.txt"), dir.path().join("c.txt"));
+        fs::write(&one, "é").unwrap();
+        fs::write(&two, "two").unwrap();
+        preview(&one, cx);
+        fail_to_save_with(&shell, &one, cx);
+        assert_eq!(listed(&shell, cx).len(), 1);
+        preview(&two, cx);
+        assert_eq!(listed(&shell, cx), []);
     }
 
     #[gpui::test]

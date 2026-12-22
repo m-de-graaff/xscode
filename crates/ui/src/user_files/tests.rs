@@ -319,7 +319,7 @@ fn settings_with_a_mistake_or_unsaved_changes_are_not_written(cx: &mut TestAppCo
     assert_eq!(listed(&shell, cx), []);
 
     write(&dir, SETTINGS, "{ \"a\": ");
-    shell.update(cx, |shell, _| shell.forget_editors());
+    shell.update(cx, |shell, cx| shell.forget_editors(cx));
     run(&shell, "editor.action.toggleStickyScroll", cx);
     assert!(!cx.has_pending_prompt());
     let mistake = listed(&shell, cx).remove(0);

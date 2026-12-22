@@ -109,7 +109,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<EditorsState> {
         self.save_workspace_state(cx);
-        self.forget_editors();
+        self.forget_editors(cx);
         self.workspace = folder.and_then(|folder| {
             let id = WorkspaceId::for_folder(&folder)?;
             Some(Workspace {

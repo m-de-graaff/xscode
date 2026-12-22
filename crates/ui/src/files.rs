@@ -847,7 +847,7 @@ async fn save_in(
     id: DocId,
     save_as: bool,
     with: Option<Encoding>,
-    again: Option<(PathBuf, WriteOptions)>,
+    again: Option<(Option<PathBuf>, WriteOptions)>,
     cx: &mut AsyncWindowContext,
 ) -> bool {
     let start = shell.read_with(cx, |shell, cx| {
@@ -882,9 +882,10 @@ async fn save_in(
         expected: on_disk,
         unlock: false,
     };
-    // A button of the notification of a save that failed: to the same file, as it says.
+    // A button of the notification of a save that failed: to the file it names, or without one to
+    // the document's own, which may have been renamed since.
     if let Some((path, again)) = again {
-        target = Some(path);
+        target = path.or(target);
         options = again;
     }
     loop {
@@ -940,7 +941,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let name = name(path);
-        let target = path.to_owned();
+        // Save As... can fail for another file than the document's own.
+        let own = self
+            .doc(id)
+            .is_some_and(|doc| doc.path.as_deref() == Some(path));
+        let target = (!own).then(|| path.to_owned());
         let save_again = move |options: WriteOptions| {
             let target = target.clone();
             move |shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>| {
@@ -961,16 +966,19 @@ impl Shell {
                 },
             )
         };
+        // Reads the document's own file again: no answer to a problem with another.
         let revert = || {
-            Action::new(
-                "workbench.files.action.revertModel",
-                "Revert",
-                move |shell, window, cx| {
-                    shell.start(window, cx, async move |shell, cx| {
-                        outside::revert(&shell, id, cx).await;
-                    });
-                },
-            )
+            own.then(|| {
+                Action::new(
+                    "workbench.files.action.revertModel",
+                    "Revert",
+                    move |shell, window, cx| {
+                        shell.start(window, cx, async move |shell, cx| {
+                            outside::revert(&shell, id, cx).await;
+                        });
+                    },
+                )
+            })
         };
         let (message, primary) = match error {
             // Dirty write prevention. VS Code's Compare needs a diff editor.
@@ -1004,8 +1012,10 @@ impl Shell {
                         }),
                     ),
                     save_as(),
-                    revert(),
-                ],
+                ]
+                .into_iter()
+                .chain(revert())
+                .collect(),
             ),
             error => {
                 let mut again = options;
@@ -1022,8 +1032,10 @@ impl Shell {
                             save_again(again),
                         ),
                         save_as(),
-                        revert(),
-                    ],
+                    ]
+                    .into_iter()
+                    .chain(revert())
+                    .collect(),
                 )
             }
         };

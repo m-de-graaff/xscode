@@ -521,6 +521,33 @@ fn a_search_editor_is_saved_with_its_settings_and_opens_again(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn revert_reads_a_saved_search_editors_settings_and_results_apart(cx: &mut TestAppContext) {
+    let setup = setup();
+    let (shell, cx) = start(cx, &setup);
+    let path = setup.project.path().join("again.code-search");
+    fs::write(&path, "# Query: again\n\n1 result - 1 file\n").unwrap();
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open(path.clone(), window, cx)));
+    cx.run_until_parked();
+    let (inputs, editor) = active(&shell, cx);
+    cx.update(|window, cx| editor.update(cx, |view, cx| window.focus(&view.focus, cx)));
+    cx.simulate_input("x");
+    cx.update(|_, cx| {
+        let query = inputs.read(cx).query.clone();
+        query.update(cx, |query, cx| query.set_text("other", cx));
+    });
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).unwrap();
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    crate::notifications::testing::press(&shell, "Revert", cx);
+    let (inputs, editor) = active(&shell, cx);
+    assert_eq!(text(&editor, cx), "1 result - 1 file\n");
+    let query = cx.update(|_, cx| inputs.read(cx).query.read(cx).text());
+    assert_eq!(query, "again");
+}
+
+#[gpui::test]
 fn find_in_files_searches_in_a_search_editor_with_search_mode(cx: &mut TestAppContext) {
     let setup = setup();
     let (shell, cx) = start(cx, &setup);
