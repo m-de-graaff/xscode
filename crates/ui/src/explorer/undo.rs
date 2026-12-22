@@ -17,6 +17,7 @@ use settings::UndoConfirm;
 
 use super::{Explorer, ExplorerEvent};
 use crate::files::ask;
+use crate::notifications;
 
 /// `MAX_UNDO_FILE_SIZE`: a larger deleted file does not come back.
 pub const MAX_UNDO_FILE_SIZE: u64 = 5_000_000;
@@ -388,7 +389,7 @@ async fn apply(
         }
     });
     if let Some(err) = failed {
-        ask(cx, &err.to_string(), None, &["OK"]).await;
+        notifications::show(notifications::error(err.to_string()), cx);
     }
 }
 

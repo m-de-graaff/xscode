@@ -19,8 +19,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Context, EventEmitter, FocusHandle, IntoElement, Pixels, Point, Render, Task, Window, div,
-    prelude::*,
+    App, AsyncWindowContext, Context, EventEmitter, FocusHandle, IntoElement, Pixels, Point,
+    Render, Task, Window, div, prelude::*,
 };
 use settings::NotificationsPosition;
 
@@ -29,6 +29,7 @@ use crate::notifications::model::{
     ChangeKind, ItemId, Model, Node, Notification, Priority, Run, Severity,
 };
 use crate::notifications::row::RowLayout;
+use crate::shell::Shell;
 
 /// What a notification asks the window to do.
 #[derive(Clone)]
@@ -92,6 +93,26 @@ fn purge_timeout(severity: Severity) -> Duration {
 /// `SPAM_PROTECTION`: no more than 3 toasts in 800 ms.
 const SPAM_INTERVAL: Duration = Duration::from_millis(800);
 const SPAM_LIMIT: usize = 3;
+
+/// Shows a notification in the window's shell, from work that has no handle on it.
+pub fn show(notification: Notification, cx: &mut AsyncWindowContext) {
+    let _ = cx.update(|window, cx| show_in(notification, window, cx));
+}
+
+/// Shows a notification in the window's shell once the current update is done, from a view that
+/// has no handle on it.
+pub fn show_in(notification: Notification, window: &mut Window, cx: &mut App) {
+    if let Some(Some(shell)) = window.root::<Shell>() {
+        window.defer(cx, move |_, cx| {
+            shell.update(cx, |shell, cx| shell.notify(notification, cx));
+        });
+    }
+}
+
+/// An error notification without buttons: `INotificationService.error`.
+pub fn error(message: impl Into<model::Text>) -> Notification {
+    Notification::new(Severity::Error, message)
+}
 
 impl EventEmitter<NotificationsEvent> for Notifications {}
 

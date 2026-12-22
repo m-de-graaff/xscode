@@ -10,13 +10,17 @@ use std::path::{Path, PathBuf};
 
 use backend::{ChangeKind, Expected, FileChange, FileError, WriteOptions};
 use gpui::{
-    AppContext, Context, Entity, Focusable, FontWeight, HighlightStyle, PromptLevel, StyledText,
-    Subscription, Window, div, prelude::*, px, rgba,
+    AppContext, Context, Entity, Focusable, FontWeight, HighlightStyle, StyledText, Subscription,
+    Window, div, prelude::*, px, rgba,
 };
 
 use super::names::{self, Message, Severity};
 use super::{Explorer, ExplorerEvent, IGNORE_CASE, undo};
 use crate::colors::Colors;
+use crate::notifications::{
+    self,
+    model::{Action, Actions},
+};
 use crate::text_field::{FieldEvent, TextField};
 
 const MESSAGE_FONT: f32 = 12.0;
@@ -200,16 +204,27 @@ impl Explorer {
         if name == edit.original() {
             return;
         }
-        let target = edit.parent.join(&name);
+        self.make(edit.kind.clone(), edit.parent.clone(), name, window, cx);
+    }
+
+    /// Makes or renames the item: also the Retry of its error.
+    fn make(
+        &mut self,
+        kind: EditKind,
+        parent: PathBuf,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = parent.join(&name);
         // The folders a name with slashes makes, and the item.
         let mut made = Vec::new();
-        let mut path = edit.parent.clone();
+        let mut path = parent.clone();
         for part in name.split(['/', '\\']).filter(|part| !part.is_empty()) {
             path.push(part);
             made.push(path.clone());
         }
         let backend = self.backend.clone();
-        let kind = edit.kind.clone();
         let work = {
             let target = target.clone();
             let kind = kind.clone();
@@ -237,7 +252,7 @@ impl Explorer {
                     explorer.record_edit(&kind, &name, &target);
                     explorer.edit_done(&kind, &made, &target, cx);
                 }
-                Err(err) => explorer.edit_failed(&kind, &target, &err, window, cx),
+                Err(err) => explorer.edit_failed(kind, parent, name, &err, window, cx),
             });
         })
         .detach();
@@ -315,27 +330,38 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Says why the item could not be made or renamed.
+    /// Says why the item could not be made or renamed: an error notification, with Retry for an
+    /// item to make (`onErrorWithRetry`).
     fn edit_failed(
         &mut self,
-        kind: &EditKind,
-        target: &Path,
+        kind: EditKind,
+        parent: PathBuf,
+        name: String,
         err: &FileError,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        let shown = parent.join(&name);
+        let shown = shown.file_name().unwrap_or_default().to_string_lossy();
         let message = match kind {
-            EditKind::NewFile => format!("Unable to create file '{name}'."),
-            EditKind::NewFolder => format!("Unable to create folder '{name}'."),
-            EditKind::Rename(_) => format!("Unable to rename to '{name}'."),
+            EditKind::NewFile => format!("Unable to create file '{shown}'. {err}"),
+            EditKind::NewFolder => format!("Unable to create folder '{shown}'. {err}"),
+            EditKind::Rename(_) => format!("Unable to rename to '{shown}'. {err}"),
         };
-        let detail = err.to_string();
-        let answer = window.prompt(PromptLevel::Critical, &message, Some(&detail), &["OK"], cx);
-        cx.spawn(async move |_, _| {
-            let _ = answer.await;
-        })
-        .detach();
+        let mut notification = notifications::error(message);
+        if !matches!(kind, EditKind::Rename(_)) {
+            let retry = Action::new("retry", "Retry", move |shell, window, cx| {
+                let (kind, parent, name) = (kind.clone(), parent.clone(), name.clone());
+                shell.explorer.update(cx, |explorer, cx| {
+                    explorer.make(kind, parent, name, window, cx)
+                });
+            });
+            notification = notification.with_actions(Actions {
+                primary: vec![retry],
+                secondary: Vec::new(),
+            });
+        }
+        notifications::show_in(notification, window, cx);
     }
 }
 

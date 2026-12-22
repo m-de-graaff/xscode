@@ -21,6 +21,10 @@ use super::list::RowKey;
 use super::results::{Row, replaced_text, text_at};
 use crate::editors::part::DocId;
 use crate::files::{self, ask};
+use crate::notifications::{
+    self,
+    model::{Notification, Severity},
+};
 use crate::shell::Shell;
 
 /// What to replace or dismiss: a row of the results, or all of them.
@@ -440,7 +444,8 @@ impl Shell {
                     let message = format!(
                         "Could not undo 'Replace' across all files. Changes were made to {name}"
                     );
-                    ask(cx, &message, None, &["OK"]).await;
+                    let warning = Notification::new(Severity::Warning, message);
+                    notifications::show(warning, cx);
                     return;
                 }
             }

@@ -21,6 +21,7 @@ use super::tree::Row;
 use super::{Explorer, ExplorerEvent, ROW_HEIGHT, undo};
 use crate::active_theme;
 use crate::files::ask;
+use crate::notifications;
 
 /// How long a closed folder is held over before it opens.
 const AUTO_EXPAND: Duration = Duration::from_millis(500);
@@ -349,7 +350,7 @@ async fn move_items(
         explorer.transferred(true, &moved, cx);
     });
     if let Some(err) = failed {
-        ask(cx, &err.to_string(), None, &["OK"]).await;
+        notifications::show(notifications::error(err.to_string()), cx);
     }
 }
 
