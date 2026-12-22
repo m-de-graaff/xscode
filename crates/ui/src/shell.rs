@@ -320,6 +320,9 @@ impl Shell {
                 self.run(&id, window, cx);
             }
             NotificationsEvent::OpenUrl(url) => cx.open_url(&url),
+            NotificationsEvent::Menu(entries, position) => {
+                self.show_context_menu(entries, position, MenuOwner::Notifications, window, cx);
+            }
         }
     }
 

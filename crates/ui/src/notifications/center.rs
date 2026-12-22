@@ -5,6 +5,493 @@
 //! bar; the bell at the end of the status bar shows and hides it, with a dot while there are new
 //! ones.
 
+use gpui::{
+    AnyElement, BoxShadow, Context, IntoElement, SharedString, Window, div, point, prelude::*, px,
+    rgba, svg,
+};
+use settings::{NotificationsPosition, Value};
+
+use crate::active_theme;
+use crate::colors::Colors;
+use crate::context_menu::{MenuItem, entries};
+use crate::icons;
+use crate::layout::TITLE_BAR_HEIGHT;
+use crate::notifications::{Notifications, NotificationsEvent, row};
+use crate::shell::Shell;
+use crate::status_bar::{Side, StatusItem};
+
+/// `NotificationsCenter.MAX_DIMENSIONS`.
+const MAX_WIDTH: f32 = 450.0;
+const MAX_HEIGHT: f32 = 400.0;
+const HEADER_HEIGHT: f32 = 35.0;
+/// From the window's side, and from the status bar (`notificationsCenter.css`).
+const INSET: f32 = 7.0;
+const STATUS_BAR_HEIGHT: f32 = 22.0;
+const HEADER_PADDING_LEFT: f32 = 8.0;
+const HEADER_PADDING_RIGHT: f32 = 5.0;
+const TITLE_FONT_SIZE: f32 = 11.0;
+/// An action of the header: a 16 px icon, 3 px around it.
+const ACTION_SIZE: f32 = 22.0;
+const ACTION_ICON: f32 = 16.0;
+const RADIUS: f32 = 4.0;
+const SHADOW_BLUR: f32 = 12.0;
+const SHADOW: u32 = 0x00000024;
+
+impl Notifications {
+    /// `NotificationsCenter.show`, after `toasts.hide()`: every notification shows in the center,
+    /// and none is new any more.
+    pub fn show_center(&mut self, cx: &mut Context<Self>) {
+        for id in std::mem::take(&mut self.toasts) {
+            self.model.update_visibility(id, false);
+        }
+        self.purges.clear();
+        self.waiting.clear();
+        self.hovered = None;
+        self.center_visible = true;
+        self.new_count = 0;
+        let ids: Vec<_> = self
+            .model
+            .notifications()
+            .iter()
+            .map(|item| item.id)
+            .collect();
+        for id in ids {
+            self.model.update_visibility(id, true);
+        }
+        cx.notify();
+    }
+
+    pub fn hide_center(&mut self, cx: &mut Context<Self>) {
+        if !self.center_visible {
+            return;
+        }
+        self.center_visible = false;
+        self.new_count = 0;
+        self.hovered = None;
+        let ids: Vec<_> = self
+            .model
+            .notifications()
+            .iter()
+            .map(|item| item.id)
+            .collect();
+        for id in ids {
+            self.model.update_visibility(id, false);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_center(&mut self, cx: &mut Context<Self>) {
+        if self.center_visible {
+            self.hide_center(cx);
+        } else {
+            self.show_center(cx);
+        }
+    }
+
+    /// `clearAll`: hides the center and closes every notification without progress running.
+    pub fn clear_all(&mut self, cx: &mut Context<Self>) {
+        self.hide_center(cx);
+        let ids: Vec<_> = self
+            .model
+            .notifications()
+            .iter()
+            .filter(|item| !item.has_active_progress())
+            .map(|item| item.id)
+            .collect();
+        for id in ids {
+            self.model.close(id);
+        }
+        self.changed(cx);
+    }
+
+    /// Clear All is enabled while a notification has no progress running.
+    pub fn can_clear_all(&self) -> bool {
+        self.model
+            .notifications()
+            .iter()
+            .any(|item| !item.has_active_progress())
+    }
+
+    /// `updateTitle`.
+    pub fn center_title(&self) -> String {
+        if self.model.notifications().is_empty() {
+            "No new notifications".to_owned()
+        } else {
+            "Notifications".to_owned()
+        }
+    }
+
+    /// `updateNotificationsCenterStatusItem`: the bell, the first item on the left for
+    /// notifications at the bottom left, the last on the right for those at the bottom right,
+    /// and none for those at the top right.
+    pub fn bell(&self, position: NotificationsPosition) -> Option<StatusItem> {
+        let side = match position {
+            NotificationsPosition::TopRight => return None,
+            NotificationsPosition::BottomLeft => Side::Left,
+            NotificationsPosition::BottomRight => Side::Right,
+        };
+        // Progress counts only while nothing else shows it.
+        let in_progress = if !self.center_visible && self.toasts.is_empty() {
+            self.model
+                .notifications()
+                .iter()
+                .filter(|item| item.has_active_progress())
+                .count()
+        } else {
+            0
+        };
+        let icon = if in_progress > 0 || self.new_count > 0 {
+            icons::BELL_DOT
+        } else {
+            icons::BELL
+        };
+        let command = if self.center_visible {
+            "notifications.hideList"
+        } else {
+            "notifications.showList"
+        };
+        Some(StatusItem {
+            name: "status-notifications",
+            side,
+            text: "Notifications".to_owned(),
+            icon: Some(icon),
+            tooltip: Some(self.bell_tooltip(in_progress)),
+            command: Some(command),
+            error: false,
+        })
+    }
+
+    /// `getTooltip`.
+    fn bell_tooltip(&self, in_progress: usize) -> String {
+        if self.center_visible {
+            return "Hide Notifications".to_owned();
+        }
+        if self.model.notifications().is_empty() {
+            return "No Notifications".to_owned();
+        }
+        let new = match self.new_count {
+            0 => "No New Notifications".to_owned(),
+            1 => "1 New Notification".to_owned(),
+            count => format!("{count} New Notifications"),
+        };
+        if in_progress == 0 {
+            new
+        } else {
+            format!("{new} ({in_progress} in progress)")
+        }
+    }
+
+    /// The position dropdown: `MenuId.NotificationsCenterPositionMenu`, the current one checked.
+    fn position_menu(&self) -> Vec<crate::context_menu::MenuEntry> {
+        let item = |label: &str, command: &'static str, position| MenuItem {
+            label: label.to_owned().into(),
+            command,
+            keys: None,
+            enabled: true,
+            checked: self.position == position,
+        };
+        entries(vec![vec![
+            item(
+                "Bottom Right",
+                "workbench.action.setNotificationsPosition.bottomRight",
+                NotificationsPosition::BottomRight,
+            ),
+            item(
+                "Bottom Left",
+                "workbench.action.setNotificationsPosition.bottomLeft",
+                NotificationsPosition::BottomLeft,
+            ),
+            item(
+                "Top Right",
+                "workbench.action.setNotificationsPosition.topRight",
+                NotificationsPosition::TopRight,
+            ),
+        ]])
+    }
+}
+
+/// An action of the header.
+fn header_action(
+    name: &'static str,
+    icon: &'static str,
+    enabled: bool,
+    colors: &Colors,
+) -> gpui::Stateful<gpui::Div> {
+    let hover = colors.toolbar_hover;
+    div()
+        .id(name)
+        .debug_selector(move || name.into())
+        .flex_none()
+        .size(px(ACTION_SIZE))
+        .rounded(px(5.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(!enabled, |action| action.opacity(0.4))
+        .when(enabled, |action| {
+            action.hover(move |style| style.bg(rgba(hover)))
+        })
+        .child(
+            svg()
+                .data(icon.as_bytes())
+                .size(px(ACTION_ICON))
+                .text_color(rgba(colors.icon)),
+        )
+}
+
+/// The center, where `workbench.notifications.position` puts it, while it shows.
+pub fn render(
+    notifications: &mut Notifications,
+    window: &mut Window,
+    cx: &mut Context<Notifications>,
+) -> Option<AnyElement> {
+    if !notifications.center_visible {
+        return None;
+    }
+    let colors = active_theme::colors(cx);
+    let viewport = window.viewport_size();
+    // `layout`: 8 px from each side at most, and the height less the header, the status bar,
+    // the title bar and 12 px above and below, up to 400 px.
+    let width = MAX_WIDTH.min(viewport.width.as_f32() - 2.0 * 8.0).max(0.0);
+    let mut available = viewport.height.as_f32() - HEADER_HEIGHT - 2.0 * 12.0;
+    if notifications.status_bar {
+        available -= STATUS_BAR_HEIGHT;
+    }
+    if notifications.title_bar {
+        available -= 22.0;
+    }
+    let max_height = MAX_HEIGHT.min(available).max(0.0);
+
+    let ids: Vec<_> = notifications
+        .model
+        .notifications()
+        .iter()
+        .map(|item| item.id)
+        .collect();
+    let count = ids.len();
+    let mut rows = Vec::new();
+    for (index, id) in ids.into_iter().enumerate() {
+        let Some(item) = notifications.model.get(id) else {
+            continue;
+        };
+        let layout = row::measure(item, window);
+        if item.expanded() && row::height(item, layout) == row::ROW_HEIGHT {
+            notifications.model.collapse_quietly(id);
+        }
+        notifications.layouts.insert(id, layout);
+        let Some(item) = notifications.model.get(id) else {
+            continue;
+        };
+        let height = row::height(item, layout);
+        let hovered = notifications.hovered == Some(id);
+        let content = row::row(item, layout, hovered, notifications.position, &colors, cx);
+        let last = index + 1 == count;
+        let border = colors.notifications_border;
+        rows.push(
+            div()
+                .id(("notification-row", id.0))
+                .debug_selector(move || format!("notification-row-{}", id.0))
+                .relative()
+                .flex_none()
+                .w(px(width))
+                .h(px(height))
+                .on_hover(cx.listener(move |notifications, hovered: &bool, _, cx| {
+                    notifications.set_hovered(id, *hovered, cx)
+                }))
+                .child(content)
+                // `border-bottom: 1px solid notifications.border`, but under the last.
+                .when(!last && border & 0xff != 0, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .w_full()
+                            .h(px(1.0))
+                            .bg(rgba(border)),
+                    )
+                })
+                .into_any_element(),
+        );
+    }
+
+    let top_right = notifications.position == NotificationsPosition::TopRight;
+    let clear_enabled = notifications.can_clear_all();
+    let header_fg = colors.notification_center_header_fg;
+    let header = div()
+        .debug_selector(|| "notification-center-header".into())
+        .flex_none()
+        .w(px(width))
+        .h(px(HEADER_HEIGHT))
+        .pl(px(HEADER_PADDING_LEFT))
+        .pr(px(HEADER_PADDING_RIGHT))
+        .flex()
+        .flex_row()
+        .items_center()
+        .bg(rgba(colors.notification_center_header_bg))
+        .when(header_fg & 0xff != 0, |header| {
+            header.text_color(rgba(header_fg))
+        })
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(TITLE_FONT_SIZE))
+                .child(SharedString::from(
+                    notifications.center_title().to_uppercase(),
+                )),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .child(
+                    header_action(
+                        "notification-center-clear-all",
+                        icons::LIST_X,
+                        clear_enabled,
+                        &colors,
+                    )
+                    .when(clear_enabled, |action| {
+                        action.on_click(
+                            cx.listener(|notifications, _, _, cx| notifications.clear_all(cx)),
+                        )
+                    }),
+                )
+                .child(
+                    header_action(
+                        "notification-center-position",
+                        icons::ARROW_LEFT_RIGHT,
+                        true,
+                        &colors,
+                    )
+                    .on_click(cx.listener(
+                        |notifications, event: &gpui::ClickEvent, _, cx| {
+                            let menu = notifications.position_menu();
+                            cx.emit(NotificationsEvent::Menu(menu, event.position()));
+                        },
+                    )),
+                )
+                .child(
+                    header_action(
+                        "notification-center-hide",
+                        if top_right {
+                            icons::CHEVRON_UP
+                        } else {
+                            icons::CHEVRON_DOWN
+                        },
+                        true,
+                        &colors,
+                    )
+                    .on_click(cx.listener(|notifications, _, _, cx| notifications.hide_center(cx))),
+                ),
+        );
+
+    let border = colors.notification_center_border;
+    let bordered = border & 0xff != 0;
+    let bottom = if notifications.status_bar {
+        STATUS_BAR_HEIGHT + INSET
+    } else {
+        INSET + 4.0
+    };
+    let top = if notifications.title_bar {
+        INSET + TITLE_BAR_HEIGHT
+    } else {
+        INSET
+    };
+    let center = div()
+        .id("notification-center")
+        .debug_selector(|| "notification-center".into())
+        .absolute()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(RADIUS))
+        .when(bordered, |center| {
+            center.border_1().border_color(rgba(border))
+        })
+        .bg(rgba(colors.notifications_bg))
+        .text_color(rgba(colors.notifications_fg))
+        .text_size(px(13.0))
+        .shadow(vec![BoxShadow {
+            color: rgba(SHADOW).into(),
+            offset: point(px(0.0), px(0.0)),
+            blur_radius: px(SHADOW_BLUR),
+            spread_radius: px(0.0),
+            inset: false,
+        }])
+        .occlude()
+        .child(header)
+        .child(
+            div()
+                .id("notification-center-list")
+                .flex_none()
+                .max_h(px(max_height))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .children(rows),
+        );
+    let center = match notifications.position {
+        NotificationsPosition::BottomRight => center.right(px(INSET)).bottom(px(bottom)),
+        NotificationsPosition::BottomLeft => center.left(px(INSET)).bottom(px(bottom)),
+        NotificationsPosition::TopRight => center.right(px(INSET)).top(px(top)),
+    };
+    Some(center.into_any_element())
+}
+
+impl Shell {
+    /// `notifications.showList`
+    pub fn show_notifications(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.notifications
+            .update(cx, |notifications, cx| notifications.show_center(cx));
+    }
+
+    /// `notifications.hideList`
+    pub fn hide_notifications(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.notifications
+            .update(cx, |notifications, cx| notifications.hide_center(cx));
+    }
+
+    /// `notifications.toggleList`
+    pub fn toggle_notifications(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.notifications
+            .update(cx, |notifications, cx| notifications.toggle_center(cx));
+    }
+
+    /// `notifications.clearAll`
+    pub fn clear_all_notifications(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.notifications
+            .update(cx, |notifications, cx| notifications.clear_all(cx));
+    }
+
+    fn set_notifications_position(
+        &mut self,
+        position: NotificationsPosition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let value = Value::String(position.as_str().into());
+        self.set_user_setting("workbench.notifications.position", value, window, cx);
+    }
+
+    /// `workbench.action.setNotificationsPosition.bottomRight`
+    pub fn notifications_bottom_right(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_notifications_position(NotificationsPosition::BottomRight, window, cx);
+    }
+
+    /// `workbench.action.setNotificationsPosition.bottomLeft`
+    pub fn notifications_bottom_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_notifications_position(NotificationsPosition::BottomLeft, window, cx);
+    }
+
+    /// `workbench.action.setNotificationsPosition.topRight`
+    pub fn notifications_top_right(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_notifications_position(NotificationsPosition::TopRight, window, cx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -145,6 +632,8 @@ mod tests {
         // A notification that comes while it shows goes in it, not in a toast.
         let third = notify(&shell, Notification::new(Severity::Error, "Third"), cx);
         assert!(!shown(cx, toast(third)));
+        // The center grows upwards.
+        let header = bounds(cx, "notification-center-header".into());
         assert_eq!(bounds(cx, row(third)).origin.y, header.origin.y + px(35.0));
         let visible = shell.read_with(cx, |shell, cx| {
             shell

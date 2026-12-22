@@ -852,6 +852,35 @@ const COMMANDS: &[(&str, Command)] = &[
         "workbench.action.toggleStatusbarVisibility",
         Command::Window(Shell::toggle_status_bar),
     ),
+    // `notificationsCommands.ts`.
+    (
+        "notifications.showList",
+        Command::Window(Shell::show_notifications),
+    ),
+    (
+        "notifications.hideList",
+        Command::Window(Shell::hide_notifications),
+    ),
+    (
+        "notifications.toggleList",
+        Command::Window(Shell::toggle_notifications),
+    ),
+    (
+        "notifications.clearAll",
+        Command::Window(Shell::clear_all_notifications),
+    ),
+    (
+        "workbench.action.setNotificationsPosition.bottomRight",
+        Command::Window(Shell::notifications_bottom_right),
+    ),
+    (
+        "workbench.action.setNotificationsPosition.bottomLeft",
+        Command::Window(Shell::notifications_bottom_left),
+    ),
+    (
+        "workbench.action.setNotificationsPosition.topRight",
+        Command::Window(Shell::notifications_top_right),
+    ),
     (
         "workbench.action.toggleActivityBarVisibility",
         Command::Window(Shell::toggle_activity_bar),

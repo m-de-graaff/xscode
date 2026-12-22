@@ -1,8 +1,8 @@
 //! Notifications: VS Code 1.150.0's `workbench/browser/parts/notifications/` (MIT, Copyright (c)
 //! Microsoft Corporation). [`model::Model`] keeps them, newest first, as `NotificationsModel`
-//! does; [`Notifications`] shows them as toasts (`toasts.rs`), each drawn as a row of
-//! `notificationsViewer.ts` (`row.rs`). A button, a link or a command it runs goes to the shell
-//! as a [`NotificationsEvent`].
+//! does; [`Notifications`] shows them as toasts (`toasts.rs`) or in the center (`center.rs`),
+//! each drawn as a row of `notificationsViewer.ts` (`row.rs`). A button, a link or a menu goes
+//! to the shell as a [`NotificationsEvent`].
 
 // Priorities, stickiness and filters are used from Tasks 4 and 7 of P25 on.
 pub mod center;
@@ -14,9 +14,12 @@ pub mod toasts;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gpui::{Context, EventEmitter, IntoElement, Render, Task, Window};
+use gpui::{
+    Context, EventEmitter, IntoElement, Pixels, Point, Render, Task, Window, div, prelude::*,
+};
 use settings::NotificationsPosition;
 
+use crate::context_menu::MenuEntry;
 use crate::notifications::model::{
     ChangeKind, ItemId, Model, Node, Notification, Priority, Run, Severity,
 };
@@ -31,6 +34,8 @@ pub enum NotificationsEvent {
     Command(String),
     /// Any other link.
     OpenUrl(String),
+    /// A dropdown of the center, at the mouse.
+    Menu(Vec<MenuEntry>, Point<Pixels>),
 }
 
 pub struct Notifications {
@@ -55,6 +60,11 @@ pub struct Notifications {
     waiting: Vec<ItemId>,
     /// `IntervalCounter`: when the toasts being counted started, and how many there were.
     added: Option<(Instant, usize)>,
+    /// The center shows, in place of the toasts.
+    pub center_visible: bool,
+    /// The notifications added while the center did not show, less those closed meanwhile: the
+    /// bell's dot (`newNotificationsCount`).
+    new_count: usize,
 }
 
 /// `NotificationsToasts.PURGE_TIMEOUT`.
@@ -92,6 +102,8 @@ impl Notifications {
             purges: HashMap::new(),
             waiting: Vec::new(),
             added: None,
+            center_visible: false,
+            new_count: 0,
         }
     }
 
@@ -276,10 +288,25 @@ impl Notifications {
     fn changed(&mut self, cx: &mut Context<Self>) {
         for change in self.model.take_changes() {
             match change.kind {
-                ChangeKind::Add => self.add_toast(change.item, cx),
-                ChangeKind::Remove => self.remove_toast(change.item, cx),
+                ChangeKind::Add => {
+                    if self.center_visible {
+                        self.model.update_visibility(change.item, true);
+                    } else {
+                        self.new_count += 1;
+                        self.add_toast(change.item, cx);
+                    }
+                }
+                ChangeKind::Remove => {
+                    if !self.center_visible {
+                        self.new_count = self.new_count.saturating_sub(1);
+                    }
+                    self.remove_toast(change.item, cx);
+                }
                 ChangeKind::Content(_) | ChangeKind::ExpandCollapse => {}
             }
+        }
+        if self.center_visible && self.model.notifications().is_empty() {
+            self.hide_center(cx);
         }
         cx.notify();
     }
@@ -287,6 +314,14 @@ impl Notifications {
 
 impl Render for Notifications {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        toasts::render(self, window, cx)
+        let center = center::render(self, window, cx);
+        let toasts = toasts::render(self, window, cx);
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(toasts)
+            .children(center)
     }
 }
