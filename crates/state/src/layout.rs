@@ -2,8 +2,9 @@
 //! is, and which view the side bar shows. Follows the layout state keys of VS Code 1.150.0's
 //! `src/vs/workbench/browser/layout.ts` (`LayoutStateKeys`): `sideBar.hidden`, `sideBar.size`,
 //! `panel.hidden`, `panel.position`, `panel.size`, `panel.lastNonMaximizedHeight` and `Width`,
-//! `panel.wasLastMaximized`. VS Code keeps most of them per workspace; there are no workspaces
-//! before P21, so this app keeps one set.
+//! `panel.wasLastMaximized`, and from P25 `zenMode.active`, `zenMode.exitInfo` and
+//! `editor.centered`, with the editor part's `editorpart.centeredview`. VS Code keeps most of
+//! them per workspace; there are no workspaces before P21, so this app keeps one set.
 
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +43,54 @@ pub struct LayoutState {
     pub panel_width: Option<f32>,
     /// The panel filled the editor's place when it was last hidden.
     pub panel_was_last_maximized: bool,
+    /// The window was in Zen Mode.
+    pub zen_mode_active: bool,
+    /// What Zen Mode changed, to undo when it ends.
+    pub zen_mode_exit_info: ZenModeExitInfo,
+    /// The editor area is centered: `workbench.action.toggleCenteredLayout`.
+    pub editor_centered: bool,
+    /// The centered layout's sizes, `None` while they are the defaults.
+    pub centered_view: Option<CenteredViewState>,
+}
+
+/// VS Code's `zenMode.exitInfo`: what Zen Mode turned on, and which parts were shown before it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ZenModeExitInfo {
+    pub transitioned_to_full_screen: bool,
+    pub transitioned_to_centered_editor_layout: bool,
+    /// Zen Mode turned Do Not Disturb mode on, so it turns it off again.
+    pub handle_notifications_do_not_disturb_mode: bool,
+    pub was_visible: ZenModeWasVisible,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ZenModeWasVisible {
+    pub side_bar: bool,
+    pub panel: bool,
+}
+
+/// `CenteredViewState` of `base/browser/ui/centered/centeredViewLayout.ts`: the width the
+/// editor keeps with `workbench.editor.centeredLayoutFixedWidth`, and the share of the width at
+/// each side of it otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CenteredViewState {
+    pub target_width: f32,
+    pub left_margin_ratio: f32,
+    pub right_margin_ratio: f32,
+}
+
+impl Default for CenteredViewState {
+    /// `defaultState`.
+    fn default() -> Self {
+        Self {
+            target_width: 900.0,
+            left_margin_ratio: 0.1909,
+            right_margin_ratio: 0.1909,
+        }
+    }
 }
 
 impl Default for LayoutState {
@@ -56,6 +105,10 @@ impl Default for LayoutState {
             panel_height: None,
             panel_width: None,
             panel_was_last_maximized: false,
+            zen_mode_active: false,
+            zen_mode_exit_info: ZenModeExitInfo::default(),
+            editor_centered: false,
+            centered_view: None,
         }
     }
 }

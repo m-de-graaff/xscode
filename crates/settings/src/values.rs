@@ -15,6 +15,7 @@ use crate::explorer::{self, ExplorerOptions, GlobMap};
 use crate::json;
 use crate::search::{QuickOpenOptions, SearchOptions};
 use crate::workbench::WorkbenchOptions;
+use crate::zen_mode::ZenModeOptions;
 
 /// Settings that only the user's file sets: VS Code's `ConfigurationScope.APPLICATION`.
 const APPLICATION_SETTINGS: &[&str] = &["files.hotExit"];
@@ -45,6 +46,8 @@ pub struct Settings {
     pub search: SearchOptions,
     /// `workbench.quickOpen.*` and `workbench.commandPalette.*`.
     pub quick_open: QuickOpenOptions,
+    /// `zenMode.*`.
+    pub zen_mode: ZenModeOptions,
 }
 
 impl Default for Settings {
@@ -62,6 +65,7 @@ impl Default for Settings {
             watcher_exclude: explorer::default_watcher_exclude(),
             search: SearchOptions::default(),
             quick_open: QuickOpenOptions::default(),
+            zen_mode: ZenModeOptions::default(),
         }
     }
 }
@@ -127,9 +131,11 @@ impl Settings {
     /// default. The error is for the user.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut settings = Self::default();
-        for (name, value) in &object(text)? {
+        let file = object(text)?;
+        for (name, value) in &file {
             settings.set(name, value);
         }
+        settings.zen_mode.migrate(&file);
         Ok(settings)
     }
 
@@ -144,6 +150,7 @@ impl Settings {
                 settings.set(name, value);
             }
         }
+        settings.zen_mode.migrate(&folder);
         Ok(settings)
     }
 
@@ -159,6 +166,7 @@ impl Settings {
             || self.explorer.set(name, value)
             || self.search.set(name, value)
             || self.quick_open.set(name, value)
+            || self.zen_mode.set(name, value)
         {
             return;
         }
@@ -631,6 +639,7 @@ mod tests {
                 panel_opens_maximized: OpensMaximized::Always,
                 activity_bar_location: ActivityBarLocation::Top,
                 status_bar_visible: false,
+                ..WorkbenchOptions::default()
             },
             ..Settings::default()
         };

@@ -15,7 +15,9 @@ pub use backup::{BACKUPS_DIR, Backup, Backups, Meta, Resource};
 pub use editors::{
     EditorState, EditorsState, GroupState, Orientation, SerializedGrid, SerializedNode, ViewState,
 };
-pub use layout::{LayoutState, PanelPosition, SideBarView};
+pub use layout::{
+    CenteredViewState, LayoutState, PanelPosition, SideBarView, ZenModeExitInfo, ZenModeWasVisible,
+};
 pub use recent::{
     CommandHistory, EditorHistory, MAX_EDITOR_HISTORY, MAX_RECENT_ENTRIES, RecentlyOpened,
     same_path,
