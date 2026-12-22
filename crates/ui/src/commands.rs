@@ -833,6 +833,10 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::toggle_centered_layout),
     ),
     (
+        "workbench.action.toggleFullScreen",
+        Command::Window(Shell::toggle_full_screen),
+    ),
+    (
         "workbench.action.positionPanelLeft",
         Command::Window(Shell::position_panel_left),
     ),

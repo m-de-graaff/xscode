@@ -2,6 +2,18 @@
 //! Copyright (c) Microsoft Corporation). The title bar stays, as it has the layout controls, but
 //! without the window's buttons, as `titlebarpart.css` hides them in `.fullscreen`.
 
+use gpui::{Context, Window};
+
+use crate::shell::Shell;
+
+impl Shell {
+    /// `workbench.action.toggleFullScreen`.
+    pub fn toggle_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.toggle_fullscreen();
+        cx.notify();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

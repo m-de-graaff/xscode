@@ -107,6 +107,8 @@ pub struct Shell {
     pub search_view: Entity<SearchView>,
     /// What is shown, where and how big.
     pub layout: LayoutState,
+    /// The window is full screen, as it was at the last frame: `isFullscreen`.
+    pub full_screen: bool,
     /// The panel is in the editor's place.
     pub panel_maximized: bool,
     /// The sash that is dragged.
@@ -279,6 +281,7 @@ impl Shell {
             // A panel that was maximized when it was last shown opens so again.
             panel_maximized: !layout.panel_hidden && layout.panel_was_last_maximized,
             layout,
+            full_screen: false,
             sash_drag: None,
             sash_hover: None,
             sash_hover_task: None,
@@ -422,6 +425,9 @@ impl Shell {
         if self.layout.editor_centered {
             context.add("isCenteredLayout");
         }
+        if self.full_screen {
+            context.add("isFullscreen");
+        }
         let notifications = self.notifications.read(cx);
         if notifications.center_visible {
             context.add("notificationCenterVisible");
@@ -435,6 +441,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.full_screen = window.is_fullscreen();
         let viewport = window.viewport_size();
         let parts = self
             .layout_input(viewport.width.as_f32(), viewport.height.as_f32())

@@ -887,6 +887,12 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::Always,
     },
     PaletteCommand {
+        id: "workbench.action.toggleFullScreen",
+        category: Some("View"),
+        title: "Toggle Full Screen",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
         id: "workbench.action.positionPanelLeft",
         category: Some("View"),
         title: "Move Panel Left",
