@@ -28,6 +28,8 @@ use crate::keymap::{self, RunCommand};
 use crate::layout::{
     LayoutInput, PanelInput, SashTarget, Side, default_panel_size, default_side_bar_width,
 };
+use crate::notifications::model::{ItemId, Notification};
+use crate::notifications::{Notifications, NotificationsEvent};
 use crate::panel::{self, PanelAction};
 use crate::parts;
 use crate::quick_access::{Closing, QuickInput};
@@ -119,6 +121,8 @@ pub struct Shell {
     pub quick_closing: Option<Closing>,
     /// How many picks were opened: each animates anew.
     pub quick_opened: usize,
+    /// The notifications, shown as toasts.
+    pub notifications: Entity<Notifications>,
 }
 
 impl Shell {
@@ -231,6 +235,11 @@ impl Shell {
                 })
             })
             .unwrap_or_default();
+        let notifications = cx.new(|_| Notifications::new());
+        cx.subscribe_in(&notifications, window, |shell, _, event, window, cx| {
+            shell.notification_event(event.clone(), window, cx);
+        })
+        .detach();
         let search_view = cx.new(SearchView::new);
         cx.subscribe_in(&search_view, window, |shell, _, event, window, cx| {
             shell.search_view_event(event.clone(), window, cx);
@@ -249,6 +258,7 @@ impl Shell {
             quick_input: None,
             quick_closing: None,
             quick_opened: 0,
+            notifications,
             backend,
             settings: Settings::default(),
             user_files: None,
@@ -275,6 +285,29 @@ impl Shell {
             recently_opened,
             editor_mru: Vec::new(),
             focus,
+        }
+    }
+
+    /// Shows a notification. `None` when it has nothing to show.
+    // The app shows its first notifications from Task 8 of P25 on.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn notify(&mut self, notification: Notification, cx: &mut Context<Self>) -> Option<ItemId> {
+        self.notifications
+            .update(cx, |notifications, cx| notifications.add(notification, cx))
+    }
+
+    fn notification_event(
+        &mut self,
+        event: NotificationsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            NotificationsEvent::Run(run) => run(self, window, cx),
+            NotificationsEvent::Command(id) => {
+                self.run(&id, window, cx);
+            }
+            NotificationsEvent::OpenUrl(url) => cx.open_url(&url),
         }
     }
 
@@ -450,6 +483,16 @@ impl Render for Shell {
             .map(|bounds| self.render_status_bar(bounds, &colors, cx));
 
         let sashes = self.render_sashes(&parts.sashes, &colors, cx);
+        // The toasts sit above the status bar while it shows.
+        let status_bar_shown = parts.status_bar.is_some();
+        let position = self.settings.workbench.notifications_position;
+        let frame = self.notifications.read(cx);
+        if frame.status_bar != status_bar_shown || frame.position != position {
+            self.notifications.update(cx, |notifications, _| {
+                notifications.status_bar = status_bar_shown;
+                notifications.position = position;
+            });
+        }
         let quick_pick = self.render_quick_pick(cx);
 
         div()
@@ -479,6 +522,7 @@ impl Render for Shell {
             .children(panel)
             .children(status_bar)
             .children(sashes)
+            .child(self.notifications.clone())
             .children(quick_pick)
             .children(self.context_menu.as_ref().map(|(menu, _)| menu.clone()))
     }

@@ -1115,6 +1115,118 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         "menu.border",
         [Unset, Unset, Ref("contrastBorder"), Ref("contrastBorder")],
     ),
+    // Buttons that are not the first (`inputColors.ts`), and the notifications' (`theme.ts`).
+    ("button.border", [Ref("contrastBorder"); 4]),
+    (
+        "button.secondaryForeground",
+        [
+            Ref("foreground"),
+            Ref("foreground"),
+            Hex(0xffffffff),
+            Ref("foreground"),
+        ],
+    ),
+    (
+        "button.secondaryBackground",
+        [
+            Ref("list.hoverBackground"),
+            Ref("list.hoverBackground"),
+            Unset,
+            Hex(0xffffffff),
+        ],
+    ),
+    (
+        "button.secondaryBorder",
+        [
+            Transparent("foreground", 0.15),
+            Transparent("foreground", 0.15),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
+        "button.secondaryHoverBackground",
+        [
+            Lighten("list.hoverBackground", 0.2),
+            Lighten("list.hoverBackground", 0.2),
+            Unset,
+            Unset,
+        ],
+    ),
+    (
+        "editorError.foreground",
+        [
+            Hex(0xf14c4cff),
+            Hex(0xe51400ff),
+            Hex(0xf48771ff),
+            Hex(0xb5200dff),
+        ],
+    ),
+    (
+        "editorInfo.foreground",
+        [
+            Hex(0x59a4f9ff),
+            Hex(0x0063d3ff),
+            Hex(0x59a4f9ff),
+            Hex(0x0063d3ff),
+        ],
+    ),
+    (
+        "notificationCenter.border",
+        [
+            Ref("widget.border"),
+            Ref("widget.border"),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
+        "notificationToast.border",
+        [
+            Ref("widget.border"),
+            Ref("widget.border"),
+            Ref("contrastBorder"),
+            Ref("contrastBorder"),
+        ],
+    ),
+    (
+        "notifications.foreground",
+        [Ref("editorWidget.foreground"); 4],
+    ),
+    (
+        "notifications.background",
+        [Ref("editorWidget.background"); 4],
+    ),
+    (
+        "notificationLink.foreground",
+        [Ref("textLink.foreground"); 4],
+    ),
+    ("notificationCenterHeader.foreground", [Unset; 4]),
+    (
+        "notificationCenterHeader.background",
+        [
+            Lighten("notifications.background", 0.3),
+            Darken("notifications.background", 0.05),
+            Ref("notifications.background"),
+            Ref("notifications.background"),
+        ],
+    ),
+    (
+        "notifications.border",
+        [Ref("notificationCenterHeader.background"); 4],
+    ),
+    (
+        "notificationsErrorIcon.foreground",
+        [Ref("editorError.foreground"); 4],
+    ),
+    (
+        "notificationsWarningIcon.foreground",
+        [Ref("editorWarning.foreground"); 4],
+    ),
+    (
+        "notificationsInfoIcon.foreground",
+        [Ref("editorInfo.foreground"); 4],
+    ),
 ];
 
 /// The default of a color, `None` when it has none or is not known.

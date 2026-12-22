@@ -1,7 +1,102 @@
 //! The toasts: VS Code 1.150.0's `notificationsToasts.ts` and `media/notificationsToasts.css`
 //! (MIT, Copyright (c) Microsoft Corporation). New notifications show at the bottom right, 3 px
-//! from the window's side and above the status bar, newest at the bottom, each 4 px apart and
-//! at most 450 px wide, 4 px corners with VS Code's large shadow.
+//! from the window's side and above the status bar, the newest at the top, each with 4 px
+//! around it and at most 450 px wide, with 4 px corners and VS Code's large shadow.
+
+use gpui::{AnyElement, BoxShadow, Context, IntoElement, Window, div, point, prelude::*, px, rgba};
+
+use crate::active_theme;
+use crate::notifications::Notifications;
+use crate::notifications::row;
+
+/// `NotificationsToasts.MAX_WIDTH`.
+const MAX_WIDTH: f32 = 450.0;
+/// From the window's side, and from the bottom: `notificationsToasts.css`.
+const INSET: f32 = 3.0;
+const STATUS_BAR_HEIGHT: f32 = 22.0;
+/// Around each toast.
+const TOAST_MARGIN: f32 = 4.0;
+const RADIUS: f32 = 4.0;
+/// `--vscode-shadow-lg`.
+const SHADOW_BLUR: f32 = 12.0;
+const SHADOW: u32 = 0x00000024;
+
+/// The toasts, at the bottom right of the window.
+pub fn render(
+    notifications: &mut Notifications,
+    window: &mut Window,
+    cx: &mut Context<Notifications>,
+) -> AnyElement {
+    let colors = active_theme::colors(cx);
+    let viewport = window.viewport_size();
+    // `computeMaxDimensions`: 8 px from each side at most.
+    let width = MAX_WIDTH.min(viewport.width.as_f32() - 2.0 * 8.0).max(0.0);
+    let mut elements = Vec::new();
+    for id in notifications.toasts.clone() {
+        let Some(item) = notifications.model.get(id) else {
+            continue;
+        };
+        let layout = row::measure(item, window);
+        // A notification that shows nothing more expanded is not expanded
+        // (`collapse(true)` in `getHeight`).
+        if item.expanded() && row::height(item, layout) == row::ROW_HEIGHT {
+            notifications.model.collapse_quietly(id);
+        }
+        notifications.layouts.insert(id, layout);
+        let Some(item) = notifications.model.get(id) else {
+            continue;
+        };
+        let height = row::height(item, layout);
+        let hovered = notifications.hovered == Some(id);
+        let content = row::row(item, layout, hovered, notifications.position, &colors, cx);
+        let border = colors.notification_toast_border;
+        let toast = div()
+            .id(("notification-toast", id.0))
+            .m(px(TOAST_MARGIN))
+            .rounded(px(RADIUS))
+            .when(border & 0xff != 0, |toast| {
+                toast.border_1().border_color(rgba(border))
+            })
+            .bg(rgba(colors.notifications_bg))
+            .text_color(rgba(colors.notifications_fg))
+            .text_size(px(13.0))
+            .shadow(vec![BoxShadow {
+                color: rgba(SHADOW).into(),
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(SHADOW_BLUR),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
+            .occlude()
+            .on_hover(cx.listener(move |notifications, hovered: &bool, _, cx| {
+                notifications.set_hovered(id, *hovered, cx)
+            }))
+            .child(
+                div()
+                    .debug_selector(move || format!("notification-toast-{}", id.0))
+                    .w(px(width))
+                    .h(px(height))
+                    .overflow_hidden()
+                    .rounded(px(RADIUS))
+                    .child(content),
+            );
+        elements.push(toast.into_any_element());
+    }
+    let bottom = if notifications.status_bar {
+        STATUS_BAR_HEIGHT + INSET
+    } else {
+        INSET
+    };
+    div()
+        .debug_selector(|| "notification-toasts".into())
+        .absolute()
+        .right(px(INSET))
+        .bottom(px(bottom))
+        .flex()
+        .flex_col()
+        .children(elements)
+        .into_any_element()
+}
 
 #[cfg(test)]
 mod tests {
@@ -64,21 +159,22 @@ mod tests {
         let id = notify(&shell, Notification::new(Severity::Info, "Hello"), cx);
 
         // 3 px from the right, 25 px from the bottom (the 22 px status bar and 3), the toast 4 px
-        // inside that; 450 wide and one 42 px row: 10 px above and below a 22 px line.
+        // inside that, in the palette's 1 px border; 450 wide and one 42 px row: 10 px above and
+        // below a 22 px line.
         let toast = bounds(cx, part("toast", id));
         assert_eq!(
             toast,
-            Bounds::new(point(px(743.0), px(729.0)), size(px(450.0), px(42.0)))
+            Bounds::new(point(px(742.0), px(728.0)), size(px(450.0), px(42.0)))
         );
         // The icon 5 px and 4 px in, 16 px wide and as high as the line; the message 4 px after
         // it.
         let icon = bounds(cx, part("icon", id));
         assert_eq!(
             icon,
-            Bounds::new(point(px(752.0), px(739.0)), size(px(16.0), px(22.0)))
+            Bounds::new(point(px(751.0), px(738.0)), size(px(16.0), px(22.0)))
         );
         let message = bounds(cx, part("message", id));
-        assert_eq!(message.origin, point(px(772.0), px(739.0)));
+        assert_eq!(message.origin, point(px(771.0), px(738.0)));
         assert_eq!(message.size.height, px(22.0));
     }
 

@@ -10,7 +10,9 @@ use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
-use gpui::{App, Window};
+use gpui::{Context, Window};
+
+use crate::shell::Shell;
 
 /// `NotificationViewItem.MAX_MESSAGE_LENGTH`, counted in characters (VS Code counts UTF-16 units).
 const MAX_MESSAGE_LENGTH: usize = 1000;
@@ -196,8 +198,8 @@ impl Source {
     }
 }
 
-/// What a button or a menu item of a notification does.
-pub type Run = Rc<dyn Fn(&mut Window, &mut App)>;
+/// What a button or a menu item of a notification does, in the window.
+pub type Run = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
 /// A button, or an item of the notification's gear menu: VS Code's `IAction`, and
 /// `ChoiceAction`'s `keepOpen`.
@@ -212,7 +214,11 @@ pub struct Action {
 }
 
 impl Action {
-    pub fn new(id: &str, label: &str, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    pub fn new(
+        id: &str,
+        label: &str,
+        run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    ) -> Self {
         Self {
             id: id.to_owned(),
             label: label.to_owned(),
@@ -814,7 +820,7 @@ mod tests {
     use super::*;
 
     fn noop() -> Action {
-        Action::new("id", "label", |_, _| {})
+        Action::new("id", "label", |_, _, _| {})
     }
 
     fn info(message: impl Into<Text>) -> Notification {
@@ -1052,7 +1058,7 @@ mod tests {
         model.update_severity(id, Severity::Warning);
         model.update_actions(
             id,
-            Actions::primary(vec![Action::new("id2", "label", |_, _| {})]),
+            Actions::primary(vec![Action::new("id2", "label", |_, _, _| {})]),
         );
         assert_eq!(
             kinds(&mut model),
