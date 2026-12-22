@@ -283,6 +283,7 @@ impl Shell {
             return;
         }
         if let Some(doc) = open {
+            let id = doc.id;
             let view = doc.view.clone();
             let text = view.read(cx).editor.buffer().text();
             match set_setting(&text, key, &value) {
@@ -292,8 +293,10 @@ impl Shell {
                         view.editor.edit(&[edit]);
                         cx.notify();
                     });
-                    // Saving applies the settings.
-                    self.save_file(window, cx);
+                    // Saving applies the settings. Another file can be the active one.
+                    self.start(window, cx, async move |shell, cx| {
+                        save_doc(&shell, id, cx).await;
+                    });
                 }
                 Err(_) => {
                     self.notify(invalid_settings(), cx);

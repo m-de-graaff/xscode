@@ -288,6 +288,28 @@ fn toggling_without_a_settings_file_makes_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn save_and_retry_writes_the_settings_and_not_the_active_file(cx: &mut TestAppContext) {
+    let (dir, shell, cx) = start(cx, Some(r#"{ "editor.tabSize": 2 }"#), None);
+    let other = dir.path().join("a.txt");
+    fs::write(&other, "one").unwrap();
+    cx.simulate_keystrokes("ctrl-,");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-end enter");
+    let file = other.clone();
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open(file, window, cx)));
+    cx.run_until_parked();
+    cx.simulate_input("x");
+    run(&shell, "editor.action.toggleStickyScroll", cx);
+    press(&shell, "Save and Retry", cx);
+    let written = fs::read_to_string(path(&dir, SETTINGS)).unwrap();
+    assert!(
+        written.contains(r#""editor.stickyScroll.enabled": false"#),
+        "{written}"
+    );
+    assert_eq!(fs::read_to_string(&other).unwrap(), "one");
+}
+
+#[gpui::test]
 fn settings_with_a_mistake_or_unsaved_changes_are_not_written(cx: &mut TestAppContext) {
     let (dir, shell, cx) = start(cx, Some(r#"{ "editor.tabSize": 2 }"#), None);
     cx.simulate_keystrokes("ctrl-,");
