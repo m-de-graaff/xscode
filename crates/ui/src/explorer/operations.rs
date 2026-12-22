@@ -727,7 +727,8 @@ pub(crate) mod tests {
         // The click opened src: lib.rs, in it, is next.
         keys(cx, "down");
         keys(cx, "ctrl-v");
-        answer(cx, "OK");
+        // An error notification, not a question.
+        assert!(!cx.has_pending_prompt());
         assert!(!dir.path().join("src").join("src").exists());
         assert_eq!(fs::read_dir(dir.path().join("src")).unwrap().count(), 1);
     }

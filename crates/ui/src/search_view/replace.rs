@@ -568,6 +568,8 @@ mod tests {
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 
     use super::*;
+    use crate::notifications::model::Severity;
+    use crate::notifications::testing::{Listed, listed};
     use crate::search_view::run::tests::{found, press_alt, setup, start, view};
 
     fn search(text: &str, cx: &mut VisualTestContext) {
@@ -830,6 +832,43 @@ mod tests {
         let read = |name: &str| fs::read_to_string(setup.project.path().join(name)).unwrap();
         assert_eq!(read("a.txt"), "hello world\nhello again\n");
         assert_eq!(read("notes.md"), "Hello\n");
+    }
+
+    #[gpui::test]
+    fn undo_after_a_file_changed_is_a_warning(cx: &mut TestAppContext) {
+        let setup = setup();
+        let (shell, cx) = start(cx, &setup);
+        search("hello", cx);
+        replace_with(&shell, "bye", cx);
+        run(&shell, "search.action.replaceAll", cx);
+        cx.simulate_prompt_answer("Replace");
+        cx.run_until_parked();
+        let a = setup.project.path().join("a.txt");
+        let modified = fs::metadata(&a).unwrap().modified().unwrap();
+        fs::write(&a, "theirs\n").unwrap();
+        let file = fs::File::options().write(true).open(&a).unwrap();
+        file.set_modified(modified + std::time::Duration::from_secs(2))
+            .unwrap();
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell
+                    .search_view
+                    .update(cx, |view, cx| window.focus(&view.list.focus, cx));
+            })
+        });
+        cx.simulate_keystrokes("ctrl-z");
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(
+            listed(&shell, cx),
+            [Listed {
+                severity: Severity::Warning,
+                message: "Could not undo 'Replace' across all files. Changes were made to a.txt"
+                    .to_owned(),
+                buttons: Vec::new(),
+            }]
+        );
+        assert_eq!(fs::read_to_string(&a).unwrap(), "theirs\n");
     }
 
     #[gpui::test]

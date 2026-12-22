@@ -370,3 +370,138 @@ pub fn message_box(message: &Message, colors: &Colors) -> impl IntoElement {
         .border_color(rgba(border))
         .child(StyledText::new(text).with_highlights(bold))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+
+    use crate::keymap;
+    use crate::notifications::model::Severity;
+    use crate::notifications::testing::{Listed, listed, press};
+    use crate::shell::Shell;
+
+    /// A window whose explorer shows a folder with `src/lib.rs` in it.
+    fn start(
+        cx: &mut TestAppContext,
+    ) -> (tempfile::TempDir, Entity<Shell>, &mut VisualTestContext) {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src").join("lib.rs"), "").unwrap();
+        cx.update(keymap::install);
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            Shell::new(Arc::new(backend::LocalBackend), None, window, cx)
+        });
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        let root = dir.path().to_owned();
+        shell.update(cx, |shell, cx| {
+            shell.explorer.update(cx, |explorer, cx| {
+                explorer.set_root(Some(root), &[], 0.0, cx)
+            });
+        });
+        cx.run_until_parked();
+        (dir, shell, cx)
+    }
+
+    fn run(shell: &Entity<Shell>, id: &str, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell
+                    .explorer
+                    .update(cx, |explorer, cx| explorer.run(id, window, cx))
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    fn select(shell: &Entity<Shell>, path: &Path, cx: &mut VisualTestContext) {
+        shell.update(cx, |shell, cx| {
+            shell.explorer.update(cx, |explorer, cx| {
+                explorer.reveal_file(path, cx);
+                explorer.selection.set(path);
+            });
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_file_that_cannot_be_made_is_an_error_with_retry(cx: &mut TestAppContext) {
+        let (dir, shell, cx) = start(cx);
+        let src = dir.path().join("src");
+        select(&shell, &src, cx);
+        run(&shell, "explorer.newFile", cx);
+        cx.simulate_input("new.txt");
+        // Another program makes it meanwhile.
+        fs::write(src.join("new.txt"), "theirs").unwrap();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        let error = listed(&shell, cx).remove(0);
+        assert_eq!(error.severity, Severity::Error);
+        assert!(
+            error
+                .message
+                .starts_with("Unable to create file 'new.txt'."),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.buttons, ["Retry"]);
+        fs::remove_file(src.join("new.txt")).unwrap();
+        press(&shell, "Retry", cx);
+        assert_eq!(fs::read(src.join("new.txt")).unwrap(), b"");
+        assert_eq!(listed(&shell, cx), []);
+    }
+
+    #[gpui::test]
+    fn a_rename_that_fails_is_an_error(cx: &mut TestAppContext) {
+        let (dir, shell, cx) = start(cx);
+        let src = dir.path().join("src");
+        select(&shell, &src, cx);
+        run(&shell, "renameFile", cx);
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("main");
+        // Another program takes it away meanwhile.
+        fs::remove_dir_all(&src).unwrap();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        let listed = listed(&shell, cx);
+        assert_eq!(listed.len(), 1);
+        assert!(
+            listed[0].message.starts_with("Unable to rename to 'main'."),
+            "{:?}",
+            listed[0]
+        );
+        assert_eq!(
+            listed[0],
+            Listed {
+                buttons: Vec::new(),
+                ..listed[0].clone()
+            }
+        );
+    }
+
+    #[gpui::test]
+    fn pasting_a_folder_into_itself_is_an_error(cx: &mut TestAppContext) {
+        let (dir, shell, cx) = start(cx);
+        let inner = dir.path().join("src").join("inner");
+        fs::create_dir(&inner).unwrap();
+        cx.run_until_parked();
+        select(&shell, &dir.path().join("src"), cx);
+        run(&shell, "filesExplorer.copy", cx);
+        select(&shell, &inner, cx);
+        run(&shell, "filesExplorer.paste", cx);
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(
+            listed(&shell, cx),
+            [Listed {
+                severity: Severity::Error,
+                message: "File to paste is an ancestor of the destination folder".to_owned(),
+                buttons: Vec::new(),
+            }]
+        );
+    }
+}
