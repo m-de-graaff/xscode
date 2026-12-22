@@ -26,6 +26,8 @@ mod goto_line;
 mod icons;
 mod keymap;
 mod layout;
+// The toasts and the center use the model from Task 4 of P25 on; until then it is only tested.
+#[allow(dead_code)]
 mod notifications;
 mod open_recent;
 mod panel;
