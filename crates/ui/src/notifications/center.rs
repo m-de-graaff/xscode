@@ -49,6 +49,8 @@ impl Notifications {
         self.hovered = None;
         self.center_visible = true;
         self.new_count = 0;
+        // `focusFirst`.
+        self.focused_id = self.model.notifications().first().map(|item| item.id);
         let ids: Vec<_> = self
             .model
             .notifications()
@@ -68,6 +70,8 @@ impl Notifications {
         self.center_visible = false;
         self.new_count = 0;
         self.hovered = None;
+        self.focused_id = None;
+        cx.emit(NotificationsEvent::FocusEditor);
         let ids: Vec<_> = self
             .model
             .notifications()
@@ -78,14 +82,6 @@ impl Notifications {
             self.model.update_visibility(id, false);
         }
         cx.notify();
-    }
-
-    pub fn toggle_center(&mut self, cx: &mut Context<Self>) {
-        if self.center_visible {
-            self.hide_center(cx);
-        } else {
-            self.show_center(cx);
-        }
     }
 
     /// `clearAll`: hides the center and closes every notification without progress running.
@@ -284,7 +280,16 @@ pub fn render(
         };
         let height = row::height(item, layout);
         let hovered = notifications.hovered == Some(id);
-        let content = row::row(item, layout, hovered, notifications.position, &colors, cx);
+        let focused = notifications.row_focused(id, window);
+        let content = row::row(
+            item,
+            layout,
+            hovered || focused,
+            focused,
+            notifications.position,
+            &colors,
+            cx,
+        );
         let last = index + 1 == count;
         let border = colors.notifications_border;
         rows.push(
@@ -298,6 +303,12 @@ pub fn render(
                 .on_hover(cx.listener(move |notifications, hovered: &bool, _, cx| {
                     notifications.set_hovered(id, *hovered, cx)
                 }))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |notifications, _, window, cx| {
+                        notifications.focus_on(id, window, cx)
+                    }),
+                )
                 .child(content)
                 // `border-bottom: 1px solid notifications.border`, but under the last.
                 .when(!last && border & 0xff != 0, |row| {
@@ -422,6 +433,10 @@ pub fn render(
             inset: false,
         }])
         .occlude()
+        // The list of the center: `notificationFocus` and `listFocus`.
+        .track_focus(&notifications.focus)
+        .key_context("notificationFocus listFocus")
+        .on_action(cx.listener(super::keyboard::on_list_command))
         .child(header)
         .child(
             div()
@@ -442,10 +457,12 @@ pub fn render(
 }
 
 impl Shell {
-    /// `notifications.showList`
-    pub fn show_notifications(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.notifications
-            .update(cx, |notifications, cx| notifications.show_center(cx));
+    /// `notifications.showList`: the center, with the keyboard on its first notification.
+    pub fn show_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.notifications.update(cx, |notifications, cx| {
+            notifications.show_center(cx);
+            window.focus(&notifications.focus, cx);
+        });
     }
 
     /// `notifications.hideList`
@@ -455,9 +472,12 @@ impl Shell {
     }
 
     /// `notifications.toggleList`
-    pub fn toggle_notifications(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.notifications
-            .update(cx, |notifications, cx| notifications.toggle_center(cx));
+    pub fn toggle_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.notifications.read(cx).center_visible {
+            self.hide_notifications(window, cx);
+        } else {
+            self.show_notifications(window, cx);
+        }
     }
 
     /// `notifications.clearAll`

@@ -51,6 +51,8 @@ pub enum Shown {
     SearchEditor,
     /// `notificationCenterVisible`.
     NotificationCenterVisible,
+    /// `notificationToastsVisible`.
+    NotificationToastsVisible,
 }
 
 /// A command of the palette.
@@ -933,6 +935,18 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::Always,
     },
     PaletteCommand {
+        id: "notification.acceptPrimaryAction",
+        category: Some("Notifications"),
+        title: "Accept Notification Primary Action",
+        shown: Shown::Always,
+    },
+    PaletteCommand {
+        id: "notifications.focusToasts",
+        category: Some("Notifications"),
+        title: "Focus Notification Toast",
+        shown: Shown::NotificationToastsVisible,
+    },
+    PaletteCommand {
         id: "workbench.action.editor.changeEOL",
         category: None,
         title: "Change End of Line Sequence",
@@ -1162,6 +1176,7 @@ impl Shell {
             Shown::SearchEditor => self.active_search_editor().is_some(),
             Shown::PreviewEditors => self.settings.editors.enable_preview,
             Shown::NotificationCenterVisible => self.notifications.read(cx).center_visible,
+            Shown::NotificationToastsVisible => self.notifications.read(cx).toasts_visible(),
             Shown::NotLastInGroup => group
                 .model
                 .active_index()

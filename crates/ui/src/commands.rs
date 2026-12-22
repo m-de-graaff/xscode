@@ -870,6 +870,50 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::clear_all_notifications),
     ),
     (
+        "notifications.focusToasts",
+        Command::Window(Shell::focus_toasts),
+    ),
+    (
+        "notifications.hideToasts",
+        Command::Window(Shell::hide_toasts),
+    ),
+    (
+        "notifications.focusNextToast",
+        Command::Window(Shell::focus_next_toast),
+    ),
+    (
+        "notifications.focusPreviousToast",
+        Command::Window(Shell::focus_previous_toast),
+    ),
+    (
+        "notifications.focusFirstToast",
+        Command::Window(Shell::focus_first_toast),
+    ),
+    (
+        "notifications.focusLastToast",
+        Command::Window(Shell::focus_last_toast),
+    ),
+    (
+        "notification.expand",
+        Command::Window(Shell::expand_notification),
+    ),
+    (
+        "notification.collapse",
+        Command::Window(Shell::collapse_notification),
+    ),
+    (
+        "notification.toggle",
+        Command::Window(Shell::toggle_notification),
+    ),
+    (
+        "notification.clear",
+        Command::Window(Shell::clear_notification),
+    ),
+    (
+        "notification.acceptPrimaryAction",
+        Command::Window(Shell::accept_notification_primary_action),
+    ),
+    (
         "workbench.action.setNotificationsPosition.bottomRight",
         Command::Window(Shell::notifications_bottom_right),
     ),

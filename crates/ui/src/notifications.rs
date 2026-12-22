@@ -4,9 +4,9 @@
 //! each drawn as a row of `notificationsViewer.ts` (`row.rs`). A button, a link or a menu goes
 //! to the shell as a [`NotificationsEvent`].
 
-// Priorities, stickiness and filters are used from Tasks 4 and 7 of P25 on.
 pub mod center;
 pub mod keyboard;
+// Priorities and filters are used from Task 7 of P25 on.
 #[allow(dead_code)]
 pub mod model;
 pub mod row;
@@ -16,7 +16,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Context, EventEmitter, IntoElement, Pixels, Point, Render, Task, Window, div, prelude::*,
+    Context, EventEmitter, FocusHandle, IntoElement, Pixels, Point, Render, Task, Window, div,
+    prelude::*,
 };
 use settings::NotificationsPosition;
 
@@ -37,6 +38,8 @@ pub enum NotificationsEvent {
     OpenUrl(String),
     /// A dropdown of the center, at the mouse.
     Menu(Vec<MenuEntry>, Point<Pixels>),
+    /// The focused notification went: the editor gets the keyboard if they had it.
+    FocusEditor,
 }
 
 pub struct Notifications {
@@ -63,6 +66,12 @@ pub struct Notifications {
     added: Option<(Instant, usize)>,
     /// The center shows, in place of the toasts.
     pub center_visible: bool,
+    /// The keyboard in the center or in a toast: `notificationFocus`.
+    pub focus: FocusHandle,
+    /// The focused notification of the center or of the toasts, while they have the keyboard.
+    focused_id: Option<ItemId>,
+    /// The toasts drawn at the last draw, newest first.
+    shown_toasts: Vec<ItemId>,
     /// The notifications added while the center did not show, less those closed meanwhile: the
     /// bell's dot (`newNotificationsCount`).
     new_count: usize,
@@ -83,15 +92,12 @@ const SPAM_LIMIT: usize = 3;
 
 impl EventEmitter<NotificationsEvent> for Notifications {}
 
-impl Default for Notifications {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Notifications {
-    pub fn new() -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
+            focus: cx.focus_handle(),
+            focused_id: None,
+            shown_toasts: Vec::new(),
             model: Model::default(),
             position: NotificationsPosition::BottomRight,
             status_bar: true,
@@ -256,7 +262,7 @@ impl Notifications {
             if !self.waiting.contains(&id) {
                 self.waiting.push(id);
             }
-        } else if item.sticky() || self.hovered == Some(id) {
+        } else if item.sticky() || self.hovered == Some(id) || self.focused_id == Some(id) {
             self.arm(id, cx);
         } else {
             self.remove_toast(id, cx);
@@ -300,6 +306,9 @@ impl Notifications {
                 ChangeKind::Remove => {
                     if !self.center_visible {
                         self.new_count = self.new_count.saturating_sub(1);
+                    }
+                    if self.focused_id == Some(change.item) {
+                        self.focus_after_removal(change.item, change.index, cx);
                     }
                     self.remove_toast(change.item, cx);
                 }

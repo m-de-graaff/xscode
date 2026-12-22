@@ -62,6 +62,7 @@ pub fn render(
     let top_right = notifications.position == NotificationsPosition::TopRight;
     let mut shown = 0;
     let mut elements = Vec::new();
+    notifications.shown_toasts.clear();
     for id in notifications.toasts.clone() {
         let Some(item) = notifications.model.get(id) else {
             continue;
@@ -91,11 +92,21 @@ pub fn render(
             continue;
         }
         shown += 1;
+        notifications.shown_toasts.push(id);
         let Some(item) = notifications.model.get(id) else {
             continue;
         };
         let hovered = notifications.hovered == Some(id);
-        let content = row::row(item, layout, hovered, notifications.position, &colors, cx);
+        let focused = notifications.row_focused(id, window);
+        let content = row::row(
+            item,
+            layout,
+            hovered || focused,
+            focused,
+            notifications.position,
+            &colors,
+            cx,
+        );
         let toast_width = width + if bordered { 2.0 } else { 0.0 };
         let toast = div()
             .id(("notification-toast", id.0))
@@ -119,6 +130,12 @@ pub fn render(
             .on_hover(cx.listener(move |notifications, hovered: &bool, _, cx| {
                 notifications.set_hovered(id, *hovered, cx)
             }))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |notifications, _, window, cx| {
+                    notifications.focus_on(id, window, cx)
+                }),
+            )
             .child(
                 div()
                     .debug_selector(move || format!("notification-toast-{}", id.0))
@@ -158,7 +175,13 @@ pub fn render(
         .debug_selector(|| "notification-toasts".into())
         .absolute()
         .flex()
-        .flex_col();
+        .flex_col()
+        // While the center shows, it has the keyboard.
+        .when(!notifications.center_visible, |container| {
+            container
+                .track_focus(&notifications.focus)
+                .key_context("notificationFocus")
+        });
     let container = match notifications.position {
         NotificationsPosition::BottomRight => container.right(px(INSET)).bottom(px(bottom)),
         NotificationsPosition::BottomLeft => container.left(px(INSET)).bottom(px(bottom)),

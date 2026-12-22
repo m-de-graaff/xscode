@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use backend::Backend;
 use gpui::{
-    Context, Entity, FocusHandle, IntoElement, Render, SharedString, Task, Window, div, prelude::*,
-    rgba,
+    App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Task, Window, div,
+    prelude::*, rgba,
 };
 use settings::{ActivityBarLocation, PanelLocation, Settings, SideBarLocation};
 use state::{
@@ -235,9 +235,17 @@ impl Shell {
                 })
             })
             .unwrap_or_default();
-        let notifications = cx.new(|_| Notifications::new());
+        let notifications = cx.new(Notifications::new);
         cx.subscribe_in(&notifications, window, |shell, _, event, window, cx| {
             shell.notification_event(event.clone(), window, cx);
+        })
+        .detach();
+        // A notification is focused only while the center or a toast has the keyboard.
+        let notification_focus = notifications.read(cx).focus.clone();
+        cx.on_blur(&notification_focus, window, |shell, _, cx| {
+            shell.notifications.update(cx, |notifications, cx| {
+                notifications.forget_focus(cx);
+            });
         })
         .detach();
         // Toasts wait for the window to be active before they start to hide.
@@ -320,6 +328,11 @@ impl Shell {
                 self.run(&id, window, cx);
             }
             NotificationsEvent::OpenUrl(url) => cx.open_url(&url),
+            NotificationsEvent::FocusEditor => {
+                if self.notifications.read(cx).focus.is_focused(window) {
+                    self.focus_active_editor(window, cx);
+                }
+            }
             NotificationsEvent::Menu(entries, position) => {
                 self.show_context_menu(entries, position, MenuOwner::Notifications, window, cx);
             }
@@ -383,8 +396,9 @@ pub fn panel_location(position: PanelPosition) -> PanelLocation {
 }
 
 impl Shell {
-    /// The window's context for keys: `editorIsOpen`, `activeEditorIsPinned`, and the groups'.
-    pub(crate) fn key_context(&self) -> gpui::KeyContext {
+    /// The window's context for keys: `editorIsOpen`, `activeEditorIsPinned`, the groups', and
+    /// whether the notification center or toasts show.
+    pub(crate) fn key_context(&self, cx: &App) -> gpui::KeyContext {
         let mut context = gpui::KeyContext::default();
         if self.active_doc().is_some() {
             context.add("editorIsOpen");
@@ -398,6 +412,13 @@ impl Shell {
         }
         if self.editors.history.can_go_forward() {
             context.add("canNavigateForward");
+        }
+        let notifications = self.notifications.read(cx);
+        if notifications.center_visible {
+            context.add("notificationCenterVisible");
+        }
+        if notifications.toasts_visible() {
+            context.add("notificationToastsVisible");
         }
         context
     }
@@ -511,7 +532,7 @@ impl Render for Shell {
         let quick_pick = self.render_quick_pick(cx);
 
         div()
-            .key_context(self.key_context())
+            .key_context(self.key_context(cx))
             .track_focus(&self.focus)
             .on_action(cx.listener(|shell, command: &RunCommand, window, cx| {
                 if shell.run(&command.id, window, cx) {

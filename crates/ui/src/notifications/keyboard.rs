@@ -6,6 +6,270 @@
 //! `notificationCenterVisible` and `notificationToastsVisible`, and a focused notification
 //! `notificationFocus`.
 
+use gpui::{App, Context, Window};
+
+use crate::keymap::RunCommand;
+use crate::notifications::model::ItemId;
+use crate::notifications::{Notifications, NotificationsEvent};
+use crate::shell::Shell;
+
+impl Notifications {
+    /// The focused notification, while the center or a toast has the keyboard.
+    pub fn focused(&self, window: &Window) -> Option<ItemId> {
+        self.focused_id.filter(|_| self.focus.is_focused(window))
+    }
+
+    /// Whether the row of this notification is the focused one, as `.monaco-list:focus
+    /// .monaco-list-row.focused`.
+    pub(super) fn row_focused(&self, id: ItemId, window: &Window) -> bool {
+        self.focused(window) == Some(id)
+    }
+
+    /// The keyboard went elsewhere.
+    pub fn forget_focus(&mut self, cx: &mut Context<Self>) {
+        self.focused_id = None;
+        cx.notify();
+    }
+
+    /// `notificationToastsVisible`.
+    pub fn toasts_visible(&self) -> bool {
+        !self.toasts.is_empty()
+    }
+
+    /// Takes the keyboard to this notification, in the center or in its toast.
+    pub(super) fn focus_on(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        self.focused_id = Some(id);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// The focused notification went: in the center the row now at its place, or the one above
+    /// it; among the toasts the next, or the one before (`removeToast`); otherwise the editor.
+    pub(super) fn focus_after_removal(&mut self, id: ItemId, index: usize, cx: &mut Context<Self>) {
+        let next = if self.center_visible {
+            let notifications = self.model.notifications();
+            notifications
+                .get(index)
+                .or_else(|| {
+                    index
+                        .checked_sub(1)
+                        .and_then(|index| notifications.get(index))
+                })
+                .map(|item| item.id)
+        } else {
+            self.shown_toasts
+                .iter()
+                .position(|toast| *toast == id)
+                .and_then(|at| {
+                    self.shown_toasts
+                        .get(at + 1)
+                        .or_else(|| at.checked_sub(1).and_then(|at| self.shown_toasts.get(at)))
+                        .copied()
+                })
+        };
+        self.focused_id = next;
+        if next.is_none() {
+            cx.emit(NotificationsEvent::FocusEditor);
+        }
+    }
+
+    /// `notifications.hideToasts`: the notifications stay, in the center.
+    pub fn hide_toasts(&mut self, cx: &mut Context<Self>) {
+        for id in self.toasts.clone() {
+            self.remove_toast(id, cx);
+        }
+        if !self.center_visible {
+            self.focused_id = None;
+            cx.emit(NotificationsEvent::FocusEditor);
+        }
+    }
+
+    /// The notification the keyboard is on (`getNotificationFromContext`).
+    fn current(&self) -> Option<ItemId> {
+        self.focused_id.filter(|id| self.model.get(*id).is_some())
+    }
+
+    /// Moves the focus among the shown toasts, or in the center among its rows: `by` rows, or to
+    /// the first or the last.
+    fn move_focus(&mut self, to: Move, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let ids: Vec<ItemId> = if self.center_visible {
+            self.model
+                .notifications()
+                .iter()
+                .map(|item| item.id)
+                .collect()
+        } else {
+            self.shown_toasts.clone()
+        };
+        let Some(last) = ids.len().checked_sub(1) else {
+            return false;
+        };
+        let at = self
+            .focused_id
+            .and_then(|id| ids.iter().position(|other| *other == id));
+        let target = match (to, at) {
+            (Move::First, _) => 0,
+            (Move::Last, _) => last,
+            (Move::Next, Some(at)) => (at + 1).min(last),
+            (Move::Previous, Some(at)) => at.saturating_sub(1),
+            (Move::Next | Move::Previous, None) => 0,
+        };
+        self.focus_on(ids[target], window, cx);
+        true
+    }
+
+    /// The commands of a focused notification, and those of the list of the center; `false` for
+    /// any other.
+    pub(super) fn run_key(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let center = self.center_visible;
+        match id {
+            "list.focusDown" if center => self.move_focus(Move::Next, window, cx),
+            "list.focusUp" if center => self.move_focus(Move::Previous, window, cx),
+            "list.focusFirst" | "list.focusPageUp" if center => {
+                self.move_focus(Move::First, window, cx)
+            }
+            "list.focusLast" | "list.focusPageDown" if center => {
+                self.move_focus(Move::Last, window, cx)
+            }
+            _ => false,
+        }
+    }
+
+    /// `notifications.focusNextToast` and the others, while a toast has the keyboard.
+    fn focus_toast(&mut self, to: Move, window: &mut Window, cx: &mut Context<Self>) {
+        if self.center_visible || !self.focus.is_focused(window) {
+            return;
+        }
+        self.move_focus(to, window, cx);
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Move {
+    First,
+    Last,
+    Next,
+    Previous,
+}
+
+impl Shell {
+    fn with_notifications<R>(
+        &mut self,
+        cx: &mut App,
+        update: impl FnOnce(&mut Notifications, &mut Context<Notifications>) -> R,
+    ) -> R {
+        self.notifications.update(cx, update)
+    }
+
+    /// `notifications.focusToasts`: the newest toast.
+    pub fn focus_toasts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_notifications(cx, |notifications, cx| {
+            if notifications.center_visible {
+                return;
+            }
+            if let Some(first) = notifications.shown_toasts.first().copied() {
+                notifications.focus_on(first, window, cx);
+            }
+        });
+    }
+
+    /// `notifications.hideToasts`
+    pub fn hide_toasts(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.with_notifications(cx, |notifications, cx| notifications.hide_toasts(cx));
+    }
+
+    /// `notifications.focusNextToast`
+    pub fn focus_next_toast(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_notifications(cx, |n, cx| n.focus_toast(Move::Next, window, cx));
+    }
+
+    /// `notifications.focusPreviousToast`
+    pub fn focus_previous_toast(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_notifications(cx, |n, cx| n.focus_toast(Move::Previous, window, cx));
+    }
+
+    /// `notifications.focusFirstToast`
+    pub fn focus_first_toast(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_notifications(cx, |n, cx| n.focus_toast(Move::First, window, cx));
+    }
+
+    /// `notifications.focusLastToast`
+    pub fn focus_last_toast(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_notifications(cx, |n, cx| n.focus_toast(Move::Last, window, cx));
+    }
+
+    /// `notification.expand`
+    pub fn expand_notification(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.with_notifications(cx, |n, cx| {
+            if let Some(id) = n.current() {
+                n.expand(id, cx);
+            }
+        });
+    }
+
+    /// `notification.collapse`
+    pub fn collapse_notification(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.with_notifications(cx, |n, cx| {
+            if let Some(id) = n.current() {
+                n.collapse(id, cx);
+            }
+        });
+    }
+
+    /// `notification.toggle`
+    pub fn toggle_notification(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.with_notifications(cx, |n, cx| {
+            if let Some(id) = n.current() {
+                n.model.toggle(id);
+                n.changed(cx);
+            }
+        });
+    }
+
+    /// `notification.clear`: closes it, unless its progress runs.
+    pub fn clear_notification(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.with_notifications(cx, |n, cx| {
+            let Some(id) = n.current() else {
+                return;
+            };
+            if n.model
+                .get(id)
+                .is_some_and(|item| !item.has_active_progress())
+            {
+                n.close(id, cx);
+            }
+        });
+    }
+
+    /// `notification.acceptPrimaryAction`: the first button of the focused notification, or of
+    /// the newest toast.
+    pub fn accept_notification_primary_action(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.with_notifications(cx, |n, cx| {
+            let id = n.current().or_else(|| n.shown_toasts.first().copied());
+            if let Some(id) = id {
+                n.run_button(id, 0, cx);
+            }
+        });
+    }
+}
+
+/// The list commands of the center, which the window would not know.
+pub(super) fn on_list_command(
+    notifications: &mut Notifications,
+    command: &RunCommand,
+    window: &mut Window,
+    cx: &mut Context<Notifications>,
+) {
+    if !notifications.run_key(&command.id, window, cx) {
+        cx.propagate();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -81,8 +345,8 @@ mod tests {
     }
 
     fn contexts(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (bool, bool) {
-        shell.read_with(cx, |shell, _| {
-            let context = shell.key_context();
+        shell.read_with(cx, |shell, cx| {
+            let context = shell.key_context(cx);
             (
                 context.contains("notificationCenterVisible"),
                 context.contains("notificationToastsVisible"),

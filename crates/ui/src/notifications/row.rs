@@ -127,6 +127,7 @@ pub fn row(
     item: &Item,
     layout: RowLayout,
     toolbar: bool,
+    focused: bool,
     position: NotificationsPosition,
     colors: &Colors,
     cx: &mut Context<Notifications>,
@@ -175,6 +176,18 @@ pub fn row(
         .child(main)
         .children(details)
         .children(progress_bar(item, colors))
+        // `.monaco-list:focus .monaco-list-row.focused`: a 1 px outline inside the row.
+        .when(focused && colors.list_focus_outline & 0xff != 0, |row| {
+            row.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .border_1()
+                    .border_color(rgba(colors.list_focus_outline)),
+            )
+        })
         .into_any_element()
 }
 

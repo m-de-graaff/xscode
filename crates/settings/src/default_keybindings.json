@@ -230,6 +230,7 @@
     { "key": "ctrl+alt+down", "command": "quickInput.nextSeparator", "when": "inQuickInput && quickInputType == 'quickPick' || inQuickInput && quickInputType == 'quickTree'" },
     { "key": "alt+up", "command": "quickInput.previousSeparatorWithQuickAccessFallback", "when": "inQuickInput && quickInputType == 'quickPick' || inQuickInput && quickInputType == 'quickTree'" },
     { "key": "ctrl+alt+up", "command": "quickInput.previousSeparator", "when": "inQuickInput && quickInputType == 'quickPick' || inQuickInput && quickInputType == 'quickTree'" },
+    { "key": "escape", "command": "notifications.hideToasts", "when": "notificationToastsVisible" },
     { "key": "escape", "command": "quickInput.hide", "when": "inQuickInput" },
     { "key": "down", "command": "quickInput.next", "when": "inQuickInput" },
     { "key": "up", "command": "quickInput.previous", "when": "inQuickInput" },
@@ -310,5 +311,19 @@
     { "key": "f12", "command": "editor.action.revealDefinition", "when": "inSearchEditor && editorTextFocus" },
     { "key": "alt+l", "command": "toggleSearchEditorContextLines", "when": "inSearchEditor" },
     { "key": "alt+=", "command": "increaseSearchEditorContextLines", "when": "inSearchEditor" },
-    { "key": "alt+-", "command": "decreaseSearchEditorContextLines", "when": "inSearchEditor" }
+    { "key": "alt+-", "command": "decreaseSearchEditorContextLines", "when": "inSearchEditor" },
+    { "key": "ctrl+k ctrl+shift+n", "command": "notifications.showList" },
+    { "key": "escape", "command": "notifications.hideList", "when": "notificationCenterVisible" },
+    { "key": "delete", "command": "notification.clear", "when": "notificationFocus" },
+    { "key": "right", "command": "notification.expand", "when": "notificationFocus" },
+    { "key": "left", "command": "notification.collapse", "when": "notificationFocus" },
+    { "key": "space", "command": "notification.toggle", "when": "notificationFocus" },
+    { "key": "enter", "command": "notification.toggle", "when": "notificationFocus" },
+    { "key": "down", "command": "notifications.focusNextToast", "when": "notificationFocus && notificationToastsVisible" },
+    { "key": "up", "command": "notifications.focusPreviousToast", "when": "notificationFocus && notificationToastsVisible" },
+    { "key": "pageup", "command": "notifications.focusFirstToast", "when": "notificationFocus && notificationToastsVisible" },
+    { "key": "home", "command": "notifications.focusFirstToast", "when": "notificationFocus && notificationToastsVisible" },
+    { "key": "pagedown", "command": "notifications.focusLastToast", "when": "notificationFocus && notificationToastsVisible" },
+    { "key": "end", "command": "notifications.focusLastToast", "when": "notificationFocus && notificationToastsVisible" },
+    { "key": "escape", "command": "notifications.hideToasts", "when": "notificationFocus && notificationToastsVisible" }
 ]

@@ -45,7 +45,7 @@ impl Shell {
         MenuItem {
             label: label.to_owned().into(),
             command,
-            keys: keymap::label_for(command, &[self.key_context()], cx).map(Into::into),
+            keys: keymap::label_for(command, &[self.key_context(cx)], cx).map(Into::into),
             enabled: true,
             checked: false,
         }
