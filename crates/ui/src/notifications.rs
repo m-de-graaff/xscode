@@ -5,6 +5,7 @@
 //! to the shell as a [`NotificationsEvent`].
 
 pub mod center;
+pub mod do_not_disturb;
 pub mod keyboard;
 // Priorities and filters are used from Task 7 of P25 on.
 #[allow(dead_code)]
