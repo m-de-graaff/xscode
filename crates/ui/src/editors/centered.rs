@@ -176,6 +176,11 @@ impl Shell {
         let Some(drag) = self.editors.centered_drag else {
             return;
         };
+        // The button went up where the editor area did not see it.
+        if !event.dragging() {
+            self.centered_drag_ended();
+            return;
+        }
         let center_min = self.editors.grid.minimum_width();
         let delta = f32::from(event.position.x) - drag.start;
         let split = drag
@@ -400,6 +405,25 @@ mod tests {
         // A margin is at least 60 px.
         drag(cx, "editor-centered-sash-0", -200.0, Modifiers::alt());
         near(bounds(cx, "editor-centered-margin-left").size.width, 60.0);
+    }
+
+    #[gpui::test]
+    fn a_drag_ends_when_the_button_goes_up_outside_the_editors(cx: &mut TestAppContext) {
+        let setup = setup();
+        let (shell, cx) = start(cx, &setup, &["a.txt"]);
+        run(&shell, "workbench.action.toggleCenteredLayout", cx);
+        let at = bounds(cx, "editor-centered-sash-0").center();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        let to = point(at.x + px(50.0), at.y);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        let dragged = group(&shell, cx);
+        // The editor area did not see the button go up: the mouse comes back without it.
+        let back = point(at.x + px(100.0), at.y);
+        cx.simulate_mouse_move(back, None, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(group(&shell, cx), dragged);
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        assert_eq!(group(&shell, cx), dragged);
     }
 
     #[gpui::test]
