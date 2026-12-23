@@ -29,9 +29,18 @@ windows-sys = { version = "0.101.0", features = [
     "Win32_System_Registry",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# gpui_http_client's errors are of this type.
+anyhow = "1.0.100"
+base64 = "0.23.1"
 globset = "0.4.22"
 ignore = "0.4.35"
 futures = "0.3.34"
+percent-encoding = "2.3.2"
+# The TLS and the certificates of the system: nothing to keep up to date, and little code.
+ureq = { version = "3.6.0", default-features = false, features = [
+    "gzip",
+    "native-tls-no-default",
+] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

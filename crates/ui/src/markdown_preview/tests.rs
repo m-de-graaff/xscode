@@ -224,3 +224,90 @@ fn front_matter_shows_as_a_table_or_an_error(cx: &mut TestAppContext) {
 fn tabs_are_four_columns_wide() {
     assert_eq!(blocks::expand_tabs("\ta\tb\n\tc"), "    a   b\n    c");
 }
+
+#[test]
+fn an_image_has_its_own_size_unless_the_html_says_otherwise() {
+    let size = |attributes: &str| {
+        let blocks = markdown::parse(
+            &format!("<img src=\"a.png\" {attributes}>"),
+            &Default::default(),
+        );
+        let (BlockKind::Paragraph(inlines) | BlockKind::Text(inlines)) = &blocks[0].kind else {
+            panic!("{blocks:?}");
+        };
+        let markdown::Inline::Image(image) = &inlines[0] else {
+            panic!("{inlines:?}");
+        };
+        images::shown_size(image, (400.0, 200.0), 300.0)
+    };
+    // `max-width: 100%`
+    assert_eq!(size(""), (300.0, 150.0));
+    assert_eq!(size("width=\"100\""), (100.0, 50.0));
+    assert_eq!(size("height=\"50\""), (100.0, 50.0));
+    assert_eq!(size("width=\"50%\""), (150.0, 75.0));
+    assert_eq!(size("width=\"10\" height=\"20\""), (10.0, 20.0));
+}
+
+#[gpui::test]
+fn images_come_from_the_folder_and_the_web(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("dot.png"), crate::pictures::tests::dot()).unwrap();
+    cx.update(|cx| {
+        cx.set_http_client(gpui::http_client::FakeHttpClient::create(
+            |request| async move {
+                let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"90\" height=\"20\"/>";
+                let status = if request.uri().path() == "/badge" {
+                    200
+                } else {
+                    404
+                };
+                Ok(gpui::http_client::Response::builder()
+                    .status(status)
+                    .body(svg.to_owned().into())?)
+            },
+        ));
+    });
+    let text = "<img src=\"dot.png\" width=\"50\">\n\n![b](https://example.com/badge) \
+                ![gone](https://example.com/gone) ![no](http://example.com/badge)\n\nend\n";
+    let (preview, cx) = show(text, cx);
+    // The document is not saved: the file is not known yet.
+    assert!(cx.debug_bounds("markdown-broken-dot.png").is_some());
+    preview.update(cx, |preview, cx| {
+        preview.set_document(Some(folder.path().join("a.md")), None, cx);
+    });
+    cx.executor().allow_parking();
+    cx.run_until_parked();
+    let dot = bounds(cx, "markdown-image-dot.png");
+    assert_eq!(dot.size, size(px(50.0), px(50.0)));
+    let badge = bounds(cx, "markdown-image-https://example.com/badge");
+    assert_eq!(badge.size, size(px(90.0), px(20.0)));
+    assert!(
+        cx.debug_bounds("markdown-broken-https://example.com/gone")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("markdown-broken-http://example.com/badge")
+            .is_some()
+    );
+    // The text below moved down.
+    assert!(top(cx, "markdown-text-end") > badge.bottom().as_f32());
+}
+
+#[gpui::test]
+fn an_image_in_a_link_opens_the_link(cx: &mut TestAppContext) {
+    let (preview, cx) = show("[![b](a.png)](other.md)\n", cx);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let seen = events.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&preview, move |_, event: &PreviewEvent, _| {
+            seen.borrow_mut().push(event.clone());
+        })
+        .detach();
+    });
+    let link = bounds(cx, "markdown-link-other.md").center();
+    cx.simulate_click(link, Modifiers::none());
+    assert_eq!(
+        *events.borrow(),
+        [PreviewEvent::OpenLink("other.md".into())]
+    );
+}
