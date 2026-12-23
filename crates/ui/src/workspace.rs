@@ -811,6 +811,7 @@ mod tests {
             menu(&shell, cx).unwrap(),
             [
                 format!("{reveal} (Shift+Alt+R)"),
+                "Open Preview".into(),
                 "-".into(),
                 "Cut (Ctrl+X)".into(),
                 "Copy (Ctrl+C)".into(),

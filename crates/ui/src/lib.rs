@@ -41,6 +41,7 @@ mod parts;
     expect(dead_code, reason = "a later task opens the previews")
 )]
 mod pictures;
+mod previews;
 mod quick_access;
 mod quick_pick;
 mod quick_text_search;
