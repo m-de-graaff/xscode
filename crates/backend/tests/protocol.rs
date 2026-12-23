@@ -1,0 +1,227 @@
+//! An app and an agent that talk over a pipe in memory. The service and the tests that say so
+//! follow VS Code 1.150.0's `src/vs/base/parts/ipc/test/common/ipc.test.ts` (MIT, Copyright (c)
+//! Microsoft Corporation).
+
+use std::future::pending;
+use std::time::Duration;
+
+use backend::protocol::{CallError, Connection, ProtocolError, Request, Service, serve};
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncWriteExt, DuplexStream, duplex, split};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+/// Makes a type a request.
+macro_rules! request {
+    ($name:ident { $($field:ident: $type:ty),* } => $reply:ty, $error:ty) => {
+        #[derive(Debug, Clone, Serialize, Deserialize)]
+        struct $name { $($field: $type),* }
+
+        impl Request for $name {
+            const METHOD: &'static str = concat!("test/", stringify!($name));
+            type Reply = $reply;
+            type Error = $error;
+        }
+    };
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+enum Oops {
+    Nice(String),
+}
+
+request!(Marco {} => String, Oops);
+request!(Fail { message: String } => (), Oops);
+request!(NeverComplete {} => (), Oops);
+request!(BuffersLength { buffers: Vec<Vec<u8>> } => usize, Oops);
+request!(Fill { size: usize } => Vec<u8>, Oops);
+request!(Panic {} => (), Oops);
+request!(NotThere {} => (), Oops);
+
+/// What the agent does. `events` tells when a request that never completes starts.
+fn service(events: flume::Sender<&'static str>) -> Service {
+    Service::new()
+        .on_call(|_: Marco| async { Ok("polo".to_owned()) })
+        .on_call(|fail: Fail| async { Err(Oops::Nice(fail.message)) })
+        .on_call(move |_: NeverComplete| {
+            let events = events.clone();
+            async move {
+                let _ = events.send("started");
+                pending().await
+            }
+        })
+        .on_call(|sent: BuffersLength| async move { Ok(sent.buffers.iter().map(Vec::len).sum()) })
+        .on_call(|fill: Fill| async move { Ok(vec![7; fill.size]) })
+        .on_call(|_: Panic| async { panic!("a mistake") })
+}
+
+struct Talk {
+    app: Connection,
+    agent: JoinHandle<Result<(), ProtocolError>>,
+    events: flume::Receiver<&'static str>,
+}
+
+/// An app that is connected to an agent, over a pipe that holds `size` bytes.
+async fn talk_over(size: usize) -> Talk {
+    let (near, far) = duplex(size);
+    let (sender, events) = flume::unbounded();
+    let agent = tokio::spawn(async move {
+        let (read, write) = split(far);
+        serve(read, write, "agent 1", &service(sender)).await
+    });
+    let (read, write) = split(near);
+    let app = Connection::connect(read, write, "app 1").await.unwrap();
+    Talk { app, agent, events }
+}
+
+async fn talk() -> Talk {
+    talk_over(1024).await
+}
+
+/// A test that waits for something that does not come fails.
+async fn soon<T>(future: impl Future<Output = T>) -> T {
+    timeout(Duration::from_secs(20), future)
+        .await
+        .expect("it takes too long")
+}
+
+/// VS Code's "call success".
+#[tokio::test]
+async fn a_call_gives_its_reply() {
+    let talk = talk().await;
+    assert_eq!(soon(talk.app.call(&Marco {})).await.unwrap(), "polo");
+    assert_eq!(talk.app.agent().version, "agent 1");
+}
+
+/// VS Code's "call error".
+#[tokio::test]
+async fn a_call_gives_its_error() {
+    let talk = talk().await;
+    let fail = Fail {
+        message: "nice error".into(),
+    };
+    assert_eq!(
+        soon(talk.app.call(&fail)).await,
+        Err(CallError::Failed(Oops::Nice("nice error".into())))
+    );
+}
+
+/// VS Code's "buffers in arrays".
+#[tokio::test]
+async fn bytes_go_in_a_request() {
+    let talk = talk().await;
+    let buffers = vec![vec![1; 2], vec![0xff; 3]];
+    assert_eq!(soon(talk.app.call(&BuffersLength { buffers })).await, Ok(5));
+}
+
+#[tokio::test]
+async fn a_large_reply_comes_through_a_small_pipe() {
+    let talk = talk_over(4096).await;
+    let size = 5_000_000;
+    let reply = soon(talk.app.call(&Fill { size })).await.unwrap();
+    assert!(reply == vec![7; size]);
+}
+
+#[tokio::test]
+async fn a_call_does_not_wait_for_the_one_before_it() {
+    let talk = talk().await;
+    let mut slow = Box::pin(talk.app.call(&NeverComplete {}));
+    let calls: Vec<_> = (0..100).map(|_| talk.app.call(&Marco {})).collect();
+    // The last one first: each answer finds its own request.
+    for call in calls.into_iter().rev() {
+        assert_eq!(soon(call).await.unwrap(), "polo");
+    }
+    let waited = timeout(Duration::from_millis(10), &mut slow).await;
+    assert!(waited.is_err(), "it never completes");
+}
+
+#[tokio::test]
+async fn a_request_that_the_agent_does_not_know_is_a_fault() {
+    let talk = talk().await;
+    assert_eq!(
+        soon(talk.app.call(&NotThere {})).await,
+        Err(CallError::Fault(
+            "The agent does not know test/NotThere.".into()
+        ))
+    );
+    assert_eq!(soon(talk.app.call(&Marco {})).await.unwrap(), "polo");
+}
+
+/// The same method, with a field that the agent takes for something else.
+#[derive(Serialize, Deserialize)]
+struct WrongFill {
+    size: String,
+}
+
+impl Request for WrongFill {
+    const METHOD: &'static str = Fill::METHOD;
+    type Reply = String;
+    type Error = Oops;
+}
+
+#[tokio::test]
+async fn a_request_that_the_agent_cannot_read_is_a_fault() {
+    let talk = talk().await;
+    let wrong = WrongFill { size: "big".into() };
+    let error = soon(talk.app.call(&wrong)).await.unwrap_err();
+    assert!(matches!(error, CallError::Fault(_)), "{error:?}");
+    assert_eq!(soon(talk.app.call(&Marco {})).await.unwrap(), "polo");
+}
+
+#[tokio::test]
+async fn a_panic_of_the_agent_ends_only_its_own_request() {
+    let talk = talk().await;
+    assert_eq!(
+        soon(talk.app.call(&Panic {})).await,
+        Err(CallError::Fault("The agent panicked: a mistake".into()))
+    );
+    assert_eq!(soon(talk.app.call(&Marco {})).await.unwrap(), "polo");
+}
+
+#[tokio::test]
+async fn a_call_ends_when_the_agent_stops() {
+    let talk = talk().await;
+    let call = talk.app.call(&NeverComplete {});
+    assert_eq!(talk.events.recv_async().await, Ok("started"));
+    talk.agent.abort();
+    let stopped = "The agent has stopped.".to_owned();
+    assert_eq!(soon(call).await, Err(CallError::Closed(stopped.clone())));
+    assert_eq!(soon(talk.app.closed()).await, stopped);
+    // And one that is made after that.
+    let late = soon(talk.app.call(&Marco {})).await;
+    assert!(matches!(late, Err(CallError::Closed(_))), "{late:?}");
+}
+
+#[tokio::test]
+async fn the_agent_stops_when_the_app_lets_go() {
+    let talk = talk().await;
+    let other = talk.app.clone();
+    drop(talk.app);
+    assert_eq!(soon(other.call(&Marco {})).await.unwrap(), "polo");
+    drop(other);
+    assert_eq!(soon(talk.agent).await.unwrap(), Ok(()));
+}
+
+#[tokio::test]
+async fn bytes_that_make_no_sense_close_the_connection() {
+    let (near, far) = duplex(1024);
+    let agent = tokio::spawn(babble(far));
+    let (read, write) = split(near);
+    let app = Connection::connect(read, write, "app 1").await.unwrap();
+    let call = soon(app.call(&Marco {})).await;
+    let reason = "Unknown kind of message: 255.".to_owned();
+    assert_eq!(call, Err(CallError::Closed(reason)));
+    drop(agent);
+}
+
+/// The hello of version 1 of the protocol, for a side that is written by hand.
+const HELLO: &[u8] =
+    b"\0xscode\n\x19\0\0\0\0\0\0\0\0\0\0\0\0\x82\xa8protocol\x01\xa7version\xa50.1.0";
+
+/// An agent that says hello, then nonsense.
+async fn babble(mut stream: DuplexStream) -> DuplexStream {
+    stream.write_all(HELLO).await.unwrap();
+    stream.write_all(&[0, 0, 0, 0, 255]).await.unwrap();
+    stream.write_all(&[0; 8]).await.unwrap();
+    stream
+}

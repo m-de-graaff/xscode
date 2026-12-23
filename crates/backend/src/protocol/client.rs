@@ -1,0 +1,227 @@
+//! The side that asks: the app.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::watch;
+
+use super::frame::{Frame, FrameReader, Kind, MAX_PAYLOAD, write_queue};
+use super::handshake::shake_hands;
+use super::{CallError, Hello, PROTOCOL, ProtocolError, Request, value};
+
+/// A connection to the agent. A clone is the same connection. It closes when all clones are
+/// dropped and nothing waits for an answer.
+#[derive(Clone)]
+pub struct Connection {
+    link: Link,
+    next_id: Arc<AtomicU64>,
+    agent: Arc<Hello>,
+}
+
+#[derive(Clone)]
+struct Link {
+    outgoing: flume::Sender<Frame>,
+    waiting: Arc<Waiting>,
+}
+
+/// The requests that wait for an answer.
+struct Waiting {
+    /// `None` when the connection is closed.
+    requests: Mutex<Option<HashMap<u64, flume::Sender<Frame>>>>,
+    /// Why the connection closed, once it has.
+    closed: watch::Sender<Option<String>>,
+}
+
+impl Connection {
+    /// Shakes hands with the agent at the other end. `version` is that of the app. Call this in a
+    /// tokio runtime, which then does the reading and writing. What the connection gives can be
+    /// awaited anywhere.
+    pub async fn connect<R, W>(
+        read: R,
+        mut write: W,
+        version: &str,
+    ) -> Result<Connection, ProtocolError>
+    where
+        R: AsyncRead + Unpin + Send + 'static,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        let ours = Hello {
+            protocol: PROTOCOL,
+            version: version.to_owned(),
+        };
+        let (frames, agent) = shake_hands(read, &mut write, &ours).await?;
+        // Without a limit: a call never waits before it is sent.
+        let (outgoing, queue) = flume::unbounded();
+        let waiting = Arc::new(Waiting {
+            requests: Mutex::new(Some(HashMap::new())),
+            closed: watch::Sender::new(None),
+        });
+        let writing = waiting.clone();
+        tokio::spawn(async move {
+            if let Err(error) = write_queue(write, queue).await {
+                writing.close(error.to_string());
+            }
+        });
+        tokio::spawn(receive(frames, waiting.clone()));
+        Ok(Connection {
+            link: Link { outgoing, waiting },
+            next_id: Arc::new(AtomicU64::new(1)),
+            agent: Arc::new(agent),
+        })
+    }
+
+    /// What the agent said about itself.
+    pub fn agent(&self) -> &Hello {
+        &self.agent
+    }
+
+    /// Sends a request now, and gives its reply.
+    pub fn call<T: Request>(
+        &self,
+        request: &T,
+    ) -> impl Future<Output = Result<T::Reply, CallError<T::Error>>> + Send + use<T> {
+        self.send(request).finish()
+    }
+
+    /// Waits until the connection is closed, and says why.
+    pub async fn closed(&self) -> String {
+        let mut closed = self.link.waiting.closed.subscribe();
+        let reason = closed.wait_for(Option::is_some).await;
+        // The sender is in `self`, so it is still there.
+        reason.ok().and_then(|r| r.clone()).unwrap_or_default()
+    }
+
+    fn send<T: Request>(&self, request: &T) -> Answers<T> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (sender, frames) = flume::unbounded();
+        let mut answers = Answers {
+            frames,
+            link: self.link.clone(),
+            end: None,
+        };
+        match payload(request) {
+            Ok(payload) => {
+                // First the place for the answer, then the request. When the connection is closed
+                // the sender is dropped here, and `frames` says so.
+                self.link.waiting.add(id, sender);
+                let _ = self.link.outgoing.send(Frame {
+                    kind: Kind::Request,
+                    id,
+                    payload,
+                });
+            }
+            Err(reason) => answers.end = Some(Err(CallError::Fault(reason))),
+        }
+        answers
+    }
+}
+
+/// The method, with its size before it, and the request.
+fn payload<T: Request>(request: &T) -> Result<Vec<u8>, String> {
+    let method = T::METHOD.as_bytes();
+    let size = u8::try_from(method.len()).map_err(|err| err.to_string())?;
+    let mut payload = vec![size];
+    payload.extend_from_slice(method);
+    value::write(&mut payload, request).map_err(|err| err.to_string())?;
+    if payload.len() > MAX_PAYLOAD {
+        return Err(format!(
+            "The request is too large: {} bytes.",
+            payload.len()
+        ));
+    }
+    Ok(payload)
+}
+
+/// Gives each answer to the request it belongs to, until the connection closes.
+async fn receive<R: AsyncRead + Unpin>(mut frames: FrameReader<R>, waiting: Arc<Waiting>) {
+    let reason = loop {
+        match frames.next().await {
+            Ok(Some(frame)) if frame.kind >= Kind::Item => waiting.answer(frame),
+            Ok(Some(frame)) => break format!("The agent sent a {:?}.", frame.kind),
+            Ok(None) => break "The agent has stopped.".to_owned(),
+            Err(error) => break error.to_string(),
+        }
+    };
+    waiting.close(reason);
+}
+
+impl Waiting {
+    fn add(&self, id: u64, sender: flume::Sender<Frame>) {
+        if let Some(requests) = &mut *self.lock() {
+            requests.insert(id, sender);
+        }
+    }
+
+    fn answer(&self, frame: Frame) {
+        let mut requests = self.lock();
+        let Some(requests) = &mut *requests else {
+            return;
+        };
+        let sender = match frame.kind {
+            Kind::Item => requests.get(&frame.id).cloned(),
+            _ => requests.remove(&frame.id),
+        };
+        if let Some(sender) = sender {
+            let _ = sender.send(frame);
+        }
+    }
+
+    /// The first reason stays.
+    fn close(&self, reason: String) {
+        self.closed.send_if_modified(|closed| {
+            let first = closed.is_none();
+            if first {
+                *closed = Some(reason);
+            }
+            first
+        });
+        self.lock().take();
+    }
+
+    fn reason(&self) -> String {
+        self.closed.borrow().clone().unwrap_or_default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<HashMap<u64, flume::Sender<Frame>>>> {
+        self.requests.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The answer to a request.
+pub struct Answers<T: Request> {
+    frames: flume::Receiver<Frame>,
+    link: Link,
+    /// The last of the answer, once it is there.
+    end: Option<Result<T::Reply, CallError<T::Error>>>,
+}
+
+impl<T: Request> Answers<T> {
+    /// Waits for the reply.
+    pub async fn finish(mut self) -> Result<T::Reply, CallError<T::Error>> {
+        loop {
+            if let Some(end) = self.end.take() {
+                return end;
+            }
+            self.receive().await;
+        }
+    }
+
+    async fn receive(&mut self) {
+        let Ok(frame) = self.frames.recv_async().await else {
+            self.end = Some(Err(CallError::Closed(self.link.waiting.reason())));
+            return;
+        };
+        self.end = Some(match frame.kind {
+            Kind::Item => return,
+            Kind::Reply => value::read(&frame.payload).map_err(fault),
+            Kind::Error => Err(value::read(&frame.payload).map_or_else(fault, CallError::Failed)),
+            _ => Err(value::read(&frame.payload).map_or_else(fault, CallError::Fault)),
+        });
+    }
+}
+
+fn fault<E>(error: rmp_serde::decode::Error) -> CallError<E> {
+    CallError::Fault(error.to_string())
+}
