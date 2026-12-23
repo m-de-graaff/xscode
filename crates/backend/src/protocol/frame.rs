@@ -66,6 +66,11 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
         }
     }
 
+    /// The stream itself, for what comes before the first frame.
+    pub fn stream(&mut self) -> &mut BufReader<R> {
+        &mut self.io
+    }
+
     /// The next frame, or `None` when the stream ended after a whole frame. When this future is
     /// dropped nothing is lost: the next call goes on where it was.
     pub async fn next(&mut self) -> Result<Option<Frame>> {
