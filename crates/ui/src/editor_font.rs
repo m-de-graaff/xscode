@@ -30,7 +30,11 @@ pub struct EditorFont {
 impl EditorFont {
     pub fn resolve(options: &FontOptions, window: &Window) -> Self {
         let text_system = window.text_system();
-        let (family, fallbacks) = pick_families(&options.families(), &text_system.all_font_names());
+        let (family, fallbacks) = pick_families(
+            &options.families(),
+            &text_system.all_font_names(),
+            "Consolas",
+        );
         let ligatures = u32::from(options.ligatures);
         let font = Font {
             family: family.into(),
@@ -136,9 +140,13 @@ impl EditorFont {
 }
 
 /// The first wanted family that is installed, and the other installed ones as fallbacks. GPUI
-/// would replace a missing family with a proportional font. `installed` can be empty, when the
-/// text system has no list.
-fn pick_families(wanted: &[String], installed: &[String]) -> (String, Vec<String>) {
+/// would replace a missing family with a proportional font. `last` is for when none of them is.
+/// `installed` can be empty, when the text system has no list.
+pub(crate) fn pick_families(
+    wanted: &[String],
+    installed: &[String],
+    last: &str,
+) -> (String, Vec<String>) {
     let mut families: Vec<String> = if installed.is_empty() {
         wanted.to_vec()
     } else {
@@ -149,7 +157,7 @@ fn pick_families(wanted: &[String], installed: &[String]) -> (String, Vec<String
             .collect()
     };
     if families.is_empty() {
-        families.push("Consolas".to_owned());
+        families.push(last.to_owned());
     }
     let first = families.remove(0);
     (first, families)

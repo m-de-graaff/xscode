@@ -1,2 +1,431 @@
+//! The Markdown preview: the blocks of a document (crate `markdown`) drawn with GPUI, as VS Code
+//! 1.150.0's `extensions/markdown-language-features` draws them in a web view with
+//! `media/markdown.css` and the default styles of
+//! `src/vs/workbench/contrib/webview/browser/pre/index.html` (MIT, Copyright (c) Microsoft
+//! Corporation). Only the pieces in view are drawn, a top-level block or an item of a top-level
+//! list each.
+
+mod blocks;
+mod text;
+
 #[cfg(test)]
 mod tests;
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use editor::{EditorOptions, FontOptions, Scrollbar, WordWrap};
+use gpui::{
+    App, Context, EventEmitter, FocusHandle, Focusable, Font, FontFallbacks, FontFeatures,
+    FontStyle, FontWeight, IntoElement, ListAlignment, ListOffset, ListState, MouseButton, Pixels,
+    Render, Size, Window, canvas, div, list, point, prelude::*, px, rgba,
+};
+use markdown::{Block, BlockKind, Link};
+use settings::MarkdownPreviewOptions;
+
+use crate::active_theme;
+use crate::editor_font::pick_families;
+
+/// `markdown.css`: the space at the left and right of the page.
+const SIDE_PADDING: f32 = 26.0;
+/// `::-webkit-scrollbar`
+const SCROLLBAR_WIDTH: f32 = 10.0;
+/// How far below and above the view pieces are laid out.
+const OVERDRAW: f32 = 200.0;
+/// What one press of an arrow key scrolls, as in a browser.
+const LINE_SCROLL: f32 = 40.0;
+
+/// A piece of the document that is laid out on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Piece {
+    /// A top-level block.
+    Block(usize),
+    /// An item of a top-level list: the block, and the item.
+    Item(usize, usize),
+    /// The space after the text, `body.scrollBeyondLastLine`.
+    End,
+}
+
+/// The fonts of the page.
+struct Fonts {
+    body: Font,
+    code: Font,
+}
+
+/// The text a click or the mouse is on: the piece, and which of its texts.
+type TextId = (usize, usize);
+
+/// The narrowest and the widest a column of a table can be.
+type Column = (f32, f32);
+
+/// What the window does for a preview.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PreviewEvent {
+    /// A click on a link: its `href`.
+    OpenLink(String),
+}
+
+pub struct MarkdownPreview {
+    pub focus: FocusHandle,
+    options: MarkdownPreviewOptions,
+    /// `editor.fontFamily`, which code has too.
+    code_font: FontOptions,
+    /// `editor.wordWrap` is on: the lines of code blocks wrap.
+    wrap_code: bool,
+    scroll_beyond_last_line: bool,
+    blocks: Rc<Vec<Block>>,
+    pieces: Vec<Piece>,
+    /// How many `<details>` come before each piece.
+    details_before: Vec<usize>,
+    list: ListState,
+    /// The size of the page, as it was last drawn.
+    page: Rc<Cell<Size<Pixels>>>,
+    /// Found when first drawn.
+    fonts: Option<Rc<Fonts>>,
+    /// The columns of the tables, by the table's address.
+    columns: RefCell<HashMap<usize, Rc<Vec<Column>>>>,
+    /// The link under the mouse: its text, and which of the text's links.
+    hovered_link: Option<(TextId, usize)>,
+    /// The scrollbar's slider being dragged: where the mouse went down, and the scroll then.
+    drag: Option<(f32, f32, Scrollbar)>,
+}
+
+impl MarkdownPreview {
+    pub fn new(
+        options: MarkdownPreviewOptions,
+        editor: &EditorOptions,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            options,
+            code_font: editor.font.clone(),
+            wrap_code: editor.word_wrap != WordWrap::Off,
+            scroll_beyond_last_line: editor.scroll_beyond_last_line,
+            blocks: Rc::default(),
+            pieces: Vec::new(),
+            details_before: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)).measure_all(),
+            page: Rc::default(),
+            fonts: None,
+            columns: RefCell::default(),
+            hovered_link: None,
+            drag: None,
+        }
+    }
+
+    /// Shows the blocks of a document. The place on the page stays.
+    pub fn set_blocks(&mut self, mut blocks: Vec<Block>, cx: &mut Context<Self>) {
+        keep_details(&self.blocks, &mut blocks);
+        self.blocks = Rc::new(blocks);
+        self.pieces.clear();
+        self.details_before.clear();
+        let mut details = 0;
+        for (index, block) in self.blocks.iter().enumerate() {
+            match &block.kind {
+                BlockKind::List(list) => {
+                    for (item, content) in list.items.iter().enumerate() {
+                        self.pieces.push(Piece::Item(index, item));
+                        self.details_before.push(details);
+                        details += count_details(&content.blocks);
+                    }
+                }
+                _ => {
+                    self.pieces.push(Piece::Block(index));
+                    self.details_before.push(details);
+                    details += count_details(std::slice::from_ref(block));
+                }
+            }
+        }
+        self.pieces.push(Piece::End);
+        self.details_before.push(details);
+        let top = self.list.logical_scroll_top();
+        self.list.reset(self.pieces.len());
+        self.list.scroll_to(ListOffset {
+            item_ix: top.item_ix.min(self.pieces.len() - 1),
+            offset_in_item: top.offset_in_item,
+        });
+        self.columns.borrow_mut().clear();
+        self.hovered_link = None;
+        cx.notify();
+    }
+
+    /// Opens or closes a `<details>`, the `ordinal`th of the document.
+    fn toggle_details(&mut self, ordinal: usize, cx: &mut Context<Self>) {
+        let blocks = Rc::make_mut(&mut self.blocks);
+        let mut left = ordinal;
+        each_details(blocks, &mut |details| {
+            if left == 0 {
+                details.open = !details.open;
+            }
+            left = left.wrapping_sub(1);
+        });
+        self.columns.borrow_mut().clear();
+        self.list.remeasure();
+        cx.notify();
+    }
+
+    /// The mouse is on a link, or on none.
+    fn hover_link(&mut self, link: Option<(TextId, usize)>, cx: &mut Context<Self>) {
+        if self.hovered_link != link {
+            self.hovered_link = link;
+            cx.notify();
+        }
+    }
+
+    fn open_link(&mut self, link: &Link, _window: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(PreviewEvent::OpenLink(link.href.clone()));
+    }
+
+    fn fonts(&mut self, window: &Window) -> Rc<Fonts> {
+        self.fonts
+            .get_or_insert_with(|| {
+                let installed = window.text_system().all_font_names();
+                let font = |families: Vec<String>, fallback: &str| {
+                    let (family, fallbacks) = pick_families(&families, &installed, fallback);
+                    Font {
+                        family: family.into(),
+                        features: FontFeatures::default(),
+                        fallbacks: Some(FontFallbacks::from_fonts(fallbacks)),
+                        weight: FontWeight::NORMAL,
+                        style: FontStyle::Normal,
+                    }
+                };
+                let named = self.options.font_family.split(',');
+                let body = named
+                    .map(|name| name.trim().trim_matches(['"', '\'']).to_owned())
+                    .filter(|name| !name.is_empty())
+                    .collect();
+                Rc::new(Fonts {
+                    body: font(body, "Segoe UI"),
+                    code: font(self.code_font.families(), "Consolas"),
+                })
+            })
+            .clone()
+    }
+
+    /// Scrolls by a distance.
+    pub fn scroll_by(&mut self, distance: f32, cx: &mut Context<Self>) {
+        self.scroll_to_offset(self.scroll_top() + distance, cx);
+    }
+
+    /// How far the page is scrolled.
+    fn scroll_top(&self) -> f32 {
+        -self.list.scroll_px_offset_for_scrollbar().y.as_f32()
+    }
+
+    fn scroll_to_offset(&mut self, top: f32, cx: &mut Context<Self>) {
+        let max = self.list.max_offset_for_scrollbar().y.as_f32();
+        let top = top.clamp(0.0, max.max(0.0));
+        self.list
+            .set_offset_from_scrollbar(point(px(0.0), px(-top)));
+        cx.notify();
+    }
+
+    /// The keys that scroll a page in a browser.
+    fn key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page = self.page.get().height.as_f32() * 0.875;
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        let distance = match event.keystroke.key.as_str() {
+            "up" => -LINE_SCROLL,
+            "down" => LINE_SCROLL,
+            "pageup" => -page,
+            "pagedown" => page,
+            "space" if modifiers.shift => -page,
+            "space" => page,
+            "home" => f32::MIN,
+            "end" => f32::MAX,
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.scroll_by(distance, cx);
+    }
+
+    fn render_scrollbar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let colors = active_theme::colors(cx);
+        let height = self.page.get().height.as_f32();
+        let max = self.list.max_offset_for_scrollbar().y.as_f32();
+        let bar = Scrollbar::new(
+            height.into(),
+            (height + max).into(),
+            self.scroll_top().into(),
+            0.0,
+        )?;
+        let color = if self.drag.is_some() {
+            colors.scrollbar_slider_active
+        } else {
+            colors.scrollbar_slider
+        };
+        let slider = div()
+            .absolute()
+            .left_0()
+            .w_full()
+            .top(px(bar.slider_position() as f32))
+            .h(px(bar.slider_size() as f32))
+            .bg(rgba(color))
+            .hover(move |style| style.bg(rgba(colors.scrollbar_slider_hover)));
+        let track = div()
+            .id("markdown-scrollbar")
+            .debug_selector(|| "markdown-scrollbar".into())
+            .absolute()
+            .top_0()
+            .right_0()
+            .w(px(SCROLLBAR_WIDTH))
+            .h_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |preview, event: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let top = preview.list.viewport_bounds().origin.y;
+                    let offset = f64::from((event.position.y - top).as_f32());
+                    let slider = bar.slider_position();
+                    if offset < slider || offset >= slider + bar.slider_size() {
+                        preview.scroll_to_offset(bar.position_for_click(offset) as f32, cx);
+                    }
+                    preview.drag = Some((event.position.y.as_f32(), preview.scroll_top(), bar));
+                    cx.notify();
+                }),
+            )
+            .child(slider);
+        Some(track)
+    }
+}
+
+/// The `<details>` in these blocks, in the order of the document.
+fn each_details(blocks: &mut [Block], act: &mut dyn FnMut(&mut markdown::Details)) {
+    for block in blocks {
+        match &mut block.kind {
+            BlockKind::Quote(blocks) => each_details(blocks, act),
+            BlockKind::List(list) => {
+                for item in &mut list.items {
+                    each_details(&mut item.blocks, act);
+                }
+            }
+            BlockKind::Table(table) => {
+                for cell in table.rows.iter_mut().flat_map(|row| &mut row.cells) {
+                    each_details(&mut cell.blocks, act);
+                }
+            }
+            BlockKind::Details(details) => {
+                act(details);
+                each_details(&mut details.summary, act);
+                each_details(&mut details.blocks, act);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn count_details(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .map(|block| match &block.kind {
+            BlockKind::Quote(blocks) => count_details(blocks),
+            BlockKind::List(list) => list
+                .items
+                .iter()
+                .map(|item| count_details(&item.blocks))
+                .sum(),
+            BlockKind::Table(table) => table
+                .rows
+                .iter()
+                .flat_map(|row| &row.cells)
+                .map(|cell| count_details(&cell.blocks))
+                .sum(),
+            BlockKind::Details(details) => {
+                1 + count_details(&details.summary) + count_details(&details.blocks)
+            }
+            _ => 0,
+        })
+        .sum()
+}
+
+/// What the user opened stays open while the text changes, as `morphdom` keeps it: as long as
+/// there are as many `<details>` as before.
+fn keep_details(before: &[Block], blocks: &mut [Block]) {
+    let count = count_details(before);
+    if count == 0 || count != count_details(blocks) {
+        return;
+    }
+    let mut open = Vec::with_capacity(count);
+    each_details(&mut before.to_vec(), &mut |details| open.push(details.open));
+    let mut open = open.into_iter();
+    each_details(blocks, &mut |details| {
+        details.open = open.next().unwrap_or(details.open);
+    });
+}
+
+impl EventEmitter<PreviewEvent> for MarkdownPreview {}
+
+impl Focusable for MarkdownPreview {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for MarkdownPreview {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.fonts(window);
+        let colors = active_theme::colors(cx);
+        let page = self.page.clone();
+        div()
+            .id("markdown-preview")
+            .debug_selector(|| "markdown-preview".into())
+            .key_context("markdownPreviewFocus")
+            .track_focus(&self.focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|preview, _, window, cx| window.focus(&preview.focus, cx)),
+            )
+            .on_key_down(cx.listener(Self::key_down))
+            .when(self.drag.is_some(), |page| {
+                page.on_mouse_move(cx.listener(|preview, event: &gpui::MouseMoveEvent, _, cx| {
+                    let Some((y, top, bar)) = preview.drag else {
+                        return;
+                    };
+                    let moved = bar.distance_for_drag((event.position.y.as_f32() - y).into());
+                    preview.scroll_to_offset(top + moved as f32, cx);
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|preview, _, _, cx| {
+                        preview.drag = None;
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|preview, _, _, cx| {
+                        preview.drag = None;
+                        cx.notify();
+                    }),
+                )
+            })
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(rgba(colors.editor_bg))
+            .text_color(rgba(colors.editor_fg))
+            // Before the pieces: they are laid out when the list is, right after this.
+            .child(
+                canvas(move |bounds, _, _| page.set(bounds.size), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .child(
+                list(self.list.clone(), cx.processor(Self::render_piece))
+                    .size_full()
+                    .into_any_element(),
+            )
+            .children(self.render_scrollbar(cx))
+    }
+}
