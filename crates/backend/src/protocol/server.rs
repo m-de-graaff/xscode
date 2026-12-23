@@ -1,8 +1,10 @@
 //! The side that answers: the agent.
 
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -10,16 +12,17 @@ use tokio::task::{AbortHandle, Id, JoinError, JoinSet};
 
 use super::frame::{Frame, Kind, MAX_PAYLOAD, write_queue};
 use super::handshake::shake_hands;
-use super::{Hello, PROTOCOL, ProtocolError, Request, value};
+use super::{Hello, PROTOCOL, ProtocolError, Request, StreamRequest, value};
 
-/// How many frames wait to be written before those who make more have to wait.
+/// How many frames wait to be written before those who make more have to wait. This keeps a search
+/// that is faster than the connection from filling the memory.
 const QUEUE: usize = 64;
 
 /// The last frame of the answer to a request.
 type Answer = Pin<Box<dyn Future<Output = Frame> + Send>>;
 
-/// Takes the id, the content of the frame with the place where the request starts.
-type Handler = Box<dyn Fn(u64, Vec<u8>, usize) -> Answer + Send + Sync>;
+/// Takes the id, the content of the frame with the place where the request starts, and the queue.
+type Handler = Box<dyn Fn(u64, Vec<u8>, usize, flume::Sender<Frame>) -> Answer + Send + Sync>;
 
 /// The requests that the agent answers.
 #[derive(Default)]
@@ -43,7 +46,7 @@ impl Service {
         let handler = Arc::new(handler);
         self.handlers.insert(
             T::METHOD,
-            Box::new(move |id, payload, start| {
+            Box::new(move |id, payload, start, _| {
                 let handler = handler.clone();
                 Box::pin(async move {
                     match value::read::<T>(&payload[start..]) {
@@ -56,13 +59,45 @@ impl Service {
         self
     }
 
-    fn start(&self, frame: Frame) -> Answer {
+    /// Answers a request in parts, as [`Service::on_call`]. `handler` sends them with its [`Items`].
+    pub fn on_stream<T, F, Fut>(mut self, handler: F) -> Self
+    where
+        T: StreamRequest,
+        F: Fn(T, Items<T::Item>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<T::Reply, T::Error>> + Send + 'static,
+    {
+        let handler = Arc::new(handler);
+        self.handlers.insert(
+            T::METHOD,
+            Box::new(move |id, payload, start, outgoing| {
+                let handler = handler.clone();
+                let cancelled = Arc::new(AtomicBool::new(false));
+                let stop = SetOnDrop(cancelled.clone());
+                Box::pin(async move {
+                    let _stop = stop;
+                    let items = Items {
+                        id,
+                        outgoing,
+                        cancelled,
+                        item: PhantomData,
+                    };
+                    match value::read::<T>(&payload[start..]) {
+                        Ok(request) => answer::<T>(id, handler(request, items).await),
+                        Err(error) => fault(id, &error.to_string()),
+                    }
+                })
+            }),
+        );
+        self
+    }
+
+    fn start(&self, frame: Frame, outgoing: &flume::Sender<Frame>) -> Answer {
         let id = frame.id;
         let Some((method, start)) = method(&frame.payload) else {
             return Box::pin(async move { fault(id, "The request has no method.") });
         };
         match self.handlers.get(method) {
-            Some(handler) => handler(id, frame.payload, start),
+            Some(handler) => handler(id, frame.payload, start, outgoing.clone()),
             None => {
                 let text = format!("The agent does not know {method}.");
                 Box::pin(async move { fault(id, &text) })
@@ -76,6 +111,56 @@ fn method(payload: &[u8]) -> Option<(&str, usize)> {
     let end = 1 + usize::from(*payload.first()?);
     let method = std::str::from_utf8(payload.get(1..end)?).ok()?;
     Some((method, end))
+}
+
+/// The request was cancelled, or the connection is closed. Nobody wants more items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("The request was cancelled.")]
+pub struct Cancelled;
+
+/// Where a handler puts the parts of its answer.
+pub struct Items<I> {
+    id: u64,
+    outgoing: flume::Sender<Frame>,
+    cancelled: Arc<AtomicBool>,
+    item: PhantomData<fn(I)>,
+}
+
+impl<I: Serialize> Items<I> {
+    /// Sends an item, and waits while the connection is behind.
+    pub async fn send(&self, item: &I) -> Result<(), Cancelled> {
+        let frame = self.frame(item)?;
+        self.outgoing.send_async(frame).await.or(Err(Cancelled))
+    }
+
+    /// The same, from a thread that may block.
+    pub fn send_blocking(&self, item: &I) -> Result<(), Cancelled> {
+        let frame = self.frame(item)?;
+        self.outgoing.send(frame).or(Err(Cancelled))
+    }
+
+    /// Becomes true when the request is cancelled, for work on another thread, which goes on when
+    /// the future of the handler is dropped. It is true after the handler is done as well.
+    pub fn cancelled(&self) -> &Arc<AtomicBool> {
+        &self.cancelled
+    }
+
+    /// An item that cannot be sent is a mistake in the agent. It panics, so that the app hears of
+    /// it.
+    fn frame(&self, item: &I) -> Result<Frame, Cancelled> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(Cancelled);
+        }
+        Ok(frame(Kind::Item, self.id, item).unwrap_or_else(|error| panic!("{error}")))
+    }
+}
+
+struct SetOnDrop(Arc<AtomicBool>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 fn answer<T: Request>(id: u64, result: Result<T::Reply, T::Error>) -> Frame {
@@ -127,7 +212,7 @@ where
             frame = frames.next() => match frame? {
                 Some(frame) if frame.kind == Kind::Request => {
                     let id = frame.id;
-                    let answer = service.start(frame);
+                    let answer = service.start(frame, &outgoing);
                     let outgoing = outgoing.clone();
                     running.start(id, async move {
                         let _ = outgoing.send_async(answer.await).await;

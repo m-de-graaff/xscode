@@ -6,7 +6,7 @@
 //! Both sides start with a [`Hello`], and go on only when they speak the same
 //! [`PROTOCOL`]. The app then sends requests over a [`Connection`]; the agent answers them with a
 //! [`Service`]. What there is to ask is not known here: each request is a type that implements
-//! [`Request`].
+//! [`Request`], or [`StreamRequest`] when its answer comes in parts.
 //!
 //! Everything goes in frames (`frame.rs`) whose content is MessagePack (`value.rs`). Closed streams
 //! close the connection, and end every request with [`CallError::Closed`].
@@ -20,9 +20,9 @@ mod value;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-pub use client::Connection;
+pub use client::{Answers, Connection};
 pub use handshake::{Hello, PROTOCOL};
-pub use server::{Service, serve};
+pub use server::{Cancelled, Items, Service, serve};
 
 /// A question to the agent, with what it needs to know in its fields.
 pub trait Request: Serialize + DeserializeOwned + Send + 'static {
@@ -30,6 +30,11 @@ pub trait Request: Serialize + DeserializeOwned + Send + 'static {
     const METHOD: &'static str;
     type Reply: Serialize + DeserializeOwned + Send + 'static;
     type Error: Serialize + DeserializeOwned + Send + 'static;
+}
+
+/// A request whose answer comes in parts, before its [`Request::Reply`].
+pub trait StreamRequest: Request {
+    type Item: Serialize + DeserializeOwned + Send + 'static;
 }
 
 /// Why a request has no reply.

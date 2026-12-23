@@ -9,7 +9,7 @@ use tokio::sync::watch;
 
 use super::frame::{Frame, FrameReader, Kind, MAX_PAYLOAD, write_queue};
 use super::handshake::shake_hands;
-use super::{CallError, Hello, PROTOCOL, ProtocolError, Request, value};
+use super::{CallError, Hello, PROTOCOL, ProtocolError, Request, StreamRequest, value};
 
 /// A connection to the agent. A clone is the same connection. It closes when all clones are
 /// dropped and nothing waits for an answer.
@@ -83,6 +83,12 @@ impl Connection {
         request: &T,
     ) -> impl Future<Output = Result<T::Reply, CallError<T::Error>>> + Send + use<T> {
         self.send(request).finish()
+    }
+
+    /// Sends a request now, and gives its answer in parts. Dropping the answer cancels the
+    /// request.
+    pub fn stream<T: StreamRequest>(&self, request: &T) -> Answers<T> {
+        self.send(request)
     }
 
     /// Waits until the connection is closed, and says why.
@@ -198,7 +204,7 @@ impl Waiting {
     }
 }
 
-/// The answer to a request. Dropping it cancels the request.
+/// The answer to a request, as it comes in. Dropping it cancels the request.
 pub struct Answers<T: Request> {
     id: u64,
     frames: flume::Receiver<Frame>,
@@ -208,7 +214,7 @@ pub struct Answers<T: Request> {
 }
 
 impl<T: Request> Answers<T> {
-    /// Waits for the reply.
+    /// Waits for the reply, and skips the items that were not taken.
     pub async fn finish(mut self) -> Result<T::Reply, CallError<T::Error>> {
         loop {
             if let Some(end) = self.end.take() {
@@ -218,17 +224,37 @@ impl<T: Request> Answers<T> {
         }
     }
 
-    async fn receive(&mut self) {
+    /// Waits for the next frame. The content of an item, or `None` when this was the end.
+    async fn receive(&mut self) -> Option<Vec<u8>> {
         let Ok(frame) = self.frames.recv_async().await else {
             self.end = Some(Err(CallError::Closed(self.link.waiting.reason())));
-            return;
+            return None;
         };
         self.end = Some(match frame.kind {
-            Kind::Item => return,
+            Kind::Item => return Some(frame.payload),
             Kind::Reply => value::read(&frame.payload).map_err(fault),
             Kind::Error => Err(value::read(&frame.payload).map_or_else(fault, CallError::Failed)),
             _ => Err(value::read(&frame.payload).map_or_else(fault, CallError::Fault)),
         });
+        None
+    }
+}
+
+impl<T: StreamRequest> Answers<T> {
+    /// Waits for the next item. `None` when there are no more; [`Answers::finish`] then has the
+    /// reply, or says what went wrong. Dropping the future loses no item.
+    pub async fn next(&mut self) -> Option<T::Item> {
+        if self.end.is_some() {
+            return None;
+        }
+        let item = self.receive().await?;
+        match value::read(&item) {
+            Ok(item) => Some(item),
+            Err(error) => {
+                self.end = Some(Err(fault(error)));
+                None
+            }
+        }
     }
 }
 

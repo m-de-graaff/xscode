@@ -3,9 +3,13 @@
 //! Microsoft Corporation).
 
 use std::future::pending;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use backend::protocol::{CallError, Connection, ProtocolError, Request, Service, serve};
+use backend::protocol::{
+    CallError, Cancelled, Connection, ProtocolError, Request, Service, StreamRequest, serve,
+};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncWriteExt, DuplexStream, duplex, split};
 use tokio::task::JoinHandle;
@@ -37,6 +41,16 @@ request!(BuffersLength { buffers: Vec<Vec<u8>> } => usize, Oops);
 request!(Fill { size: usize } => Vec<u8>, Oops);
 request!(Panic {} => (), Oops);
 request!(NotThere {} => (), Oops);
+request!(Count { to: u32 } => String, Oops);
+request!(CountForEver { blocking: bool } => (), Oops);
+
+impl StreamRequest for Count {
+    type Item = u32;
+}
+
+impl StreamRequest for CountForEver {
+    type Item = u32;
+}
 
 /// Says so when it is dropped.
 struct OnDrop(flume::Sender<&'static str>);
@@ -49,11 +63,12 @@ impl Drop for OnDrop {
 
 /// What the agent does. `events` tells when a request that never completes starts and stops.
 fn service(events: flume::Sender<&'static str>) -> Service {
+    let never = events.clone();
     Service::new()
         .on_call(|_: Marco| async { Ok("polo".to_owned()) })
         .on_call(|fail: Fail| async { Err(Oops::Nice(fail.message)) })
         .on_call(move |_: NeverComplete| {
-            let events = events.clone();
+            let events = never.clone();
             async move {
                 let _guard = OnDrop(events.clone());
                 let _ = events.send("started");
@@ -63,6 +78,37 @@ fn service(events: flume::Sender<&'static str>) -> Service {
         .on_call(|sent: BuffersLength| async move { Ok(sent.buffers.iter().map(Vec::len).sum()) })
         .on_call(|fill: Fill| async move { Ok(vec![7; fill.size]) })
         .on_call(|_: Panic| async { panic!("a mistake") })
+        .on_stream(|count: Count, items| async move {
+            for number in 1..=count.to {
+                if items.send(&number).await.is_err() {
+                    break;
+                }
+            }
+            Ok(format!("counted to {}", count.to))
+        })
+        .on_stream(move |count: CountForEver, items| {
+            let events = events.clone();
+            async move {
+                if !count.blocking {
+                    let _guard = OnDrop(events);
+                    for number in 0..=u32::MAX {
+                        let _ = items.send(&number).await;
+                    }
+                    return Ok(());
+                }
+                let work = move || {
+                    let mut number = 0;
+                    while items.send_blocking(&number) == Ok(()) {
+                        number += 1;
+                    }
+                    assert_eq!(items.send_blocking(&number), Err(Cancelled));
+                    assert!(items.cancelled().load(Ordering::Relaxed));
+                    let _ = events.send("stopped");
+                };
+                tokio::task::spawn_blocking(work).await.unwrap();
+                Ok(())
+            }
+        })
 }
 
 struct Talk {
@@ -284,4 +330,85 @@ async fn an_app_that_is_gone_cancels_what_runs() {
     drop(near);
     assert_eq!(soon(events.recv_async()).await, Ok("dropped"));
     assert_eq!(soon(agent).await.unwrap(), Ok(()));
+}
+
+/// VS Code's "listen to events".
+#[tokio::test]
+async fn a_stream_gives_its_items_and_then_its_reply() {
+    let talk = talk().await;
+    let mut count = talk.app.stream(&Count { to: 1000 });
+    let mut numbers = Vec::new();
+    while let Some(number) = soon(count.next()).await {
+        numbers.push(number);
+    }
+    assert_eq!(numbers, (1..=1000).collect::<Vec<_>>());
+    assert_eq!(soon(count.next()).await, None);
+    assert_eq!(soon(count.finish()).await.unwrap(), "counted to 1000");
+}
+
+#[tokio::test]
+async fn the_items_of_a_stream_can_be_skipped() {
+    let talk = talk().await;
+    let mut count = talk.app.stream(&Count { to: 10 });
+    assert_eq!(soon(count.next()).await, Some(1));
+    assert_eq!(soon(count.finish()).await.unwrap(), "counted to 10");
+}
+
+#[tokio::test]
+async fn dropping_a_stream_stops_it() {
+    let talk = talk().await;
+    let mut count = talk.app.stream(&CountForEver { blocking: false });
+    assert_eq!(soon(count.next()).await, Some(0));
+    assert_eq!(soon(talk.app.call(&Marco {})).await.unwrap(), "polo");
+    drop(count);
+    assert_eq!(soon(talk.events.recv_async()).await, Ok("dropped"));
+}
+
+#[tokio::test]
+async fn dropping_a_stream_stops_the_thread_that_fills_it() {
+    let talk = talk().await;
+    let mut count = talk.app.stream(&CountForEver { blocking: true });
+    assert_eq!(soon(count.next()).await, Some(0));
+    drop(count);
+    assert_eq!(soon(talk.events.recv_async()).await, Ok("stopped"));
+}
+
+#[tokio::test]
+async fn a_stream_ends_when_the_agent_stops() {
+    let talk = talk().await;
+    let mut count = talk.app.stream(&CountForEver { blocking: false });
+    assert_eq!(soon(count.next()).await, Some(0));
+    talk.agent.abort();
+    soon(async { while count.next().await.is_some() {} }).await;
+    let end = soon(count.finish()).await;
+    assert_eq!(end, Err(CallError::Closed("The agent has stopped.".into())));
+}
+
+#[tokio::test]
+async fn an_app_that_does_not_read_holds_up_the_agent() {
+    let (mut near, far) = duplex(1024);
+    let sent = Arc::new(AtomicBool::new(false));
+    let done = sent.clone();
+    let service = Service::new().on_stream(move |count: Count, items| {
+        let done = done.clone();
+        async move {
+            for number in 1..=count.to {
+                let _ = items.send(&number).await;
+            }
+            done.store(true, Ordering::Relaxed);
+            Ok(String::new())
+        }
+    });
+    let agent = tokio::spawn(async move {
+        let (read, write) = split(far);
+        serve(read, write, "agent 1", &service).await
+    });
+    near.write_all(HELLO).await.unwrap();
+    // Count { to: 100_000 }
+    near.write_all(&request_1(b"\x0atest/Count\x81\xa2to\xce\0\x01\x86\xa0"))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!sent.load(Ordering::Relaxed), "it waits for the app");
+    assert!(!agent.is_finished());
 }
