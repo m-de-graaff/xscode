@@ -4,7 +4,7 @@
 //! `src/vs/workbench/services/dialogs/browser/abstractFileDialogService.ts`.
 
 pub(crate) mod auto_save;
-mod encoding_picker;
+pub(crate) mod encoding_picker;
 mod language_picker;
 mod outside;
 #[cfg(test)]
@@ -26,6 +26,7 @@ use crate::WINDOW_TITLE;
 use crate::editor_view::EditorView;
 use crate::editors::part::{DocId, GroupId};
 use crate::file_icons;
+use crate::image_previews::load_for_tab;
 use crate::notifications::model::{Action, Actions, ItemId, Notification, Severity};
 use crate::shell::Shell;
 use editor::Editor;
@@ -71,6 +72,14 @@ pub struct Document {
     backup: Option<Task<()>>,
     /// A Search editor's inputs, above the text.
     pub search: Option<crate::search_editor::SearchEditor>,
+    /// A preview of another file, in a tab of its own. It has no text: `view` is empty.
+    pub preview: Option<crate::previews::PreviewTab>,
+    /// It shows as an image, and its text was not read: `view` is empty.
+    pub image_only: bool,
+    /// What shows in place of the text, by group.
+    pub panes: Vec<crate::editors::panes::Pane>,
+    /// What the previews of the file last saw of its views.
+    pub(crate) seen_by_previews: std::collections::HashMap<gpui::EntityId, crate::previews::Seen>,
     /// The group `view` is in.
     pub group: GroupId,
     /// Its views in other groups: the same text, with cursors of their own.
@@ -98,9 +107,15 @@ pub(crate) struct Loaded {
     encoding: Encoding,
     exact: bool,
     on_disk: Expected,
+    /// An image, whose text is not read.
+    image: bool,
 }
 
 impl Loaded {
+    pub(crate) fn into_buffer(self) -> TextBuffer {
+        self.buffer
+    }
+
     /// Text that is in no file. `eol` is for text without line breaks.
     pub(crate) fn new(text: &str, eol: Eol) -> Self {
         Self {
@@ -108,6 +123,16 @@ impl Loaded {
             encoding: Encoding::UTF8,
             exact: true,
             on_disk: Expected::Missing,
+            image: false,
+        }
+    }
+
+    /// An image file, as it is on disk.
+    pub(crate) fn image(on_disk: Expected) -> Self {
+        Self {
+            on_disk,
+            image: true,
+            ..Self::new("", Eol::Lf)
         }
     }
 }
@@ -187,6 +212,9 @@ impl Document {
                 None => crate::search_editor::editor_name(&search.query),
             };
         }
+        if let Some(preview) = &self.preview {
+            return preview.title();
+        }
         match &self.path {
             Some(path) => name(path),
             None => self
@@ -204,7 +232,7 @@ impl Document {
     }
 }
 
-fn name(path: &Path) -> String {
+pub(crate) fn name(path: &Path) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str());
     name.to_string_lossy().into_owned()
 }
@@ -331,12 +359,14 @@ impl Shell {
             };
             let language = Language::for_path(&path);
             doc.language_id = language_id(Some(&path), doc.view.read(cx).editor.buffer());
-            doc.path = Some(path);
+            doc.path = Some(path.clone());
             for view in doc.views() {
                 view.update(cx, |view, cx| view.set_language(language, cx));
             }
+            self.image_moved(id, &path, cx);
             self.back_up_moved(id, window, cx);
         }
+        self.previews_moved(from, to, window, cx);
         self.editor_changed(window, cx);
     }
 
@@ -354,7 +384,7 @@ impl Shell {
             if focus_editor {
                 self.keep_editor_of(id, cx);
             }
-            self.activate_editor(id, focus_editor, window, cx);
+            self.activate_as_text(id, focus_editor, window, cx);
             return;
         }
         self.editor_takes_focus = focus_editor;
@@ -485,11 +515,14 @@ impl Shell {
         };
         let doc = self.document(id, path, untitled, loaded, window, cx);
         self.documents.push(doc);
+        if self.doc(id).is_some_and(|doc| doc.image_only) {
+            self.add_image_pane(id, self.editors.active_group, window, cx);
+        }
         id
     }
 
     /// Shows the file again in its tab, as it was read now.
-    fn show_again(
+    pub(crate) fn show_again(
         &mut self,
         id: DocId,
         loaded: Loaded,
@@ -500,17 +533,31 @@ impl Shell {
             return;
         };
         let (path, untitled) = (old.path.clone(), old.untitled.clone());
+        let (first, others) = (old.group, old.twins.iter().map(|twin| twin.group));
+        let others: Vec<GroupId> = others.collect();
         let focused = old.view.focus_handle(cx).contains_focused(window, cx);
         let (loaded, search) = split_search_file(path.as_deref(), loaded);
         let doc = self.document(id, path, untitled, loaded, window, cx);
         if let Some(old) = self.doc_mut(id) {
+            let mut panes = std::mem::take(&mut old.panes);
+            if old.image_only {
+                panes.clear();
+            }
             *old = doc;
+            old.panes = panes;
+            old.group = first;
+        }
+        for group in others {
+            self.add_twin(group, id, window, cx);
         }
         if let Some(config) = search {
             self.attach_search_editor(id, Some(&config), window, cx);
         }
         if focused {
             self.focus_active_editor(window, cx);
+        }
+        if let Some(source) = self.doc(id).map(|doc| doc.resource()) {
+            self.feed_previews_of(&source, window, cx);
         }
         self.editor_changed(window, cx);
     }
@@ -549,6 +596,10 @@ impl Shell {
             auto_save: None,
             backup: None,
             search: None,
+            preview: None,
+            image_only: loaded.image,
+            panes: Vec::new(),
+            seen_by_previews: Default::default(),
             group: self.editors.active_group,
             twins: Vec::new(),
             subscriptions,
@@ -606,6 +657,7 @@ impl Shell {
                 }
             }
         }
+        self.sync_previews(id, changed, cx);
         self.refresh_untitled_name(id, cx);
         self.keep_if_dirty(id, cx);
         self.update_title(window, cx);
@@ -676,13 +728,13 @@ pub async fn open(
         if focus {
             shell.keep_editor_of(id, cx);
         }
-        shell.activate_editor(id, focus, window, cx);
+        shell.activate_as_text(id, focus, window, cx);
         Some(())
     });
     if !matches!(shown, Ok(None)) {
         return;
     }
-    match load(shell, &path, create, cx).await {
+    match load_for_tab(shell, &path, create, cx).await {
         Ok(loaded) => {
             // Fails only when the window is gone.
             let _ = shell.update_in(cx, |shell, window, cx| {
@@ -724,6 +776,7 @@ pub(crate) async fn load(
             encoding: decoded.encoding,
             exact: decoded.exact,
             on_disk: Expected::Same(content.stat),
+            image: false,
         })
     })
     .await
@@ -852,6 +905,10 @@ async fn save_in(
 ) -> bool {
     let start = shell.read_with(cx, |shell, cx| {
         let doc = shell.doc(id)?;
+        // A preview has nothing to save.
+        if !doc.has_text() {
+            return None;
+        }
         let needed =
             save_as || with.is_some() || doc.on_disk == Expected::Missing || doc.is_dirty(cx);
         needed.then(|| {
@@ -1148,7 +1205,9 @@ async fn write(
                 view.set_language(Language::for_path(path), cx)
             });
         }
+        let old = doc.resource();
         doc.path = Some(path.to_owned());
+        let new = doc.resource();
         doc.encoding = encoding;
         doc.on_disk = Expected::Same(stat);
         doc.deleted = false;
@@ -1157,6 +1216,7 @@ async fn write(
         let saved = !doc.is_dirty(cx);
         shell.close_save_error(id, cx);
         if renamed {
+            shell.previews_saved_as(&old, &new, window, cx);
             shell.editor_changed(window, cx);
         }
         shell.update_title(window, cx);

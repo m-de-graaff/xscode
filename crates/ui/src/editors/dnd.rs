@@ -16,6 +16,7 @@ use super::grid::{Direction, Rect};
 use super::part::{DocId, GroupId};
 use crate::active_theme;
 use crate::explorer::dnd::DraggedItems;
+use crate::files::Document;
 use crate::shell::Shell;
 
 /// The share of a group's width or height at its edges where a drop splits it.
@@ -216,6 +217,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A preview always moves: it can be open only once.
+        let copy = copy && !self.doc(id).is_some_and(Document::is_singleton);
         if from == to {
             let Some(group) = self.editors.group_mut(to) else {
                 return;
@@ -229,6 +232,7 @@ impl Shell {
         }
         if copy {
             self.open_in_group(to, id, true, window, cx);
+            self.copy_pane(id, from, to, window, cx);
             if let Some(group) = self.editors.group_mut(to) {
                 group.model.move_editor(&id, index);
             }
@@ -250,6 +254,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let copy = copy && !self.doc(id).is_some_and(Document::is_singleton);
         let sizing = self.settings.editors.split_sizing;
         let alone = self
             .editors
@@ -270,6 +275,7 @@ impl Shell {
         };
         if copy {
             self.open_in_group(target, id, true, window, cx);
+            self.copy_pane(id, from, target, window, cx);
         } else {
             self.move_editor_at(id, from, target, None, window, cx);
         }

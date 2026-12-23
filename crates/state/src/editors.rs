@@ -123,6 +123,52 @@ pub struct EditorState {
     pub resource: Resource,
     #[serde(default)]
     pub view: Option<ViewState>,
+    /// What shows in place of the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<PaneState>,
+}
+
+/// A preview in a tab.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PaneState {
+    /// A Markdown preview, and the line at its top.
+    Markdown {
+        line: Option<f64>,
+        /// The preview has a tab of its own, beside that of the file.
+        tab: Option<PreviewTabState>,
+    },
+    /// An image, `imagePreviewViewState`: its scale, or `None` when all of it shows, and how far
+    /// it is scrolled.
+    Image {
+        scale: Option<f32>,
+        left: f32,
+        top: f32,
+    },
+}
+
+/// VS Code's state of a `markdown.preview` web view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewTabState {
+    /// It stays at its file when another one is edited.
+    pub locked: bool,
+    /// The group its file opens in: `resourceColumn`.
+    pub source_group: u32,
+}
+
+impl EditorState {
+    /// The tab of a preview, which is not the tab of its file.
+    pub fn preview_tab(&self) -> Option<&PreviewTabState> {
+        match &self.pane {
+            Some(PaneState::Markdown { tab, .. }) => tab.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 /// What VS Code's `textEditorViewState` keeps of a text editor.
@@ -164,6 +210,7 @@ impl EditorsState {
             editors: vec![EditorState {
                 resource,
                 view: None,
+                pane: None,
             }],
             mru: vec![0],
             preview: None,
@@ -214,6 +261,7 @@ mod tests {
         EditorState {
             resource: Resource::File(PathBuf::from(path)),
             view: None,
+            pane: None,
         }
     }
 
@@ -228,6 +276,7 @@ mod tests {
                 EditorState {
                     resource: Resource::Untitled("Untitled-1".into()),
                     view: None,
+                    pane: None,
                 },
             ],
             mru: vec![1, 0, 2],
@@ -244,6 +293,7 @@ mod tests {
                     scroll_left: 0.0,
                     folded: vec![10],
                 }),
+                pane: None,
             }],
             mru: vec![0],
             preview: None,
@@ -363,5 +413,36 @@ mod tests {
         assert_eq!(group.editors, [file("/p/a.rs")]);
         assert_eq!(group.mru, [0]);
         assert_eq!(group.preview, Some(0));
+    }
+
+    #[test]
+    fn what_shows_in_place_of_the_text_is_kept() {
+        let with = |pane| EditorState {
+            pane: Some(pane),
+            ..file("/p/a.md")
+        };
+        let locked = with(PaneState::Markdown {
+            line: Some(3.5),
+            tab: Some(PreviewTabState {
+                locked: true,
+                source_group: 2,
+            }),
+        });
+        let image = with(PaneState::Image {
+            scale: None,
+            left: 1.0,
+            top: 2.0,
+        });
+        for state in [&locked, &image] {
+            let json = serde_json::to_string(state).unwrap();
+            assert_eq!(serde_json::from_str::<EditorState>(&json).unwrap(), *state);
+        }
+        assert!(locked.preview_tab().is_some_and(|tab| tab.locked));
+        assert_eq!(image.preview_tab(), None);
+        // As it was kept before there were previews.
+        let before = r#"{ "resource": "file:///p/a.md", "view": null }"#;
+        let before: EditorState = serde_json::from_str(before).unwrap();
+        assert_eq!(before.pane, None);
+        assert!(!serde_json::to_string(&before).unwrap().contains("pane"));
     }
 }

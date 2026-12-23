@@ -11,12 +11,14 @@ use std::path::PathBuf;
 
 use buffer::{Position, Selection};
 use gpui::{AsyncWindowContext, Context, WeakEntity, Window, prelude::*};
-use state::{Backup, EditorState, EditorsState, Resource, ViewState as KeptView};
+use state::{Backup, EditorState, EditorsState, PaneState, Resource, ViewState as KeptView};
 
 use super::grid::Grid;
 use super::part::{DocId, EditorGroup, GroupId};
 use crate::files::{Loaded, load};
 use crate::goto_line::ViewState;
+use crate::image_previews::{is_image_file, load_for_tab};
+use crate::previews::PreviewTab;
 use crate::shell::Shell;
 
 /// A view's cursor and scroll as they are kept.
@@ -79,6 +81,17 @@ impl Shell {
             };
             state.model.to_state(group, |doc| {
                 let document = self.doc(*doc)?;
+                let pane = self.pane_state(*doc, group, cx);
+                if let Some(tab) = &document.preview {
+                    let source = self.doc_of(&tab.source);
+                    let kept = matches!(tab.source, Resource::File(_))
+                        || hot_exit && source.is_some_and(|source| source.is_dirty(cx));
+                    return kept.then(|| EditorState {
+                        resource: tab.source.clone(),
+                        view: None,
+                        pane,
+                    });
+                }
                 if document.path.is_none() && !(hot_exit && document.is_dirty(cx)) {
                     return None;
                 }
@@ -88,6 +101,7 @@ impl Shell {
                 Some(EditorState {
                     resource: document.resource(),
                     view,
+                    pane,
                 })
             })
         });
@@ -108,14 +122,17 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let mut ids: HashMap<Resource, DocId> = HashMap::new();
-        let mut views: Vec<(GroupId, Resource, KeptView)> = Vec::new();
+        // The previews with a tab of their own, by group; a group has one that follows, and one
+        // that is locked for each file.
+        let mut previews: Vec<(GroupId, &EditorState, DocId)> = Vec::new();
+        let mut views: Vec<(GroupId, &EditorState)> = Vec::new();
         if let Some(state) = &state
             && let Some(grid) = Grid::from_state(&state.grid)
         {
             let groups = state.grid.root.groups();
             // Each file once, made from its backup or from the file.
             for kept in groups.iter().flat_map(|group| &group.editors) {
-                if ids.contains_key(&kept.resource) {
+                if kept.preview_tab().is_some() || ids.contains_key(&kept.resource) {
                     continue;
                 }
                 let backup = backups
@@ -133,6 +150,19 @@ impl Shell {
                     ids.insert(kept.resource.clone(), id);
                 }
             }
+            for group in &groups {
+                for kept in &group.editors {
+                    if let Some(tab) = kept.preview_tab() {
+                        let tab = PreviewTab {
+                            source: kept.resource.clone(),
+                            locked: tab.locked,
+                            source_group: tab.source_group,
+                        };
+                        let id = self.preview_document(group.id, tab, window, cx);
+                        previews.push((group.id, kept, id));
+                    }
+                }
+            }
             let options = self.editors.model_options();
             let models: Vec<EditorGroup> = groups
                 .iter()
@@ -140,13 +170,16 @@ impl Shell {
                     let mut restored = EditorGroup::new(group.id, options);
                     restored.model =
                         super::group_model::GroupModel::from_state(group, options, |kept| {
-                            ids.get(&kept.resource).copied()
+                            if kept.preview_tab().is_some() {
+                                let mut previews = previews.iter();
+                                previews
+                                    .find(|(of, other, _)| *of == group.id && *other == kept)
+                                    .map(|(_, _, id)| *id)
+                            } else {
+                                ids.get(&kept.resource).copied()
+                            }
                         });
-                    for kept in &group.editors {
-                        if let Some(view) = &kept.view {
-                            views.push((group.id, kept.resource.clone(), view.clone()));
-                        }
-                    }
+                    views.extend(group.editors.iter().map(|kept| (group.id, kept)));
                     restored
                 })
                 .collect();
@@ -164,6 +197,10 @@ impl Shell {
                         self.add_twin(group, doc, window, cx);
                     } else if let Some(document) = self.doc_mut(doc) {
                         document.group = group;
+                        // An image is there already.
+                        for pane in &mut document.panes {
+                            pane.group = group;
+                        }
                     }
                 }
             }
@@ -181,14 +218,29 @@ impl Shell {
                 },
             );
         }
-        for (group, resource, kept) in views {
-            let view = ids
-                .get(&resource)
-                .and_then(|id| self.doc(*id))
-                .and_then(|document| document.view_in(group))
-                .cloned();
-            if let Some(view) = view {
-                view.update(cx, |view, cx| view.restore_view_state(&view_of(&kept), cx));
+        for (group, kept) in views {
+            let Some(id) = ids.get(&kept.resource).copied() else {
+                continue;
+            };
+            if kept.preview_tab().is_some() {
+                continue;
+            }
+            let view = self.doc(id).and_then(|document| document.view_in(group));
+            if let (Some(view), Some(kept)) = (view.cloned(), &kept.view) {
+                view.update(cx, |view, cx| view.restore_view_state(&view_of(kept), cx));
+            }
+            if let Some(pane) = &kept.pane {
+                self.restore_pane(group, id, pane, window, cx);
+            }
+        }
+        // Their files are open now, with their unsaved text.
+        for (_, kept, id) in previews {
+            self.read_previewed(id, window, cx);
+            if let Some(PaneState::Markdown {
+                line: Some(line), ..
+            }) = kept.pane
+            {
+                self.update_preview(id, kept.resource.clone(), Some(line), window, cx);
             }
         }
         self.editor_changed(window, cx);
@@ -212,26 +264,35 @@ pub(crate) async fn restore(
         None => Vec::new(),
     };
     let mut files = HashMap::new();
-    let wanted: Vec<PathBuf> = state
+    let wanted: Vec<(PathBuf, bool)> = state
         .iter()
         .flat_map(|state| state.grid.root.groups())
         .flat_map(|group| &group.editors)
+        .filter(|kept| kept.preview_tab().is_none())
         .filter_map(|kept| match &kept.resource {
-            Resource::File(path) => Some(path.clone()),
+            Resource::File(path) => Some((path.clone(), kept.pane.is_some())),
             Resource::Untitled(_) => None,
         })
-        .filter(|path| {
+        .filter(|(path, _)| {
             !backups
                 .iter()
                 .any(|b| b.resource == Resource::File(path.clone()))
         })
         .collect();
-    for path in wanted {
+    for (path, has_pane) in wanted {
         if files.contains_key(&path) {
             continue;
         }
+        // An image whose text showed shows it again.
+        let mut loaded = Err(String::new());
+        if !(has_pane && is_image_file(&path)) {
+            loaded = load(shell, &path, false, cx).await;
+        }
+        if loaded.is_err() && is_image_file(&path) {
+            loaded = load_for_tab(shell, &path, false, cx).await;
+        }
         // A file that is gone, or cannot be read, is left out.
-        if let Ok(loaded) = load(shell, &path, false, cx).await {
+        if let Ok(loaded) = loaded {
             files.insert(path, loaded);
         }
     }

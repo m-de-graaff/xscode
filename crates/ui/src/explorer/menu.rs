@@ -15,6 +15,7 @@ use settings::PathSeparator;
 use super::{Explorer, ExplorerEvent};
 use crate::context_menu::{MenuItem, entries};
 use crate::keymap;
+use crate::previews::is_markdown_file;
 
 /// `REVEAL_IN_OS_LABEL`
 const REVEAL_LABEL: &str = if cfg!(windows) {
@@ -108,6 +109,9 @@ impl Explorer {
             navigation.push(item("New Folder...", "explorer.newFolder", true));
         }
         navigation.push(item(REVEAL_LABEL, "revealFileInOS", true));
+        if !is_folder && path.as_deref().is_some_and(is_markdown_file) {
+            navigation.push(item("Open Preview", "markdown.showPreview", true));
+        }
         if !on_root {
             cut_copy_paste.push(item("Cut", "filesExplorer.cut", true));
             cut_copy_paste.push(item("Copy", "filesExplorer.copy", true));
@@ -136,7 +140,7 @@ impl Explorer {
 
     /// What Copy Path and Reveal work on: the menu's row or rows, else the selection or the
     /// focus, else the folder.
-    fn target_paths(&self) -> Vec<PathBuf> {
+    pub(crate) fn target_paths(&self) -> Vec<PathBuf> {
         if let Some(target) = &self.menu_target {
             return target.clone();
         }

@@ -30,7 +30,11 @@ pub struct EditorFont {
 impl EditorFont {
     pub fn resolve(options: &FontOptions, window: &Window) -> Self {
         let text_system = window.text_system();
-        let (family, fallbacks) = pick_families(&options.families(), &text_system.all_font_names());
+        let (family, fallbacks) = pick_families(
+            &options.families(),
+            &text_system.all_font_names(),
+            "Consolas",
+        );
         let ligatures = u32::from(options.ligatures);
         let font = Font {
             family: family.into(),
@@ -109,36 +113,45 @@ impl EditorFont {
 
     /// `len` bytes of text in the style of its part of the text.
     pub fn styled_run(&self, len: usize, style: TokenStyle) -> TextRun {
-        let mut font = self.font.clone();
-        if style.bold {
-            font.weight = FontWeight::BOLD;
-        }
-        if style.italic {
-            font.style = FontStyle::Italic;
-        }
-        let line = px(1.0);
-        TextRun {
-            len,
-            font,
-            color: rgba(style.color).into(),
-            background_color: None,
-            underline: style.underline.then_some(UnderlineStyle {
-                thickness: line,
-                color: None,
-                wavy: false,
-            }),
-            strikethrough: style.strikethrough.then_some(StrikethroughStyle {
-                thickness: line,
-                color: None,
-            }),
-        }
+        styled_run(&self.font, len, style)
+    }
+}
+
+/// A run of text in a font, with the look of a token.
+pub fn styled_run(font: &Font, len: usize, style: TokenStyle) -> TextRun {
+    let mut font = font.clone();
+    if style.bold {
+        font.weight = FontWeight::BOLD;
+    }
+    if style.italic {
+        font.style = FontStyle::Italic;
+    }
+    let line = px(1.0);
+    TextRun {
+        len,
+        font,
+        color: rgba(style.color).into(),
+        background_color: None,
+        underline: style.underline.then_some(UnderlineStyle {
+            thickness: line,
+            color: None,
+            wavy: false,
+        }),
+        strikethrough: style.strikethrough.then_some(StrikethroughStyle {
+            thickness: line,
+            color: None,
+        }),
     }
 }
 
 /// The first wanted family that is installed, and the other installed ones as fallbacks. GPUI
-/// would replace a missing family with a proportional font. `installed` can be empty, when the
-/// text system has no list.
-fn pick_families(wanted: &[String], installed: &[String]) -> (String, Vec<String>) {
+/// would replace a missing family with a proportional font. `last` is for when none of them is.
+/// `installed` can be empty, when the text system has no list.
+pub(crate) fn pick_families(
+    wanted: &[String],
+    installed: &[String],
+    last: &str,
+) -> (String, Vec<String>) {
     let mut families: Vec<String> = if installed.is_empty() {
         wanted.to_vec()
     } else {
@@ -149,7 +162,7 @@ fn pick_families(wanted: &[String], installed: &[String]) -> (String, Vec<String
             .collect()
     };
     if families.is_empty() {
-        families.push("Consolas".to_owned());
+        families.push(last.to_owned());
     }
     let first = families.remove(0);
     (first, families)
@@ -168,7 +181,7 @@ mod tests {
         let wanted = names(&["Fira Code", "consolas", "Courier New"]);
         let installed = names(&["Arial", "Consolas", "Courier New"]);
         assert_eq!(
-            pick_families(&wanted, &installed),
+            pick_families(&wanted, &installed, "Consolas"),
             ("Consolas".to_owned(), names(&["Courier New"]))
         );
     }
@@ -177,7 +190,7 @@ mod tests {
     fn without_a_font_list_the_wanted_families_are_tried() {
         let wanted = names(&["Fira Code", "Consolas"]);
         assert_eq!(
-            pick_families(&wanted, &[]),
+            pick_families(&wanted, &[], "Consolas"),
             ("Fira Code".to_owned(), names(&["Consolas"]))
         );
     }

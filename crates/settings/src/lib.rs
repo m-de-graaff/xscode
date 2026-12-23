@@ -6,6 +6,7 @@ mod editors;
 mod explorer;
 mod json;
 mod keybindings;
+mod markdown_preview;
 mod resolver;
 mod search;
 mod values;
@@ -25,6 +26,7 @@ pub use explorer::{
 };
 pub use json::set_setting;
 pub use keybindings::{Rule, default_rules, user_rules};
+pub use markdown_preview::MarkdownPreviewOptions;
 pub use resolver::{Resolution, Resolver};
 pub use search::{
     ActionsPosition, CollapseResults, HistorySortOrder, QuickOpenOptions, SearchEditorDoubleClick,

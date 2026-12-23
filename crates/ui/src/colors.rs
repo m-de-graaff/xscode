@@ -6,7 +6,7 @@
 // The whole palette is here from the start; later phases use the rest.
 #![allow(dead_code)]
 
-use theme::{Color, ColorTheme, TokenTheme};
+use theme::{Color, ColorTheme, ThemeKind, TokenTheme};
 
 // ── Window chrome ────────────────────────
 
@@ -536,6 +536,23 @@ pub struct Colors {
     pub search_results_info_fg: u32,
     /// `textLink.foreground`.
     pub text_link_fg: u32,
+    /// The Markdown preview: a link under the mouse, inline code, quotes, code blocks, the lines
+    /// of headings and tables, the line under a table's head, the bar at the block of the cursor
+    /// and at the one under the mouse, the check of a copied code block, and the text of an error.
+    pub text_link_active_fg: u32,
+    pub text_preformat_fg: u32,
+    pub text_preformat_bg: u32,
+    pub text_quote_bg: u32,
+    pub text_quote_border: u32,
+    pub text_code_bg: u32,
+    pub markdown_line: u32,
+    pub markdown_line_strong: u32,
+    pub markdown_active_block: u32,
+    pub markdown_hover_block: u32,
+    /// Every other square of the checkerboard behind an image.
+    pub image_checker: u32,
+    pub icon_passed: u32,
+    pub editor_error_fg: u32,
     /// Buttons after the first, as in a notification; the border of every button (0 for none).
     pub button_border: u32,
     pub button_secondary_bg: u32,
@@ -726,6 +743,19 @@ impl Colors {
             progress_bar_bg: opaque(BORDER_ACTIVE),
             search_results_info_fg: opaque(TEXT_MUTED),
             text_link_fg: opaque(TEXT_LINK),
+            text_link_active_fg: opaque(TEXT_LINK),
+            text_preformat_fg: opaque(SYNTAX_NUMBER),
+            text_preformat_bg: BUTTON_GHOST_PRESSED,
+            text_quote_bg: opaque(SURFACE_ELEVATED),
+            text_quote_border: opaque(BORDER_STRONG),
+            text_code_bg: opaque(SURFACE_ELEVATED),
+            markdown_line: opaque(BORDER_DEFAULT),
+            markdown_line_strong: opaque(BORDER_HOVER),
+            markdown_active_block: opaque(BORDER_STRONG),
+            markdown_hover_block: opaque(BORDER_HOVER),
+            image_checker: opaque(SURFACE_ELEVATED),
+            icon_passed: opaque(SUCCESS),
+            editor_error_fg: opaque(ERROR),
             button_border: 0,
             button_secondary_bg: opaque(BUTTON_SECONDARY_BG),
             button_secondary_fg: opaque(BUTTON_SECONDARY_FG),
@@ -767,6 +797,24 @@ impl Colors {
             } else {
                 0
             };
+        // `markdown.css` has these itself, by the kind of theme; without a rule for it, high
+        // contrast draws the lines in the color of the text.
+        let foreground = color("editor.foreground");
+        let [
+            markdown_line,
+            markdown_line_strong,
+            markdown_active_block,
+            markdown_hover_block,
+        ] = match theme.kind {
+            ThemeKind::Dark => [0xffffff2e, 0xffffffb0, 0xffffff66, 0xffffff99],
+            ThemeKind::Light => [0x0000002e, 0x000000b0, 0x00000026, 0x00000066],
+            _ => [foreground, foreground, 0xffa000b3, 0xffa000ff],
+        };
+        // `imagePreview.css`: rgb(230) for light themes, rgb(20) for the others.
+        let image_checker = match theme.kind {
+            ThemeKind::Light | ThemeKind::HighContrastLight => 0xe6e6e6ff,
+            _ => 0x141414ff,
+        };
         Colors {
             title_bar_bg,
             title_bar_fg: color("titleBar.activeForeground"),
@@ -933,6 +981,19 @@ impl Colors {
             progress_bar_bg: color("progressBar.background"),
             search_results_info_fg: color("search.resultsInfoForeground"),
             text_link_fg: color("textLink.foreground"),
+            text_link_active_fg: color("textLink.activeForeground"),
+            text_preformat_fg: color("textPreformat.foreground"),
+            text_preformat_bg: color("textPreformat.background"),
+            text_quote_bg: color("textBlockQuote.background"),
+            text_quote_border: color("textBlockQuote.border"),
+            text_code_bg: color("textCodeBlock.background"),
+            markdown_line,
+            markdown_line_strong,
+            markdown_active_block,
+            markdown_hover_block,
+            image_checker,
+            icon_passed: color("testing.iconPassed"),
+            editor_error_fg: color("editorError.foreground"),
             button_border: color("button.border"),
             button_secondary_bg: color("button.secondaryBackground"),
             button_secondary_fg: color("button.secondaryForeground"),

@@ -53,6 +53,7 @@ impl Shell {
         let new = self.editors.add_group(source, direction, sizing);
         if let Some(id) = editor {
             self.open_in_group(new, id, true, window, cx);
+            self.copy_pane(id, source, new, window, cx);
         }
         self.focus_group(new, window, cx);
     }
@@ -71,6 +72,7 @@ impl Shell {
             .and_then(|group| group.model.active().copied());
         if let Some(id) = active {
             self.open_in_group(to, id, true, window, cx);
+            self.copy_pane(id, from, to, window, cx);
         }
     }
 
@@ -192,6 +194,11 @@ impl Shell {
             self.remove_from_group(from, id, window, cx);
         } else {
             if let Some(doc) = self.doc_mut(id) {
+                for pane in &mut doc.panes {
+                    if pane.group == from {
+                        pane.group = to;
+                    }
+                }
                 if doc.group == from {
                     doc.group = to;
                 } else if let Some(twin) = doc.twins.iter_mut().find(|twin| twin.group == from) {
@@ -212,6 +219,7 @@ impl Shell {
             };
             group.model.open(id, options);
         }
+        self.close_redundant_previews(id, window, cx);
     }
 
     /// A group with no tab left closes, with `workbench.editor.closeEmptyGroups`.

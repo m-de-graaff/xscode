@@ -21,6 +21,7 @@ use crate::active_theme;
 use crate::activity_bar::{self, ActivityItem};
 use crate::context_menu::ContextMenu;
 use crate::editors::group_model::ModelOptions;
+use crate::editors::panes::PaneContent;
 use crate::editors::part::{DocId, EditorPart, GroupId};
 use crate::explorer::{Explorer, ExplorerEvent};
 use crate::files::Document;
@@ -30,10 +31,12 @@ use crate::keymap::{self, RunCommand};
 use crate::layout::{
     LayoutInput, PanelInput, SashTarget, Side, default_panel_size, default_side_bar_width,
 };
+use crate::markdown_preview::{MarkdownPreview, MenuImage};
 use crate::notifications::model::{ItemId, Notification};
 use crate::notifications::{Notifications, NotificationsEvent};
 use crate::panel::{self, PanelAction};
 use crate::parts;
+use crate::previews::PREVIEW_EDITOR;
 use crate::quick_access::{Closing, QuickInput};
 use crate::sashes::SashDrag;
 use crate::search_view::SearchView;
@@ -125,6 +128,8 @@ pub struct Shell {
     pub sash_hover_task: Option<Task<()>>,
     /// The explorer's context menu, while it is open.
     pub context_menu: Option<(Entity<ContextMenu>, gpui::Subscription)>,
+    /// The image of a Markdown preview that the open menu is of.
+    pub(crate) menu_image: Option<(Entity<MarkdownPreview>, MenuImage)>,
     /// The quick pick that is open, and the one that fades out.
     pub quick_input: Option<QuickInput>,
     pub quick_closing: Option<Closing>,
@@ -308,6 +313,7 @@ impl Shell {
             sash_hover: None,
             sash_hover_task: None,
             context_menu: None,
+            menu_image: None,
             quick_input: None,
             quick_closing: None,
             quick_opened: 0,
@@ -434,6 +440,14 @@ impl Shell {
         let mut context = gpui::KeyContext::default();
         if self.active_doc().is_some() {
             context.add("editorIsOpen");
+        }
+        if let Some(doc) = self.active_doc() {
+            context.set("resourceLangId", doc.language_id);
+            if doc.preview.is_some() {
+                context.set("activeWebviewPanelId", "markdown.preview");
+            } else if let Some(PaneContent::Markdown(_)) = self.active_pane() {
+                context.set("activeCustomEditorId", PREVIEW_EDITOR);
+            }
         }
         if self.active_editor_is_pinned() {
             context.add("activeEditorIsPinned");
@@ -598,6 +612,11 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .on_action(cx.listener(|shell, command: &RunCommand, window, cx| {
                 if shell.run(&command.id, window, cx) {
+                    return;
+                }
+                if command.id == "editor.action.clipboardCopyAction"
+                    && shell.copy_focused_image(window, cx)
+                {
                     return;
                 }
                 // Ctrl+F and Ctrl+H work in the open editor from anywhere in the window, through

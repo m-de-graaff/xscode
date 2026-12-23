@@ -261,6 +261,8 @@ impl Shell {
     ) {
         self.open_file_changed(changes, window, cx);
         self.file_index_changed(changes, cx);
+        self.preview_files_changed(changes, cx);
+        self.images_changed(changes, cx);
         let Some(workspace) = &self.workspace else {
             return;
         };
@@ -340,7 +342,10 @@ impl Shell {
                 (MenuOwner::Explorer, MenuEvent::Picked(command)) => {
                     window.focus(&explorer.focus_handle(cx), cx);
                     let ran = explorer.update(cx, |explorer, cx| explorer.run(command, window, cx));
-                    if !ran {
+                    if *command == "markdown.showPreview" {
+                        let paths = explorer.read(cx).target_paths();
+                        shell.preview_files(paths, window, cx);
+                    } else if !ran {
                         shell.run(command, window, cx);
                     }
                 }
@@ -369,6 +374,7 @@ impl Shell {
                 }
             }
             shell.editors.menu_editor = None;
+            shell.menu_image = None;
             explorer.update(cx, |explorer, _| explorer.menu_closed());
             cx.notify();
         });
@@ -811,6 +817,7 @@ mod tests {
             menu(&shell, cx).unwrap(),
             [
                 format!("{reveal} (Shift+Alt+R)"),
+                "Open Preview".into(),
                 "-".into(),
                 "Cut (Ctrl+X)".into(),
                 "Copy (Ctrl+C)".into(),

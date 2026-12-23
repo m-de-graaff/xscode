@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use backend::{ChangeKind, Expected, FileChange, FileError, relative};
+use backend::{ChangeKind, Expected, FileChange, FileError, FileStat, relative};
 use gpui::{AppContext, AsyncWindowContext, Context, WeakEntity, Window};
 
 use crate::editors::part::DocId;
@@ -79,19 +79,26 @@ async fn check(shell: &WeakEntity<Shell>, path: PathBuf, cx: &mut AsyncWindowCon
                 let doc = shell.doc(open(shell)?)?;
                 let known = matches!(doc.on_disk, Expected::Same(known)
                     if known.modified == stat.modified && known.size == stat.size);
-                Some((known && !doc.deleted, doc.is_dirty(cx)))
+                Some((known && !doc.deleted, doc.is_dirty(cx), doc.has_text()))
             });
-            let Ok(Some((same, dirty))) = same else {
+            let Ok(Some((same, dirty, has_text))) = same else {
                 return;
             };
             if same {
                 return;
             }
-            if dirty {
-                // The changes stay; saving says that the file changed. It is there again.
+            if dirty || !has_text {
+                // The changes stay; saving says that the file changed. It is there again. An
+                // image reads itself (`Shell::images_changed`).
                 let _ = shell.update(cx, |shell, cx| {
                     if let Some(doc) = open(shell).and_then(|id| shell.doc_mut(id)) {
                         doc.deleted = false;
+                        if !has_text {
+                            doc.on_disk = Expected::Same(FileStat {
+                                modified: stat.modified,
+                                size: stat.size,
+                            });
+                        }
                     }
                     cx.notify();
                 });
@@ -129,7 +136,9 @@ async fn read_again(
     cx: &mut AsyncWindowContext,
 ) -> Result<(), FileError> {
     let start = shell.read_with(cx, |shell, _| {
-        let doc = shell.doc(shell.doc_by_path(path)?)?;
+        let doc = shell
+            .doc(shell.doc_by_path(path)?)
+            .filter(|doc| doc.has_text())?;
         Some((shell.backend.read(path), doc.encoding))
     });
     let Ok(Some((read, encoding))) = start else {

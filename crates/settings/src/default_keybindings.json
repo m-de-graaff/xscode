@@ -329,5 +329,7 @@
     { "key": "home", "command": "notifications.focusFirstToast", "when": "notificationFocus && notificationToastsVisible" },
     { "key": "pagedown", "command": "notifications.focusLastToast", "when": "notificationFocus && notificationToastsVisible" },
     { "key": "end", "command": "notifications.focusLastToast", "when": "notificationFocus && notificationToastsVisible" },
-    { "key": "escape", "command": "notifications.hideToasts", "when": "notificationFocus && notificationToastsVisible" }
+    { "key": "escape", "command": "notifications.hideToasts", "when": "notificationFocus && notificationToastsVisible" },
+    { "key": "ctrl+k v", "command": "markdown.showPreviewToSide", "when": "editorFocus && (resourceLangId == 'markdown' || resourceLangId == 'prompt' || resourceLangId == 'instructions' || resourceLangId == 'chatagent' || resourceLangId == 'skill')" },
+    { "key": "ctrl+shift+v", "command": "markdown.togglePreview", "when": "!terminalFocus && ((editorFocus && (resourceLangId == 'markdown' || resourceLangId == 'prompt' || resourceLangId == 'instructions' || resourceLangId == 'chatagent' || resourceLangId == 'skill')) || activeCustomEditorId == 'vscode.markdown.preview.editor')" }
 ]

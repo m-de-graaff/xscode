@@ -117,6 +117,7 @@ Everything above the Backend trait is identical for local and remote work. `Loca
 | `workbench` | Explorer, tabs, splits, palette, panels, status bar | `ui` | App |
 | `buffer` / `editor` | Text storage, edits, undo, cursors, find, wrap | `ropey` | App |
 | `encoding` | Bytes of a file to text and back | `encoding_rs`, `chardetng` | App |
+| `markdown` | Markdown and its HTML to the blocks of a preview | `pulldown-cmark`, `html5ever` | App |
 | `settings` | `settings.json`, `keybindings.json`, VS Code's default keys, the command for a key | `jsonc-parser` | App |
 | `syntax` / `theme` | Highlighting, folding, brackets, sticky scroll, themes | tree-sitter | App |
 | `lsp` | LSP client and built-in server configs | `lsp-types` | App (servers spawn via Backend) |
@@ -229,6 +230,7 @@ Each subsystem is its own crate with no UI dependency, so it is testable without
 - **Settings:** `settings.json` only (JSON with comments), with VS Code's setting keys and defaults. It is in `User` in the user data folder, next to `keybindings.json`. A file that cannot be read changes nothing: the last good settings stay.
 - **Keys:** the last rule that matches wins, as in VS Code. GPUI's own keymap is not used, because it ranks by place in the window. Enter and Tab are commands; other keys without a rule are text.
 - **Notifications and zen mode** as in VS Code.
+- **Native previews, as built in P26:** Markdown and images are drawn with GPUI, without a web view. The `markdown` crate makes the HTML that VS Code's `markdown-it` makes, reads it as a browser does (`html5ever`) and gives the blocks to draw with their lines, so the raw HTML of a README works. A preview shows beside its text or in its tab, follows the file that is edited unless it is locked, scrolls with it both ways, and has VS Code's settings, links, front matter and copy button; code has the editor's colors. Images load from the folder and over `https:` only, which is the app's only network access. An image file opens as an image, with VS Code's zoom, status bar, menu and copy; an SVG opens as text or as an image. Previews and images come back at the next start. Not there: selecting and finding text in a preview, math, Mermaid, custom CSS and previews of diffs.
 
 ### Language intelligence (`lsp`)
 
@@ -320,6 +322,7 @@ Measured 2026-12-15 on an Intel Core Ultra 7 255H (16 cores), 31.5 GB RAM, Windo
 | Our app, P16 (folding and indent guides, a Rust file) | 681 (624–949) | – | 63 | 63 | – | 0.07 | – |
 | Our app, P17 (bracket pairs and colors, a Rust file) | 608 (570–834) | – | 63 | 65 | – | 0.13 | – |
 | Our app, P18 (sticky scroll, a Rust file) | 126 (114–150) | – | 51 | 51 | – | 0.25 | – |
+| Our app, P26 (the workbench of M3: this repo open and a Rust file) | 139 (128–177) | – | 58 | 61 | – | 0.03 | – |
 
 For the WSL repo, bare VS Code's editor memory splits into 923 MiB on Windows and 624 MiB in WSL. "Startup to window" runs from launching the exe until the window title names the folder; "VS Code startup" is VS Code's own figure, which for WSL includes connecting to the server. Neither profile has a Rust language server, so this repo shows none.
 

@@ -118,6 +118,8 @@ pub struct EditorView {
     /// the text is drawn next.
     pub(crate) preview_line: Option<usize>,
     pub(crate) center_line: Option<usize>,
+    /// A line of a Markdown preview, to bring to the top when the text is drawn next.
+    pub(crate) top_line: Option<f64>,
     /// A Search editor's matches, and the version of the text they are in: an edit leaves them.
     search_matches: Vec<buffer::Range>,
     search_matches_version: u64,
@@ -226,6 +228,7 @@ impl EditorView {
             search_matches: Vec::new(),
             search_matches_version: 0,
             center_line: None,
+            top_line: None,
             keep_top: None,
             focus: cx.focus_handle(),
             focused: false,
@@ -307,6 +310,9 @@ impl EditorView {
         }
         if let Some(line) = self.center_line.take() {
             self.scroll_to_center(line);
+        }
+        if let Some(line) = self.top_line.take() {
+            self.scroll_line_to_top(line);
         }
 
         let text_left = content.left() - px(self.scroll.left() as f32);

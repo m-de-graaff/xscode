@@ -12,9 +12,14 @@ use settings::Value;
 use super::grid::Direction;
 use super::part::{DocId, GroupId};
 use crate::context_menu::{MenuItem, entries};
+use crate::editors::panes::PaneContent;
 use crate::files::Document;
+use crate::icons;
+use crate::image_previews::is_svg_file;
 use crate::keymap;
+use crate::previews::is_markdown;
 use crate::shell::Shell;
+use crate::tab_bar::TitleAction;
 use crate::workspace::MenuOwner;
 
 /// `REVEAL_IN_OS_LABEL`
@@ -41,7 +46,12 @@ impl Shell {
         self.doc(self.command_target().1?)
     }
 
-    fn menu_item(&self, label: &str, command: &'static str, cx: &Context<Self>) -> MenuItem {
+    pub(crate) fn menu_item(
+        &self,
+        label: &str,
+        command: &'static str,
+        cx: &Context<Self>,
+    ) -> MenuItem {
         MenuItem {
             label: label.to_owned().into(),
             command,
@@ -107,6 +117,10 @@ impl Shell {
             files.push(item(REVEAL_LABEL, "revealFileInOS"));
             files.push(item("Reveal in Explorer View", "revealInExplorer"));
         }
+        let mut open = Vec::new();
+        if doc.preview.is_none() && is_markdown(doc.language_id) {
+            open.push(item("Open Preview", "markdown.showPreview"));
+        }
         let mut preview = Vec::new();
         if self.settings.editors.enable_preview {
             preview.push(disabled(
@@ -123,9 +137,60 @@ impl Shell {
             Direction::Down => item("Split Down", "workbench.action.splitEditor"),
             _ => item("Split Right", "workbench.action.splitEditor"),
         }];
-        let entries = entries(vec![close, save, copy, files, preview, split]);
+        let entries = entries(vec![close, save, copy, open, files, preview, split]);
         self.editors.menu_editor = Some((group, Some(id)));
         self.show_context_menu(entries, position, MenuOwner::Editors, window, cx);
+    }
+
+    /// The actions of a group's active editor, beside its tabs.
+    pub(crate) fn title_actions(&self, group: GroupId) -> Vec<TitleAction> {
+        let doc = self
+            .editors
+            .group(group)
+            .and_then(|group| self.doc(*group.model.active()?));
+        let Some(doc) = doc else {
+            return Vec::new();
+        };
+        if doc.preview.is_some() {
+            return vec![TitleAction {
+                command: "markdown.showSource",
+                alt: None,
+                icon: icons::FILE_CODE,
+            }];
+        }
+        if doc.path.as_deref().is_some_and(is_svg_file) {
+            let (command, icon) = match doc.pane_in(group) {
+                Some(_) => ("imagePreview.reopenAsText", icons::FILE_CODE),
+                None => ("imagePreview.reopenAsPreview", icons::EYE),
+            };
+            return vec![TitleAction {
+                command,
+                alt: None,
+                icon,
+            }];
+        }
+        if !is_markdown(doc.language_id) {
+            return Vec::new();
+        }
+        if doc.pane_in(group).is_some() {
+            return vec![TitleAction {
+                command: "markdown.reopenAsSource",
+                alt: None,
+                icon: icons::FILE_CODE,
+            }];
+        }
+        vec![
+            TitleAction {
+                command: "markdown.showPreviewToSide",
+                alt: Some("markdown.showPreview"),
+                icon: icons::BOOK_OPEN,
+            },
+            TitleAction {
+                command: "markdown.reopenAsPreview",
+                alt: None,
+                icon: icons::EYE,
+            },
+        ]
     }
 
     /// A click on the More Actions of a group.
@@ -158,7 +223,15 @@ impl Shell {
                 "workbench.action.toggleMaximizeEditorGroup",
             ));
         }
-        let entries = entries(vec![close, vec![preview], operations]);
+        let mut markdown = Vec::new();
+        if matches!(self.group_pane(group), Some(PaneContent::Markdown(_))) {
+            markdown.push(item("Refresh Preview", "markdown.preview.refresh"));
+            markdown.push(item(
+                "Toggle Preview Locking",
+                "markdown.preview.toggleLock",
+            ));
+        }
+        let entries = entries(vec![markdown, close, vec![preview], operations]);
         let active = self
             .editors
             .group(group)

@@ -949,6 +949,64 @@ const COMMANDS: &[(&str, Command)] = &[
         "workbench.action.toggleActivityBarVisibility",
         Command::Window(Shell::toggle_activity_bar),
     ),
+    // `previews.rs`.
+    ("markdown.showPreview", Command::Window(Shell::show_preview)),
+    (
+        "markdown.showPreviewToSide",
+        Command::Window(Shell::show_preview_to_side),
+    ),
+    (
+        "markdown.showLockedPreviewToSide",
+        Command::Window(Shell::show_locked_preview_to_side),
+    ),
+    (
+        "markdown.reopenAsPreview",
+        Command::Window(Shell::reopen_as_preview),
+    ),
+    (
+        "markdown.reopenAsSource",
+        Command::Window(Shell::reopen_as_source),
+    ),
+    (
+        "markdown.togglePreview",
+        Command::Window(Shell::toggle_preview),
+    ),
+    (
+        "markdown.preview.refresh",
+        Command::Window(Shell::refresh_previews),
+    ),
+    (
+        "markdown.preview.toggleLock",
+        Command::Window(Shell::toggle_preview_lock),
+    ),
+    ("markdown.showSource", Command::Window(Shell::show_source)),
+    (
+        "_markdown.copyImage",
+        Command::Window(Shell::copy_preview_image),
+    ),
+    (
+        "_markdown.openImage",
+        Command::Window(Shell::open_preview_image),
+    ),
+    // `image_previews.rs`.
+    ("imagePreview.zoomIn", Command::Window(Shell::zoom_in_image)),
+    (
+        "imagePreview.zoomOut",
+        Command::Window(Shell::zoom_out_image),
+    ),
+    (
+        "imagePreview.selectZoomLevel",
+        Command::Window(Shell::select_image_zoom),
+    ),
+    ("imagePreview.copyImage", Command::Window(Shell::copy_image)),
+    (
+        "imagePreview.reopenAsText",
+        Command::Window(Shell::reopen_image_as_text),
+    ),
+    (
+        "imagePreview.reopenAsPreview",
+        Command::Window(Shell::reopen_as_image),
+    ),
     // `status_pickers.rs`.
     (
         "workbench.action.editor.changeEOL",

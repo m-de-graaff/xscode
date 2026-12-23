@@ -10,6 +10,7 @@ pub mod labels;
 pub mod menu;
 pub mod navigation;
 pub mod open_editors;
+pub mod panes;
 pub mod part;
 pub mod restore;
 

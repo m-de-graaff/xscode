@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui::{App, Context, Window};
+use state::PaneState;
 
 use super::part::{DocId, GroupId};
 use crate::files::open;
@@ -43,6 +44,8 @@ pub struct ClosedEditor {
     pub sticky: bool,
     pub path: PathBuf,
     pub state: Option<ViewState>,
+    /// What showed in place of its text.
+    pub pane: Option<PaneState>,
 }
 
 #[derive(Debug, Default)]
@@ -245,6 +248,7 @@ impl Shell {
             sticky: model.is_sticky(&doc),
             path: path.clone(),
             state,
+            pane: self.pane_state(doc, group, cx),
         };
         let history = &mut self.editors.history;
         push_limited(&mut history.closed, closed, MAX_CLOSED);
@@ -264,7 +268,7 @@ impl Shell {
         self.editors.activate_group(group);
         self.start(window, cx, async move |shell, cx| {
             open(&shell, closed.path.clone(), false, cx).await;
-            let _ = shell.update(cx, |shell, cx| {
+            let _ = shell.update_in(cx, |shell, window, cx| {
                 let Some(doc) = shell.doc_by_path(&closed.path) else {
                     return;
                 };
@@ -275,6 +279,10 @@ impl Shell {
                     }
                 }
                 shell.restore(group, doc, closed.state.as_ref(), cx);
+                if let Some(pane) = &closed.pane {
+                    shell.restore_pane(group, doc, pane, window, cx);
+                    shell.focus_active_editor(window, cx);
+                }
                 cx.notify();
             });
         });

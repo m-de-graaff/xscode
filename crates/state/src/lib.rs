@@ -13,7 +13,8 @@ pub mod workspace;
 
 pub use backup::{BACKUPS_DIR, Backup, Backups, Meta, Resource};
 pub use editors::{
-    EditorState, EditorsState, GroupState, Orientation, SerializedGrid, SerializedNode, ViewState,
+    EditorState, EditorsState, GroupState, Orientation, PaneState, PreviewTabState, SerializedGrid,
+    SerializedNode, ViewState,
 };
 pub use layout::{
     CenteredViewState, LayoutState, PanelPosition, SideBarView, ZenModeExitInfo, ZenModeWasVisible,

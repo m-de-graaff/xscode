@@ -325,7 +325,7 @@ fn close_saved_and_close_all_in_the_group(cx: &mut TestAppContext) {
 }
 
 /// The user's `settings.json`, before the window starts.
-fn user_settings(setup: &Setup, json: &str) {
+pub(crate) fn user_settings(setup: &Setup, json: &str) {
     fs::create_dir_all(setup.user.path().join("User")).unwrap();
     fs::write(setup.user.path().join("User/settings.json"), json).unwrap();
 }

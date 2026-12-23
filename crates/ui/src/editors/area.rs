@@ -9,10 +9,12 @@ use gpui::{
 
 use super::dnd::DraggedTab;
 use super::grid::{Grid, SashId};
+use super::panes::PaneContent;
 use super::part::GroupId;
 use crate::colors::Colors;
 use crate::explorer::dnd::DraggedItems;
 use crate::files::Document;
+use crate::icons;
 use crate::shell::Shell;
 use crate::tab_bar::{self, TabInfo};
 
@@ -238,6 +240,7 @@ impl Shell {
                     dirty: doc.is_dirty(cx),
                     language_id: doc.language_id,
                     deleted: doc.deleted,
+                    icon: doc.preview.is_some().then_some(icons::BOOK_OPEN),
                 })
             })
             .collect();
@@ -247,6 +250,7 @@ impl Shell {
             tabs,
             options: &tab_options,
             hover: self.tab_hover,
+            actions: self.title_actions(group),
             scroll: &state.scroll,
             drop: self
                 .editors
@@ -256,7 +260,13 @@ impl Shell {
         };
         let tab_bar = tab_bar::tab_bar(bar, colors, window, cx);
         let doc = active.and_then(|id| self.doc(id));
-        let view = doc.and_then(|doc| doc.view_in(group)).cloned();
+        let pane = doc
+            .and_then(|doc| doc.pane_in(group))
+            .map(PaneContent::element);
+        let view = doc
+            .filter(|_| pane.is_none())
+            .and_then(|doc| doc.view_in(group))
+            .cloned();
         // A Search editor's inputs, in the group of its first view.
         let inputs = doc
             .filter(|doc| doc.group == group)
@@ -326,6 +336,7 @@ impl Shell {
                 }),
             )
             .children(view)
+            .children(pane)
             .children(overlay);
         div()
             .size_full()

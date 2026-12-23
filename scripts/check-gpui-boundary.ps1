@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 $gpuiCrates = @('gpui', 'gpui_platform')
 # Keep in step with the Global Constraints of the P03 plan and the CI linux job.
 $uiFree = @('agent', 'ai', 'backend', 'bench', 'buffer', 'editor', 'encoding', 'exthost',
-    'fuzzy', 'git', 'lsp', 'search', 'settings', 'state', 'syntax', 'terminal', 'theme')
+    'fuzzy', 'git', 'lsp', 'markdown', 'search', 'settings', 'state', 'syntax', 'terminal', 'theme')
 
 $json = cargo metadata --format-version 1 --no-deps --locked
 if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }

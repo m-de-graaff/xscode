@@ -201,6 +201,12 @@ impl Shell {
             let options = options.clone();
             view.update(cx, |view, cx| view.set_options(options, cx));
         }
+        let panes = self.documents.iter().flat_map(|doc| &doc.panes);
+        for preview in panes.filter_map(|pane| pane.content.markdown()) {
+            preview.update(cx, |preview, cx| {
+                preview.set_options(&settings.markdown_preview, &settings.editor, cx)
+            });
+        }
         self.editors
             .set_options(crate::editors::part::model_options(&settings));
         self.explorer

@@ -986,6 +986,59 @@ const DEFAULTS: &[(&str, [Fallback; 4])] = &[
         [Hex(0xff000033), Hex(0xff000033), Unset, Unset],
     ),
     (
+        "textLink.activeForeground",
+        [
+            Hex(0x3794ffff),
+            Hex(0x006ab1ff),
+            Hex(0x21a6ffff),
+            Hex(0x0f4a85ff),
+        ],
+    ),
+    (
+        "textPreformat.foreground",
+        [
+            Hex(0xd7ba7dff),
+            Hex(0xa31515ff),
+            Hex(0xffffffff),
+            Hex(0xffffffff),
+        ],
+    ),
+    (
+        "textPreformat.background",
+        [Hex(0xffffff1a), Hex(0x0000001a), Unset, Hex(0x09345fff)],
+    ),
+    (
+        "textBlockQuote.background",
+        [Hex(0x222222ff), Hex(0xf2f2f2ff), Unset, Hex(0xf2f2f2ff)],
+    ),
+    (
+        "textBlockQuote.border",
+        [
+            Hex(0x007acc80),
+            Hex(0x007acc80),
+            Hex(0xffffffff),
+            Hex(0x292929ff),
+        ],
+    ),
+    (
+        "textCodeBlock.background",
+        [
+            Hex(0x0a0a0a66),
+            Hex(0xdcdcdc66),
+            Hex(0x000000ff),
+            Hex(0xf2f2f2ff),
+        ],
+    ),
+    (
+        "testing.iconPassed",
+        [
+            Hex(0x73c991ff),
+            Hex(0x73c991ff),
+            Hex(0x73c991ff),
+            Hex(0x007100ff),
+        ],
+    ),
+    (
         "textLink.foreground",
         [
             Hex(0x3794ffff),
