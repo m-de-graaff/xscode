@@ -168,7 +168,7 @@ mod tests {
         let wanted = names(&["Fira Code", "consolas", "Courier New"]);
         let installed = names(&["Arial", "Consolas", "Courier New"]);
         assert_eq!(
-            pick_families(&wanted, &installed),
+            pick_families(&wanted, &installed, "Consolas"),
             ("Consolas".to_owned(), names(&["Courier New"]))
         );
     }
@@ -177,7 +177,7 @@ mod tests {
     fn without_a_font_list_the_wanted_families_are_tried() {
         let wanted = names(&["Fira Code", "Consolas"]);
         assert_eq!(
-            pick_families(&wanted, &[]),
+            pick_families(&wanted, &[], "Consolas"),
             ("Fira Code".to_owned(), names(&["Consolas"]))
         );
     }

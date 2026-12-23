@@ -27,6 +27,8 @@ mod goto_line;
 mod icons;
 mod keymap;
 mod layout;
+#[cfg_attr(not(test), expect(dead_code, reason = "a later task opens it"))]
+mod markdown_preview;
 mod notifications;
 mod open_recent;
 mod panel;

@@ -6020,6 +6020,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "ignore",
+ "markdown",
  "raw-window-handle",
  "search",
  "settings",
