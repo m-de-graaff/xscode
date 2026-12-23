@@ -325,6 +325,7 @@ impl MarkdownPreview {
     }
 
     pub fn scroll_to_top(&mut self, cx: &mut Context<Self>) {
+        self.forget_line();
         self.list.scroll_to(ListOffset {
             item_ix: 0,
             offset_in_item: px(0.0),

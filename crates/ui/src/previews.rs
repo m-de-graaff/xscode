@@ -367,8 +367,11 @@ impl Shell {
             locked,
             source_group,
         };
+        // Only the text of the file itself says where to open it.
         let line = self
-            .active_view()
+            .active_text_doc()
+            .filter(|doc| doc.resource() == source)
+            .and_then(|doc| doc.view_in(source_group))
             .and_then(|view| view.read(cx).visible_line());
         let id = match self.matching_preview(group, &tab, None) {
             Some(id) => id,
@@ -507,9 +510,13 @@ impl Shell {
                 let Some((id, source)) = self.previewed(preview) else {
                     return;
                 };
-                let group = self.doc(id).map(|doc| match &doc.preview {
-                    Some(tab) => tab.source_group,
-                    None => doc.group,
+                let group = self.doc(id).and_then(|doc| match &doc.preview {
+                    Some(tab) => Some(tab.source_group),
+                    None => doc
+                        .panes
+                        .iter()
+                        .find(|pane| pane.content.entity_id() == preview.entity_id())
+                        .map(|pane| pane.group),
                 });
                 let group = group.unwrap_or(self.editors.active_group);
                 self.open_source(&source, group, Some(*line), window, cx);
@@ -764,6 +771,44 @@ impl Shell {
         for (preview, source) in previews {
             self.feed_preview(&preview, &source, window, cx);
         }
+    }
+
+    /// The previews of a file show its text as it is now, in views that are new to them.
+    pub(crate) fn feed_previews_of(
+        &mut self,
+        source: &Resource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for preview in self.previews_of(source) {
+            self.feed_preview(&preview, source, window, cx);
+        }
+        self.previews_saw(source, cx);
+    }
+
+    /// A file was saved under another name. Its previews find its images there. A locked preview
+    /// of a file that had no name goes with it; that of another file shows what is on disk.
+    pub(crate) fn previews_saved_as(
+        &mut self,
+        old: &Resource,
+        new: &Resource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(old, Resource::Untitled(_)) {
+            for tab in self
+                .documents
+                .iter_mut()
+                .filter_map(|doc| doc.preview.as_mut())
+            {
+                if tab.source == *old {
+                    tab.source = new.clone();
+                }
+            }
+        } else {
+            self.feed_previews_of(old, window, cx);
+        }
+        self.feed_previews_of(new, window, cx);
     }
 
     /// `update`: the preview shows this file from now on, with this line at the top.

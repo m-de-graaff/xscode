@@ -4,7 +4,7 @@
 //! `src/vs/workbench/services/dialogs/browser/abstractFileDialogService.ts`.
 
 pub(crate) mod auto_save;
-mod encoding_picker;
+pub(crate) mod encoding_picker;
 mod language_picker;
 mod outside;
 #[cfg(test)]
@@ -555,6 +555,9 @@ impl Shell {
         }
         if focused {
             self.focus_active_editor(window, cx);
+        }
+        if let Some(source) = self.doc(id).map(|doc| doc.resource()) {
+            self.feed_previews_of(&source, window, cx);
         }
         self.editor_changed(window, cx);
     }
@@ -1202,7 +1205,9 @@ async fn write(
                 view.set_language(Language::for_path(path), cx)
             });
         }
+        let old = doc.resource();
         doc.path = Some(path.to_owned());
+        let new = doc.resource();
         doc.encoding = encoding;
         doc.on_disk = Expected::Same(stat);
         doc.deleted = false;
@@ -1211,6 +1216,7 @@ async fn write(
         let saved = !doc.is_dirty(cx);
         shell.close_save_error(id, cx);
         if renamed {
+            shell.previews_saved_as(&old, &new, window, cx);
             shell.editor_changed(window, cx);
         }
         shell.update_title(window, cx);

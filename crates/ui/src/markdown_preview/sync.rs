@@ -299,6 +299,13 @@ impl MarkdownPreview {
         self.sync.line
     }
 
+    /// The line was of another file.
+    pub(super) fn forget_line(&mut self) {
+        self.sync.line = None;
+        self.sync.unseen = None;
+        self.sync.revealing = None;
+    }
+
     /// `getPreviousStaticEditorLineByUri`: where the user scrolled to, for the text that shows
     /// next. Only once.
     pub fn take_scrolled_line(&mut self) -> Option<f64> {

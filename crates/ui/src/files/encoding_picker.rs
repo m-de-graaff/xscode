@@ -56,7 +56,7 @@ pub fn encoding_items(
     (items, keys, active)
 }
 
-fn encoding_of(key: &str) -> Option<Encoding> {
+pub(crate) fn encoding_of(key: &str) -> Option<Encoding> {
     encoding::supported()
         .into_iter()
         .find(|entry| entry.key == key)
@@ -165,7 +165,12 @@ impl Shell {
     }
 
     /// The file again, read with this encoding. Unsaved changes are given up after a question.
-    fn reopen_with(&mut self, encoding: Encoding, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reopen_with(
+        &mut self,
+        encoding: Encoding,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(id) = self.active_doc_id() else {
             return;
         };

@@ -17596,6 +17596,15 @@ The plan was written from its own build, so most of what was learned is already 
 
 8. **Task 5, found while executing:** `usvg` reads the file that an SVG's `<image>` names, from any path, so a drawing in a README, also one of the web, could show a file from outside the folder or make Windows sign in to another computer (`\\host\share`). `svg_links.rs` takes the links to anything outside of an SVG out before it is drawn, as a browser loads none for an image. New dependency: `roxmltree`, which `usvg` has already.
 
+9. **Found by the code review of the finished tasks**, each with a test:
+   - A table ends the paragraph it is in (`html5ever` was in quirks mode), and a heading keeps the text of the blocks in it.
+   - The typographer leaves addresses as they are written.
+   - A double click in a preview shows the text in the group it was clicked in; a preview opens at the line of its own file only, and forgets the line of the file before.
+   - Previews follow Reopen with Encoding and Save As. A locked preview of a file that had no name goes with it.
+   - Long text without spaces wraps in centered paragraphs and beside images, and Chinese, Japanese and Korean text breaks between characters.
+   - An image with a side over 16384 pixels shows smaller in a preview and in part in the viewer. A drawing over 4096 units has its own size (`usvg`, a direct dependency now, in place of `roxmltree` in item 8).
+   - Spaces in the address of an image of the web are encoded.
+
 ## Self-review
 
 1. **Spec coverage.** "Markdown preview in GPUI": Tasks 1 to 10. "Image preview in GPUI": Tasks 11 and 12. "README files preview side by side": Task 7, with README HTML (Task 2) and images (Task 5), compared in Task 14. The user's choices: all of the preview (Tasks 3 to 10), the README tags (Tasks 2 and 4), `https:` images (Task 5), the benchmark as the last task (Task 15). Restoring (Task 13) is part of behaving as VS Code.

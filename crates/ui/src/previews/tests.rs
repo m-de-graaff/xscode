@@ -713,3 +713,118 @@ fn a_closed_file_opens_again_as_its_preview(cx: &mut TestAppContext) {
     assert_eq!(tabs(&shell, cx), ["README.md"]);
     assert!(shows(cx, "markdown-h1"));
 }
+
+/// The preview that shows in a group.
+fn preview_in(
+    shell: &Entity<Shell>,
+    group: usize,
+    cx: &VisualTestContext,
+) -> Option<Entity<MarkdownPreview>> {
+    shell.read_with(cx, |shell, _| {
+        let group = shell.group_ids()[group];
+        shell.group_pane(group)?.markdown().cloned()
+    })
+}
+
+#[gpui::test]
+fn a_double_click_shows_the_text_where_it_was_clicked(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    cx.simulate_keystrokes("ctrl-shift-v");
+    run(&shell, cx, "workbench.action.splitEditor");
+    let preview = preview_in(&shell, 1, cx).unwrap();
+    preview.update(cx, |_, cx| cx.emit(PreviewEvent::DoubleClicked(2)));
+    cx.run_until_parked();
+    assert!(preview_in(&shell, 0, cx).is_some());
+    assert!(preview_in(&shell, 1, cx).is_none());
+}
+
+#[gpui::test]
+fn a_preview_opens_at_the_top_when_another_file_is_scrolled(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    long(&setup);
+    fs::write(setup.path("long.txt"), "line\n".repeat(200)).unwrap();
+    let (shell, cx) = start(cx, &setup, &["long.txt"]);
+    scroll_text(&shell, 60.0, cx);
+    let path = setup.path("long.md");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.preview_files(vec![path], window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(shows(cx, "markdown-text-p0"));
+}
+
+#[gpui::test]
+fn a_preview_shows_a_file_reopened_with_another_encoding(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    fs::write(setup.path("old.md"), "café\n").unwrap();
+    let (shell, cx) = start(cx, &setup, &["old.md"]);
+    cx.simulate_keystrokes("ctrl-k v");
+    cx.run_until_parked();
+    assert!(shows(cx, "markdown-text-café"));
+    run(&shell, cx, "workbench.action.focusFirstEditorGroup");
+    let encoding = crate::files::encoding_picker::encoding_of("windows1252").unwrap();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.reopen_with(encoding, window, cx));
+    });
+    cx.run_until_parked();
+    assert!(shows(cx, "markdown-text-cafÃ©"));
+}
+
+#[gpui::test]
+fn a_preview_of_another_file_forgets_its_line(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    long(&setup);
+    let (shell, cx) = start(cx, &setup, &["long.md"]);
+    run(&shell, cx, "markdown.showPreview");
+    cx.simulate_keystrokes("pagedown");
+    cx.run_until_parked();
+    let preview = preview_in(&shell, 0, cx).unwrap();
+    let line = |cx: &VisualTestContext| preview.read_with(cx, |preview, _| preview.line());
+    assert!(line(cx).is_some_and(|line| line > 1.0));
+    let other = Resource::File(setup.path("other.md"));
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let id = shell.active_doc().unwrap().id;
+            shell.update_preview(id, other, None, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(line(cx), None);
+}
+
+fn save_as(shell: &Entity<Shell>, path: PathBuf, cx: &mut VisualTestContext) {
+    run(shell, cx, "workbench.action.files.saveAs");
+    cx.simulate_new_path_selection(|_| Some(path));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_file_saved_under_another_name_has_the_images_beside_it(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    fs::write(setup.path("pictures.md"), "![x](dot.bmp)\n").unwrap();
+    fs::create_dir(setup.path("docs")).unwrap();
+    fs::write(setup.path("docs/dot.bmp"), bitmap(4, 4)).unwrap();
+    let (shell, cx) = start(cx, &setup, &["pictures.md"]);
+    cx.simulate_keystrokes("ctrl-shift-v");
+    cx.run_until_parked();
+    assert!(shows(cx, "markdown-broken-dot.bmp"));
+    save_as(&shell, setup.path("docs/pictures.md"), cx);
+    assert!(shows(cx, "markdown-image-dot.bmp"));
+    assert!(!shows(cx, "markdown-broken-dot.bmp"));
+}
+
+#[gpui::test]
+fn a_locked_preview_goes_with_a_new_file_that_is_saved(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    run(&shell, cx, "workbench.action.files.newUntitledFile");
+    cx.simulate_input("new");
+    run(&shell, cx, "markdown.showLockedPreviewToSide");
+    assert_eq!(groups(&shell, cx)[1], ["[Preview] Untitled-1"]);
+    run(&shell, cx, "workbench.action.focusFirstEditorGroup");
+    save_as(&shell, setup.path("new.md"), cx);
+    assert_eq!(groups(&shell, cx)[1], ["[Preview] new.md"]);
+}
