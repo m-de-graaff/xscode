@@ -405,17 +405,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> DocId {
-        let source = tab.source.clone();
-        // The text behind it stays empty.
-        let id = self.new_document(None, Loaded::new("", Eol::Lf), window, cx);
-        let (preview, pane) = self.markdown_pane(id, group, window, cx);
-        if let Some(doc) = self.doc_mut(id) {
-            // Not a file that was never saved: it takes none of their names.
-            doc.untitled = String::new();
-            doc.group = group;
-            doc.preview = Some(tab);
-            doc.panes.push(pane);
-        }
+        let id = self.preview_document(group, tab, window, cx);
         if let Some(group) = self.editors.group_mut(group) {
             group.model.open(
                 id,
@@ -426,8 +416,49 @@ impl Shell {
                 },
             );
         }
-        self.feed_preview(&preview, &source, window, cx);
+        self.read_previewed(id, window, cx);
         id
+    }
+
+    /// A preview with a tab of its own, in no group yet, and without its text.
+    pub(crate) fn preview_document(
+        &mut self,
+        group: GroupId,
+        tab: PreviewTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> DocId {
+        // The text behind it stays empty.
+        let id = self.new_document(None, Loaded::new("", Eol::Lf), window, cx);
+        let (_, pane) = self.markdown_pane(id, group, window, cx);
+        if let Some(doc) = self.doc_mut(id) {
+            // Not a file that was never saved: it takes none of their names.
+            doc.untitled = String::new();
+            doc.group = group;
+            doc.preview = Some(tab);
+            doc.panes.push(pane);
+        }
+        id
+    }
+
+    /// Gives a preview in a tab of its own the text of its file.
+    pub(crate) fn read_previewed(
+        &mut self,
+        id: DocId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.doc(id) else {
+            return;
+        };
+        let source = doc.preview_source();
+        let preview = doc
+            .panes
+            .iter()
+            .find_map(|pane| pane.content.markdown().cloned());
+        if let Some(preview) = preview {
+            self.feed_preview(&preview, &source, window, cx);
+        }
     }
 
     /// A Markdown preview for a file's tab.

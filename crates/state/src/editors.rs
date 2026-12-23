@@ -123,6 +123,52 @@ pub struct EditorState {
     pub resource: Resource,
     #[serde(default)]
     pub view: Option<ViewState>,
+    /// What shows in place of the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<PaneState>,
+}
+
+/// A preview in a tab.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PaneState {
+    /// A Markdown preview, and the line at its top.
+    Markdown {
+        line: Option<f64>,
+        /// The preview has a tab of its own, beside that of the file.
+        tab: Option<PreviewTabState>,
+    },
+    /// An image, `imagePreviewViewState`: its scale, or `None` when all of it shows, and how far
+    /// it is scrolled.
+    Image {
+        scale: Option<f32>,
+        left: f32,
+        top: f32,
+    },
+}
+
+/// VS Code's state of a `markdown.preview` web view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewTabState {
+    /// It stays at its file when another one is edited.
+    pub locked: bool,
+    /// The group its file opens in: `resourceColumn`.
+    pub source_group: u32,
+}
+
+impl EditorState {
+    /// The tab of a preview, which is not the tab of its file.
+    pub fn preview_tab(&self) -> Option<&PreviewTabState> {
+        match &self.pane {
+            Some(PaneState::Markdown { tab, .. }) => tab.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 /// What VS Code's `textEditorViewState` keeps of a text editor.
@@ -164,6 +210,7 @@ impl EditorsState {
             editors: vec![EditorState {
                 resource,
                 view: None,
+                pane: None,
             }],
             mru: vec![0],
             preview: None,

@@ -7,10 +7,14 @@ use gpui::{
     Window,
 };
 
+use state::{PaneState, PreviewTabState};
+
 use super::part::{DocId, GroupId};
 use crate::files::Document;
 use crate::image_viewer::ImageViewer;
+use crate::image_viewer::zoom::Zoom;
 use crate::markdown_preview::MarkdownPreview;
+use crate::previews::is_markdown;
 use crate::shell::Shell;
 
 /// A preview in the tab of a file, in one group.
@@ -94,6 +98,55 @@ impl Shell {
     /// The file in the active tab, when its text shows.
     pub fn active_text_doc(&self) -> Option<&Document> {
         self.active_doc().filter(|_| self.active_pane().is_none())
+    }
+
+    /// What shows in a group in place of a file's text, as it is kept.
+    pub(crate) fn pane_state(&self, id: DocId, group: GroupId, cx: &App) -> Option<PaneState> {
+        let doc = self.doc(id)?;
+        Some(match doc.pane_in(group)? {
+            PaneContent::Markdown(preview) => PaneState::Markdown {
+                line: preview.read(cx).line(),
+                tab: doc.preview.as_ref().map(|tab| PreviewTabState {
+                    locked: tab.locked,
+                    source_group: tab.source_group,
+                }),
+            },
+            PaneContent::Image(viewer) => viewer.read(cx).view_state().into(),
+        })
+    }
+
+    /// Shows a file in a group as it was kept.
+    pub(crate) fn restore_pane(
+        &mut self,
+        group: GroupId,
+        id: DocId,
+        state: &PaneState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.doc(id) else {
+            return;
+        };
+        match *state {
+            PaneState::Markdown { line, tab: None } => {
+                if doc.pane_in(group).is_none() && is_markdown(doc.language_id) {
+                    self.show_as_preview(group, id, line, window, cx);
+                }
+            }
+            // `EditorPart::restore_editors` makes a tab of its own.
+            PaneState::Markdown { .. } => {}
+            PaneState::Image { scale, left, top } => {
+                if doc.pane_in(group).is_none() {
+                    self.add_image_pane(id, group, window, cx);
+                }
+                let doc = self.doc(id);
+                let viewer = doc.and_then(|doc| doc.pane_in(group)?.image().cloned());
+                if let Some(viewer) = viewer {
+                    let zoom = Zoom::kept(scale, left, top);
+                    viewer.update(cx, |viewer, cx| viewer.restore(zoom, cx));
+                }
+            }
+        }
     }
 
     /// Follows the focus of a preview: its group becomes the active one.

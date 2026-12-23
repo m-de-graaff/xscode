@@ -2,6 +2,8 @@
 //! 1.150.0's `src/vs/workbench/contrib/mediaPreview/browser/imageViewer.ts`, and what a browser
 //! does for `overflow: auto` (MIT, Copyright (c) Microsoft Corporation).
 
+use state::PaneState;
+
 /// The space that stays around an image that is made smaller to fit.
 const FIT_MARGIN: f32 = 10.0;
 /// `::-webkit-scrollbar`
@@ -76,7 +78,31 @@ pub struct Layout {
     pub content: Pair,
 }
 
+impl From<Zoom> for PaneState {
+    fn from(zoom: Zoom) -> Self {
+        PaneState::Image {
+            scale: match zoom.scale {
+                Scale::Fit => None,
+                Scale::By(scale) => Some(scale),
+            },
+            left: zoom.left,
+            top: zoom.top,
+        }
+    }
+}
+
 impl Zoom {
+    /// As it was kept. The scale can be anything there.
+    pub fn kept(scale: Option<f32>, left: f32, top: f32) -> Self {
+        Self {
+            scale: scale.map_or(Scale::Fit, |scale| {
+                Scale::By(scale.clamp(MIN_SCALE, MAX_SCALE))
+            }),
+            left,
+            top,
+        }
+    }
+
     /// The place of an image of this size in a viewer of this size.
     pub fn layout(&self, view: Pair, image: Pair) -> Layout {
         let scale = match self.scale {
