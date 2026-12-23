@@ -1,6 +1,7 @@
 //! Markdown as VS Code's preview reads it, without drawing it: [`render`] makes the HTML that
 //! VS Code 1.150.0's `extensions/markdown-language-features/src/markdownEngine.ts` makes (MIT,
-//! Copyright (c) Microsoft Corporation), with the line of every block.
+//! Copyright (c) Microsoft Corporation), with the line of every block, and [`parse`] reads that
+//! HTML, with the raw HTML of the document in it, into the [`Block`]s the preview draws.
 
 mod front_matter;
 mod html;
@@ -8,6 +9,11 @@ mod lines;
 mod render;
 mod slug;
 
+pub use html::{
+    Align, Block, BlockKind, Cell, Details, Image, Inline, Item, Length, Link, List, Row, Style,
+    Table,
+};
+pub use lines::{Drawn, Lines, line_at, offset_of};
 pub use render::render;
 pub use slug::{SlugBuilder, slug};
 
@@ -41,4 +47,9 @@ impl Default for Options {
             front_matter: FrontMatter::Table,
         }
     }
+}
+
+/// The blocks of a Markdown document.
+pub fn parse(text: &str, options: &Options) -> Vec<Block> {
+    html::read(&render(text, options))
 }
