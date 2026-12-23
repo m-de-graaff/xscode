@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 use crate::editors::EditorPartOptions;
 use crate::explorer::{self, ExplorerOptions, GlobMap};
 use crate::json;
+use crate::markdown_preview::MarkdownPreviewOptions;
 use crate::search::{QuickOpenOptions, SearchOptions};
 use crate::workbench::WorkbenchOptions;
 use crate::zen_mode::ZenModeOptions;
@@ -48,6 +49,8 @@ pub struct Settings {
     pub quick_open: QuickOpenOptions,
     /// `zenMode.*`.
     pub zen_mode: ZenModeOptions,
+    /// `markdown.preview.*` and `markdown.links.openLocation`.
+    pub markdown_preview: MarkdownPreviewOptions,
 }
 
 impl Default for Settings {
@@ -66,6 +69,7 @@ impl Default for Settings {
             search: SearchOptions::default(),
             quick_open: QuickOpenOptions::default(),
             zen_mode: ZenModeOptions::default(),
+            markdown_preview: MarkdownPreviewOptions::default(),
         }
     }
 }
@@ -167,6 +171,7 @@ impl Settings {
             || self.search.set(name, value)
             || self.quick_open.set(name, value)
             || self.zen_mode.set(name, value)
+            || self.markdown_preview.set(name, value)
         {
             return;
         }
