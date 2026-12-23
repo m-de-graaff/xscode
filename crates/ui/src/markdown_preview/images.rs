@@ -5,14 +5,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, Context, ObjectFit, SharedString, Task, div, img, prelude::*, px, rgba, svg,
+    AnyElement, Context, MouseButton, MouseDownEvent, ObjectFit, SharedString, Task, div, img,
+    prelude::*, px, rgba, svg,
 };
 use markdown::{Block, BlockKind, Image, Inline, Length};
 use theme::ThemeKind;
 
 use super::blocks::Painter;
 use super::text::Face;
-use super::{MarkdownPreview, Piece};
+use super::{MarkdownPreview, MenuImage, Piece, PreviewEvent};
 use crate::active_theme;
 use crate::icons;
 use crate::pictures::{self, Picture, Source};
@@ -250,6 +251,20 @@ impl Painter<'_, '_> {
     /// An image, in a line of text that has this much space.
     pub(super) fn image(&mut self, image: &Image, face: Face, max: f32) -> AnyElement {
         let name: SharedString = image.src.clone().into();
+        let menu = match self.view.images.load(image) {
+            Load::Ready(picture) => Some(MenuImage {
+                src: image.src.clone(),
+                picture: picture.clone(),
+            }),
+            _ => None,
+        };
+        let menu = menu.map(|image| {
+            self.cx
+                .listener(move |preview, event: &MouseDownEvent, window, cx| {
+                    window.focus(&preview.focus, cx);
+                    cx.emit(PreviewEvent::ImageMenu(image.clone(), event.position));
+                })
+        });
         let element = match self.view.images.load(image) {
             Load::Ready(picture) => {
                 let (width, height) = shown_size(image, (picture.width, picture.height), max);
@@ -294,6 +309,9 @@ impl Painter<'_, '_> {
             .debug_selector(move || format!("markdown-image-{name}"))
             .flex_none()
             .max_w_full()
+            .when_some(menu, |element, menu| {
+                element.on_mouse_down(MouseButton::Right, menu)
+            })
             // It stands on the line that the letters stand on.
             .mb(px(
                 (face.line_height - face.size * 1.33) / 2.0 + face.size * 0.25

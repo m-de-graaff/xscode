@@ -15,6 +15,7 @@ use crate::context_menu::{MenuItem, entries};
 use crate::editors::panes::PaneContent;
 use crate::files::Document;
 use crate::icons;
+use crate::image_previews::is_svg_file;
 use crate::keymap;
 use crate::previews::is_markdown;
 use crate::shell::Shell;
@@ -45,7 +46,12 @@ impl Shell {
         self.doc(self.command_target().1?)
     }
 
-    fn menu_item(&self, label: &str, command: &'static str, cx: &Context<Self>) -> MenuItem {
+    pub(crate) fn menu_item(
+        &self,
+        label: &str,
+        command: &'static str,
+        cx: &Context<Self>,
+    ) -> MenuItem {
         MenuItem {
             label: label.to_owned().into(),
             command,
@@ -150,6 +156,17 @@ impl Shell {
                 command: "markdown.showSource",
                 alt: None,
                 icon: icons::FILE_CODE,
+            }];
+        }
+        if doc.path.as_deref().is_some_and(is_svg_file) {
+            let (command, icon) = match doc.pane_in(group) {
+                Some(_) => ("imagePreview.reopenAsText", icons::FILE_CODE),
+                None => ("imagePreview.reopenAsPreview", icons::EYE),
+            };
+            return vec![TitleAction {
+                command,
+                alt: None,
+                icon,
             }];
         }
         if !is_markdown(doc.language_id) {

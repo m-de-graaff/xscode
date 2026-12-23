@@ -25,7 +25,7 @@ use editor::{EditorOptions, FontOptions, Scrollbar, WordWrap};
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, Font, FontFallbacks, FontFeatures,
     FontStyle, FontWeight, IntoElement, ListAlignment, ListOffset, ListState, MouseButton, Pixels,
-    Render, Size, Task, Window, canvas, div, list, point, prelude::*, px, rgba,
+    Point, Render, Size, Task, Window, canvas, div, list, point, prelude::*, px, rgba,
 };
 use markdown::{Align, Block, BlockKind, Inline, Link, Style};
 use percent_encoding::percent_decode_str;
@@ -33,6 +33,8 @@ use settings::MarkdownPreviewOptions;
 
 use crate::active_theme;
 use crate::editor_font::pick_families;
+use crate::links::scheme;
+use crate::pictures::Picture;
 
 /// `markdown.css`: the space at the left and right of the page.
 const SIDE_PADDING: f32 = 26.0;
@@ -68,6 +70,33 @@ type TextId = (usize, usize);
 /// The narrowest and the widest a column of a table can be.
 type Column = (f32, f32);
 
+/// The image a menu is of: `addImageContexts`.
+#[derive(Clone)]
+pub struct MenuImage {
+    /// Its address in the document.
+    pub src: String,
+    pub picture: Picture,
+}
+
+impl MenuImage {
+    /// Whether it is a file, and not of the web: `localImage`.
+    pub fn is_local(&self) -> bool {
+        !matches!(scheme(&self.src).as_deref(), Some("http" | "https"))
+    }
+}
+
+impl PartialEq for MenuImage {
+    fn eq(&self, other: &Self) -> bool {
+        self.src == other.src && self.picture.image.id == other.picture.image.id
+    }
+}
+
+impl std::fmt::Debug for MenuImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("MenuImage").field(&self.src).finish()
+    }
+}
+
 /// What the window does for a preview.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PreviewEvent {
@@ -77,6 +106,8 @@ pub enum PreviewEvent {
     Scrolled(f64),
     /// A double click, on this line of the document.
     DoubleClicked(usize),
+    /// The menu of an image is asked for, here.
+    ImageMenu(MenuImage, Point<Pixels>),
     /// The text changed a moment ago: it is time to show it.
     Refresh,
 }

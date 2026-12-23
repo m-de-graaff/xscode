@@ -980,6 +980,33 @@ const COMMANDS: &[(&str, Command)] = &[
         Command::Window(Shell::toggle_preview_lock),
     ),
     ("markdown.showSource", Command::Window(Shell::show_source)),
+    (
+        "_markdown.copyImage",
+        Command::Window(Shell::copy_preview_image),
+    ),
+    (
+        "_markdown.openImage",
+        Command::Window(Shell::open_preview_image),
+    ),
+    // `image_previews.rs`.
+    ("imagePreview.zoomIn", Command::Window(Shell::zoom_in_image)),
+    (
+        "imagePreview.zoomOut",
+        Command::Window(Shell::zoom_out_image),
+    ),
+    (
+        "imagePreview.selectZoomLevel",
+        Command::Window(Shell::select_image_zoom),
+    ),
+    ("imagePreview.copyImage", Command::Window(Shell::copy_image)),
+    (
+        "imagePreview.reopenAsText",
+        Command::Window(Shell::reopen_image_as_text),
+    ),
+    (
+        "imagePreview.reopenAsPreview",
+        Command::Window(Shell::reopen_as_image),
+    ),
     // `status_pickers.rs`.
     (
         "workbench.action.editor.changeEOL",

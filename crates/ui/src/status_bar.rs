@@ -149,6 +149,7 @@ impl Shell {
             items.push(item("status-message", Side::Left, message.to_owned()));
         }
         let (Some(doc), Some(view)) = (self.active_doc(), self.active_view()) else {
+            items.extend(self.image_status_items(cx));
             return items;
         };
         let editor = &view.read(cx).editor;

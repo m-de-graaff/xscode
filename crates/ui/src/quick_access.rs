@@ -15,6 +15,7 @@ use gpui::{
 use crate::go_to_file::FileRow;
 use crate::go_to_symbol::FlatSymbol;
 use crate::goto_line::ViewState;
+use crate::image_viewer::ImageViewer;
 use crate::keymap;
 use crate::open_recent::Recent;
 use crate::quick_pick::{self, Accept, CLOSE_DURATION, QuickEvent, QuickItem, QuickPick};
@@ -62,6 +63,8 @@ pub enum Purpose {
         reopen: bool,
         keys: Vec<&'static str>,
     },
+    /// The zoom item, and the image it is of.
+    ImageZoom(Entity<ImageViewer>),
     /// File > Open Recent, and the folder or file of each row.
     Recent(Vec<Recent>),
 }
@@ -223,6 +226,10 @@ impl Shell {
             (QuickEvent::Button(item, _), Purpose::Recent(_)) => {
                 let item = *item;
                 self.recent_button(item, cx);
+            }
+            (QuickEvent::Accepted(Some(index), _), Purpose::ImageZoom(_)) => {
+                let index = *index;
+                self.image_zoom_accepted(index, window, cx);
             }
             (QuickEvent::Accepted(Some(index), _), Purpose::Language(_)) => {
                 let index = *index;

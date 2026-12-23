@@ -8,9 +8,12 @@ use std::path::{Path, PathBuf};
 use backend::FileChange;
 use buffer::{Eol, Position, Selection};
 use editor::Affinity;
-use gpui::{AppContext, AsyncWindowContext, Context, Entity, EntityId, WeakEntity, Window};
+use gpui::{
+    AppContext, AsyncWindowContext, Context, Entity, EntityId, Pixels, Point, WeakEntity, Window,
+};
 use state::Resource;
 
+use crate::context_menu::entries;
 use crate::editor_view::EditorView;
 use crate::editors::group_model::OpenOptions;
 use crate::editors::panes::{Pane, PaneContent};
@@ -18,9 +21,11 @@ use crate::editors::part::{DocId, GroupId};
 use crate::file_icons;
 use crate::files::{Document, Loaded, load};
 use crate::go_to_file::select_in;
+use crate::image_viewer::copy_picture;
 use crate::links::{self, Target};
-use crate::markdown_preview::{MarkdownPreview, PreviewEvent};
+use crate::markdown_preview::{MarkdownPreview, MenuImage, PreviewEvent};
 use crate::shell::Shell;
+use crate::workspace::MenuOwner;
 
 /// A Markdown preview with a tab of its own: VS Code's `DynamicMarkdownPreview`.
 #[derive(Debug, Clone, PartialEq)]
@@ -280,12 +285,27 @@ impl Shell {
         let Some(doc) = self.doc(id) else {
             return;
         };
-        if doc.is_singleton() || doc.pane_in(to).is_some() {
-            return;
-        }
-        if let Some(PaneContent::Markdown(preview)) = doc.pane_in(from) {
-            let line = preview.read(cx).line();
-            self.show_as_preview(to, id, line, window, cx);
+        let there = doc.pane_in(to).cloned();
+        match (doc.pane_in(from), there) {
+            _ if doc.is_singleton() => {}
+            (Some(PaneContent::Markdown(preview)), None) => {
+                let line = preview.read(cx).line();
+                self.show_as_preview(to, id, line, window, cx);
+            }
+            (Some(PaneContent::Image(viewer)), there) => {
+                let state = viewer.read(cx).view_state();
+                // An image that has no text is there already.
+                if there.is_none() {
+                    self.add_image_pane(id, to, window, cx);
+                }
+                let copy = self
+                    .doc(id)
+                    .and_then(|doc| doc.pane_in(to)?.image().cloned());
+                if let Some(copy) = copy {
+                    copy.update(cx, |copy, cx| copy.restore(state, cx));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -443,6 +463,9 @@ impl Shell {
     ) {
         match event {
             PreviewEvent::OpenLink(href) => self.open_preview_link(preview, href, window, cx),
+            PreviewEvent::ImageMenu(image, position) => {
+                self.open_preview_image_menu(preview, image, *position, window, cx);
+            }
             PreviewEvent::Refresh => {
                 if let Some((_, source)) = self.previewed(preview) {
                     self.feed_preview(preview, &source, window, cx);
@@ -460,6 +483,38 @@ impl Shell {
                 let group = group.unwrap_or(self.editors.active_group);
                 self.open_source(&source, group, Some(*line), window, cx);
             }
+        }
+    }
+
+    /// The menu of an image in a preview.
+    fn open_preview_image_menu(
+        &mut self,
+        preview: &Entity<MarkdownPreview>,
+        image: &MenuImage,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut items = vec![self.menu_item("Copy Image", "_markdown.copyImage", cx)];
+        if image.is_local() {
+            items.push(self.menu_item("Open Image", "_markdown.openImage", cx));
+        }
+        self.menu_image = Some((preview.clone(), image.clone()));
+        let entries = entries(vec![items]);
+        self.show_context_menu(entries, position, MenuOwner::Editors, window, cx);
+    }
+
+    /// `_markdown.copyImage`: the image the menu was opened on.
+    pub fn copy_preview_image(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, image)) = &self.menu_image {
+            copy_picture(&image.picture, cx);
+        }
+    }
+
+    /// `_markdown.openImage`
+    pub fn open_preview_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((preview, image)) = self.menu_image.clone() {
+            self.open_preview_link(&preview, &image.src, window, cx);
         }
     }
 

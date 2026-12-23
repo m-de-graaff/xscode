@@ -16,7 +16,9 @@ use settings::Value;
 use crate::commands::{self, Command};
 use crate::editors::panes::PaneContent;
 use crate::files;
+use crate::files::Document;
 use crate::icons;
+use crate::image_previews::is_svg_file;
 use crate::keymap::{self, RunCommand};
 use crate::previews::is_markdown;
 use crate::quick_access::Purpose;
@@ -59,6 +61,12 @@ pub enum Shown {
     MarkdownFile,
     /// The text of a Markdown file, or a preview.
     MarkdownAny,
+    /// The active editor is an image.
+    Image,
+    /// The active editor shows a drawing as an image.
+    SvgImage,
+    /// The active editor shows the text of a drawing.
+    SvgText,
     /// `inSearchEditor`: the active editor is a Search editor.
     SearchEditor,
     /// `notificationCenterVisible`.
@@ -1127,6 +1135,36 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::MarkdownText,
     },
     PaletteCommand {
+        id: "imagePreview.zoomIn",
+        category: Some("Image Preview"),
+        title: "Zoom In",
+        shown: Shown::Image,
+    },
+    PaletteCommand {
+        id: "imagePreview.zoomOut",
+        category: Some("Image Preview"),
+        title: "Zoom Out",
+        shown: Shown::Image,
+    },
+    PaletteCommand {
+        id: "imagePreview.selectZoomLevel",
+        category: Some("Image Preview"),
+        title: "Select Zoom Level",
+        shown: Shown::Image,
+    },
+    PaletteCommand {
+        id: "imagePreview.reopenAsText",
+        category: Some("Image Preview"),
+        title: "Reopen as Source Text",
+        shown: Shown::SvgImage,
+    },
+    PaletteCommand {
+        id: "imagePreview.reopenAsPreview",
+        category: Some("Image Preview"),
+        title: "Reopen as Image Preview",
+        shown: Shown::SvgText,
+    },
+    PaletteCommand {
         id: "markdown.showSource",
         category: Some("Markdown"),
         title: "Open Source File",
@@ -1222,6 +1260,10 @@ fn by_name(a: &str, b: &str) -> Ordering {
         .then_with(|| b.cmp(a))
 }
 
+fn is_svg(doc: &Document) -> bool {
+    doc.path.as_deref().is_some_and(is_svg_file)
+}
+
 fn ranges(positions: &[usize]) -> Vec<std::ops::Range<usize>> {
     let mut out: Vec<std::ops::Range<usize>> = Vec::new();
     for &at in positions {
@@ -1281,6 +1323,13 @@ impl Shell {
             Shown::MarkdownPreview => {
                 matches!(self.active_pane(), Some(PaneContent::Markdown(_)))
             }
+            Shown::Image => self
+                .active_pane()
+                .is_some_and(|pane| pane.image().is_some()),
+            Shown::SvgImage => {
+                self.palette_shows(Shown::Image, cx) && self.active_doc().is_some_and(is_svg)
+            }
+            Shown::SvgText => self.active_text_doc().is_some_and(is_svg),
             Shown::PreviewEditors => self.settings.editors.enable_preview,
             Shown::NotificationCenterVisible => self.notifications.read(cx).center_visible,
             Shown::NotificationToastsVisible => self.notifications.read(cx).toasts_visible(),

@@ -11,6 +11,8 @@ use base64::Engine;
 use futures::AsyncReadExt;
 use gpui::http_client::AsyncBody;
 use gpui::{App, Image, ImageFormat, RenderImage, SMOOTH_SVG_SCALE_FACTOR, SvgRenderer, Task};
+use image::codecs::png::PngEncoder;
+use image::{ExtendedColorType, ImageEncoder};
 use percent_encoding::percent_decode_str;
 
 use crate::links::scheme;
@@ -35,6 +37,48 @@ pub struct Picture {
     /// In pixels of the page.
     pub width: f32,
     pub height: f32,
+    /// The file it was read from.
+    pub source: Arc<Vec<u8>>,
+    format: ImageFormat,
+}
+
+impl Picture {
+    /// Made of shapes, which can be drawn at any size.
+    pub fn is_drawing(&self) -> bool {
+        self.format == ImageFormat::Svg
+    }
+
+    /// `copyImage`: the image as a PNG file, for the clipboard. A PNG is copied as it is, and of
+    /// a moving image the first frame.
+    pub fn png(&self, svg: &SvgRenderer) -> Option<Vec<u8>> {
+        if self.format == ImageFormat::Png {
+            return Some(self.source.to_vec());
+        }
+        let own_size = self.is_drawing().then(|| {
+            let factor = 1.0 / SMOOTH_SVG_SCALE_FACTOR;
+            svg.render_single_frame(&self.source, factor)
+        });
+        let image = match own_size {
+            Some(drawn) => drawn.ok()?,
+            None => self.image.clone(),
+        };
+        let size = image.size(0);
+        let mut pixels = image.as_bytes(0)?.to_vec();
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            // GPUI's pixels have the blue first.
+            pixel.swap(0, 2);
+        }
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(
+                &pixels,
+                size.width.0 as u32,
+                size.height.0 as u32,
+                ExtendedColorType::Rgba8,
+            )
+            .ok()?;
+        Some(png)
+    }
 }
 
 /// Where the image of a document is. `document` is the document's file and `root` the open
@@ -193,6 +237,7 @@ pub fn load(source: Source, cx: &App) -> Task<Result<Picture, String>> {
 /// Decodes the bytes of an image file.
 pub fn decode(bytes: Vec<u8>, svg: SvgRenderer) -> Result<Picture, String> {
     let format = format_of(&bytes).ok_or("Not an image")?;
+    let source = Arc::new(bytes.clone());
     let image = Image::from_bytes(format, bytes)
         .to_image_data(svg)
         .map_err(|error| error.to_string())?;
@@ -207,6 +252,8 @@ pub fn decode(bytes: Vec<u8>, svg: SvgRenderer) -> Result<Picture, String> {
         image,
         width: size.width.0 as f32 / scale,
         height: size.height.0 as f32 / scale,
+        source,
+        format,
     })
 }
 

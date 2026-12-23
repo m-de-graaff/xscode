@@ -374,6 +374,7 @@ impl Shell {
                 }
             }
             shell.editors.menu_editor = None;
+            shell.menu_image = None;
             explorer.update(cx, |explorer, _| explorer.menu_closed());
             cx.notify();
         });
