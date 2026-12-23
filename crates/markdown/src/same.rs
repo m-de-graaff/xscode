@@ -1,3 +1,60 @@
+//! Whether two parts of a document show the same, wherever they are in it: an edit draws only what
+//! it changed. VS Code 1.150.0's
+//! `extensions/markdown-language-features/src/util/previewNodeEquality.ts` (MIT, Copyright (c)
+//! Microsoft Corporation).
+
+use crate::{Block, BlockKind, Item};
+
+impl Block {
+    /// `areNodesEqual`: the lines do not count, nor whether the user opened a `<details>`.
+    pub fn same(&self, other: &Block) -> bool {
+        self.ids == other.ids && self.align == other.align && same_kind(&self.kind, &other.kind)
+    }
+}
+
+impl Item {
+    /// The same for an item of a list.
+    pub fn same(&self, other: &Item) -> bool {
+        all_same(&self.blocks, &other.blocks)
+    }
+}
+
+fn all_same(left: &[Block], right: &[Block]) -> bool {
+    left.len() == right.len() && left.iter().zip(right).all(|(left, right)| left.same(right))
+}
+
+fn same_kind(left: &BlockKind, right: &BlockKind) -> bool {
+    match (left, right) {
+        (BlockKind::Quote(left), BlockKind::Quote(right)) => all_same(left, right),
+        (BlockKind::List(left), BlockKind::List(right)) => {
+            left.start == right.start
+                && left.items.len() == right.items.len()
+                && left
+                    .items
+                    .iter()
+                    .zip(&right.items)
+                    .all(|(left, right)| left.same(right))
+        }
+        (BlockKind::Table(left), BlockKind::Table(right)) => {
+            left.front_matter == right.front_matter
+                && left.rows.len() == right.rows.len()
+                && left.rows.iter().zip(&right.rows).all(|(left, right)| {
+                    left.head == right.head
+                        && left.cells.len() == right.cells.len()
+                        && left.cells.iter().zip(&right.cells).all(|(left, right)| {
+                            left.header == right.header
+                                && left.columns == right.columns
+                                && all_same(&left.blocks, &right.blocks)
+                        })
+                })
+        }
+        (BlockKind::Details(left), BlockKind::Details(right)) => {
+            all_same(&left.summary, &right.summary) && all_same(&left.blocks, &right.blocks)
+        }
+        _ => left == right,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{Block, Options, parse};

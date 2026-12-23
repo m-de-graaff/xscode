@@ -75,6 +75,8 @@ pub struct Document {
     pub preview: Option<crate::previews::PreviewTab>,
     /// What shows in place of the text, by group.
     pub panes: Vec<crate::editors::panes::Pane>,
+    /// What the previews of the file last saw of its views.
+    pub(crate) seen_by_previews: std::collections::HashMap<gpui::EntityId, crate::previews::Seen>,
     /// The group `view` is in.
     pub group: GroupId,
     /// Its views in other groups: the same text, with cursors of their own.
@@ -348,6 +350,7 @@ impl Shell {
             }
             self.back_up_moved(id, window, cx);
         }
+        self.previews_moved(from, to, window, cx);
         self.editor_changed(window, cx);
     }
 
@@ -564,6 +567,7 @@ impl Shell {
             search: None,
             preview: None,
             panes: Vec::new(),
+            seen_by_previews: Default::default(),
             group: self.editors.active_group,
             twins: Vec::new(),
             subscriptions,
@@ -621,6 +625,7 @@ impl Shell {
                 }
             }
         }
+        self.sync_previews(id, changed, cx);
         self.refresh_untitled_name(id, cx);
         self.keep_if_dirty(id, cx);
         self.update_title(window, cx);

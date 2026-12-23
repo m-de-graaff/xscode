@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, rgba, svg};
 use markdown::{Align, Block, BlockKind, Cell, Inline, Item, Table};
 
+use super::sync::{BAR_LEFT, ITEM_BAR_LEFT};
 use super::text::{Face, element_id};
 use super::{Column, Fonts, MarkdownPreview, Piece, SCROLLBAR_WIDTH, SIDE_PADDING, TextId, code};
 use crate::active_theme;
@@ -38,6 +39,8 @@ pub(super) struct Painter<'a, 'b> {
     /// The next text's number, and the next `<details>`' in the document.
     pub texts: usize,
     pub details: usize,
+    /// The next part's number: a block, an item or a row that has a line.
+    pub parts: usize,
     pub window: &'a mut Window,
     pub cx: &'a mut Context<'b, MarkdownPreview>,
 }
@@ -134,6 +137,7 @@ impl MarkdownPreview {
             piece: index,
             texts: 0,
             details: self.details_before[index],
+            parts: 0,
             view: self,
             window,
             cx,
@@ -142,6 +146,7 @@ impl MarkdownPreview {
             let before = block.checked_sub(1).map(|before| &blocks[before]);
             gap(before, &blocks[block], place, em)
         };
+        let mark = painter.piece_mark();
         let (above, element) = match piece {
             Piece::Block(block) => (above(block), painter.block(&blocks[block], place)),
             Piece::Item(block, item) => {
@@ -172,10 +177,15 @@ impl MarkdownPreview {
         };
         // `body { padding-top: 1em }`
         let top = if index == 0 { em } else { 0.0 };
+        if let Some(space) = self.sync.above.get_mut(index) {
+            *space = top + above;
+        }
         div()
+            .relative()
             .w_full()
             .px(px(SIDE_PADDING))
             .pt(px(top + above))
+            .child(mark)
             .child(element)
             .into_any_element()
     }
@@ -247,6 +257,16 @@ impl Painter<'_, '_> {
     }
 
     pub(super) fn block(&mut self, block: &Block, place: Place) -> AnyElement {
+        let lines_of_code = match &block.kind {
+            BlockKind::Code { text, .. } => Some(text.matches('\n').count() + 1),
+            _ => None,
+        };
+        // The first item of a list has the list's line.
+        let line = match &block.kind {
+            BlockKind::List(_) => None,
+            _ => block.line,
+        };
+        let outside = self.part(div().w_full(), line, lines_of_code, Some(BAR_LEFT));
         let element = match &block.kind {
             BlockKind::Heading(level, inlines) => {
                 let face = self.heading_face(*level);
@@ -396,7 +416,7 @@ impl Painter<'_, '_> {
                     )
             }
         };
-        element.into_any_element()
+        outside.child(element).into_any_element()
     }
 
     /// An item of a list: its bullet or number at the left of its blocks.
@@ -421,6 +441,12 @@ impl Painter<'_, '_> {
             ..place
         };
         let name = marker.clone();
+        let content = self.part(
+            div().flex_1().min_w_0(),
+            item.line,
+            None,
+            Some(ITEM_BAR_LEFT),
+        );
         div()
             .w_full()
             .flex()
@@ -439,12 +465,7 @@ impl Painter<'_, '_> {
                     .line_height(px(face.line_height))
                     .child(marker),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.blocks(&item.blocks, inside)),
-            )
+            .child(content.child(self.blocks(&item.blocks, inside)))
             .into_any_element()
     }
 
@@ -547,7 +568,7 @@ impl Painter<'_, '_> {
         let mut body_rows = 0;
         let mut rows = Vec::new();
         for (number, row) in table.rows.iter().enumerate() {
-            let mut line = div().flex().flex_row();
+            let mut line = self.part(div().flex().flex_row(), row.line, None, None);
             let mut at = 0;
             for cell in &row.cells {
                 let end = (at + usize::from(cell.columns)).min(columns.len());

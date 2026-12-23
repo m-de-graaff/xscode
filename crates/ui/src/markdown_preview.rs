@@ -8,6 +8,7 @@
 mod blocks;
 mod code;
 mod images;
+mod sync;
 mod text;
 
 #[cfg(test)]
@@ -17,6 +18,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use buffer::TextBuffer;
 use editor::{EditorOptions, FontOptions, Scrollbar, WordWrap};
@@ -39,6 +41,8 @@ const SCROLLBAR_WIDTH: f32 = 10.0;
 const OVERDRAW: f32 = 200.0;
 /// What one press of an arrow key scrolls, as in a browser.
 const LINE_SCROLL: f32 = 40.0;
+/// How long after an edit the preview shows it: `#delay`.
+const REFRESH_DELAY: Duration = Duration::from_millis(300);
 
 /// A piece of the document that is laid out on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +72,12 @@ type Column = (f32, f32);
 pub enum PreviewEvent {
     /// A click on a link: its `href`.
     OpenLink(String),
+    /// The user scrolled: the line that is at the top now, from 0.
+    Scrolled(f64),
+    /// A double click, on this line of the document.
+    DoubleClicked(usize),
+    /// The text changed a moment ago: it is time to show it.
+    Refresh,
 }
 
 pub struct MarkdownPreview {
@@ -81,6 +91,8 @@ pub struct MarkdownPreview {
     /// The text it shows, and the reading of it.
     text: Option<TextBuffer>,
     reading: Option<Task<()>>,
+    /// Waits before it shows the text again.
+    refreshing: Option<Task<()>>,
     blocks: Rc<Vec<Block>>,
     pieces: Vec<Piece>,
     /// How many `<details>` come before each piece.
@@ -94,6 +106,7 @@ pub struct MarkdownPreview {
     columns: RefCell<HashMap<usize, Rc<Vec<Column>>>>,
     images: images::Images,
     code: code::CodeBlocks,
+    sync: sync::Sync,
     /// The link under the mouse: its text, and which of the text's links.
     hovered_link: Option<(TextId, usize)>,
     /// The scrollbar's slider being dragged: where the mouse went down, and the scroll then.
@@ -107,6 +120,10 @@ impl MarkdownPreview {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.on_release(Self::forget_images).detach();
+        let list = ListState::new(0, ListAlignment::Top, px(OVERDRAW)).measure_all();
+        let sync = sync::Sync::default();
+        let scrolled = sync.scrolled.clone();
+        list.set_scroll_handler(move |_, _, _| scrolled.set(true));
         Self {
             focus: cx.focus_handle(),
             options,
@@ -115,15 +132,17 @@ impl MarkdownPreview {
             scroll_beyond_last_line: editor.scroll_beyond_last_line,
             text: None,
             reading: None,
+            refreshing: None,
             blocks: Rc::default(),
             pieces: Vec::new(),
             details_before: Vec::new(),
-            list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)).measure_all(),
+            list,
             page: Rc::default(),
             fonts: None,
             columns: RefCell::default(),
             images: images::Images::default(),
             code: code::CodeBlocks::default(),
+            sync,
             hovered_link: None,
             drag: None,
         }
@@ -132,8 +151,8 @@ impl MarkdownPreview {
     /// Shows the blocks of a document. The place on the page stays.
     pub fn set_blocks(&mut self, mut blocks: Vec<Block>, cx: &mut Context<Self>) {
         keep_details(&self.blocks, &mut blocks);
-        self.blocks = Rc::new(blocks);
-        self.pieces.clear();
+        let before = std::mem::replace(&mut self.blocks, Rc::new(blocks));
+        let pieces = std::mem::take(&mut self.pieces);
         self.details_before.clear();
         let mut details = 0;
         for (index, block) in self.blocks.iter().enumerate() {
@@ -154,17 +173,54 @@ impl MarkdownPreview {
         }
         self.pieces.push(Piece::End);
         self.details_before.push(details);
-        let top = self.list.logical_scroll_top();
-        self.list.reset(self.pieces.len());
-        self.list.scroll_to(ListOffset {
-            item_ix: top.item_ix.min(self.pieces.len() - 1),
-            offset_in_item: top.offset_in_item,
-        });
+        self.replace_pieces((&before, &pieces));
+        self.sync.above = vec![0.0; self.pieces.len()];
         self.columns.borrow_mut().clear();
+        self.forget_parts();
         self.hovered_link = None;
         self.load_images(cx);
         self.color_code(cx);
         cx.notify();
+    }
+
+    /// Lays out only the pieces that changed, so that the rest stays where it is on the screen.
+    fn replace_pieces(&mut self, before: (&[Block], &[Piece])) {
+        let now: (&[Block], &[Piece]) = (&self.blocks, &self.pieces);
+        let (old, new) = (before.1.len(), now.1.len());
+        let same = |a: usize, b: usize| same_piece((before.0, before.1[a]), (now.0, now.1[b]));
+        let start = (0..old.min(new)).take_while(|at| same(*at, *at)).count();
+        if start == old && start == new {
+            return;
+        }
+        let end = (1..=old.min(new) - start)
+            .take_while(|from_end| same(old - from_end, new - from_end))
+            .count();
+        // The space above the first of those is by what was before it.
+        let end = end.saturating_sub(1);
+        let top = self.list.logical_scroll_top();
+        self.list.splice(start..old - end, new - end - start);
+        if (start..old - end).contains(&top.item_ix) {
+            self.list.scroll_to(ListOffset {
+                item_ix: top.item_ix.min(new - end - 1),
+                offset_in_item: top.offset_in_item,
+            });
+        }
+        // The new ones are measured too. This changes the list itself.
+        let _ = self.list.clone().measure_all();
+    }
+
+    /// The text changed: `refresh`. Edits that follow each other show together.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.refreshing.is_none() {
+            self.refreshing = Some(cx.spawn(async move |preview, cx| {
+                cx.background_executor().timer(REFRESH_DELAY).await;
+                // Fails only when the preview is gone.
+                let _ = preview.update(cx, |preview, cx| {
+                    preview.refreshing = None;
+                    cx.emit(PreviewEvent::Refresh);
+                });
+            }));
+        }
     }
 
     /// Shows a text, read in the background.
@@ -219,6 +275,7 @@ impl MarkdownPreview {
         self.scroll_beyond_last_line = editor.scroll_beyond_last_line;
         self.fonts = None;
         self.columns.borrow_mut().clear();
+        self.forget_parts();
         self.list.remeasure();
         if read {
             self.read_text(cx);
@@ -245,6 +302,7 @@ impl MarkdownPreview {
             left = left.wrapping_sub(1);
         });
         self.columns.borrow_mut().clear();
+        self.forget_parts();
         self.list.remeasure();
         cx.notify();
     }
@@ -290,6 +348,7 @@ impl MarkdownPreview {
 
     /// Scrolls by a distance.
     pub fn scroll_by(&mut self, distance: f32, cx: &mut Context<Self>) {
+        self.user_scrolls();
         self.scroll_to_offset(self.scroll_top() + distance, cx);
     }
 
@@ -372,6 +431,7 @@ impl MarkdownPreview {
                     let offset = f64::from((event.position.y - top).as_f32());
                     let slider = bar.slider_position();
                     if offset < slider || offset >= slider + bar.slider_size() {
+                        preview.user_scrolls();
                         preview.scroll_to_offset(bar.position_for_click(offset) as f32, cx);
                     }
                     preview.drag = Some((event.position.y.as_f32(), preview.scroll_top(), bar));
@@ -380,6 +440,23 @@ impl MarkdownPreview {
             )
             .child(slider);
         Some(track)
+    }
+}
+
+/// Whether two pieces look the same.
+fn same_piece(left: (&[Block], Piece), right: (&[Block], Piece)) -> bool {
+    match (left.1, right.1) {
+        (Piece::Block(a), Piece::Block(b)) => left.0[a].same(&right.0[b]),
+        (Piece::Item(a, item), Piece::Item(b, other)) => {
+            match (&left.0[a].kind, &right.0[b].kind) {
+                (BlockKind::List(a), BlockKind::List(b)) => {
+                    a.start.is_some() == b.start.is_some() && a.items[item].same(&b.items[other])
+                }
+                _ => false,
+            }
+        }
+        (Piece::End, Piece::End) => true,
+        _ => false,
     }
 }
 
@@ -461,6 +538,7 @@ impl Render for MarkdownPreview {
         self.check_theme(cx);
         let colors = active_theme::colors(cx);
         let page = self.page.clone();
+        let preview = cx.weak_entity();
         div()
             .id("markdown-preview")
             .debug_selector(|| "markdown-preview".into())
@@ -468,7 +546,12 @@ impl Render for MarkdownPreview {
             .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|preview, _, window, cx| window.focus(&preview.focus, cx)),
+                cx.listener(|preview, event: &gpui::MouseDownEvent, window, cx| {
+                    window.focus(&preview.focus, cx);
+                    if event.click_count == 2 {
+                        preview.double_clicked(event.position.y, cx);
+                    }
+                }),
             )
             .on_key_down(cx.listener(Self::key_down))
             .when(self.drag.is_some(), |page| {
@@ -477,6 +560,7 @@ impl Render for MarkdownPreview {
                         return;
                     };
                     let moved = bar.distance_for_drag((event.position.y.as_f32() - y).into());
+                    preview.user_scrolls();
                     preview.scroll_to_offset(top + moved as f32, cx);
                 }))
                 .on_mouse_up(
@@ -511,5 +595,22 @@ impl Render for MarkdownPreview {
                     .into_any_element(),
             )
             .children(self.render_scrollbar(cx))
+            .child(
+                canvas(
+                    move |_, _, cx| {
+                        cx.defer(move |cx| {
+                            // Fails only when the preview is gone.
+                            let _ = preview.update(cx, |preview, cx| {
+                                if preview.wants_drawn() {
+                                    preview.drawn(cx);
+                                }
+                            });
+                        });
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
     }
 }

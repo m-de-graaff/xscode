@@ -2,7 +2,7 @@
 //! there, and get the size that `width`, `height` and `max-width: 100%` give them.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, Context, ObjectFit, SharedString, Task, div, img, prelude::*, px, rgba, svg,
@@ -35,6 +35,8 @@ pub(super) struct Images {
     /// The theme is dark: which image of a `<picture>` shows.
     dark: bool,
     loads: HashMap<Source, Load>,
+    /// Files that changed, read again while the image as it was still shows.
+    again: HashMap<Source, Task<()>>,
 }
 
 impl Images {
@@ -170,9 +172,32 @@ impl MarkdownPreview {
         self.images.loads.insert(source, Load::Loading(task));
     }
 
+    /// Another program changed a file: an image of it loads again.
+    pub fn file_changed(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let source = Source::File(path.to_owned());
+        if !self.images.loads.contains_key(&source) {
+            return;
+        }
+        let picture = pictures::load(source.clone(), cx);
+        let of = source.clone();
+        let task = cx.spawn(async move |preview, cx| {
+            let picture = picture.await;
+            // Fails only when the preview is gone.
+            let _ = preview.update(cx, |preview, cx| {
+                preview.images.again.remove(&of);
+                preview.forget_image(&of, cx);
+                let load = picture.map_or(Load::Failed, Load::Ready);
+                preview.images.loads.insert(of.clone(), load);
+                preview.measure_image(&of, cx);
+            });
+        });
+        self.images.again.insert(source, task);
+    }
+
     /// Lays the pieces with this image out again.
     fn measure_image(&mut self, source: &Source, cx: &mut Context<Self>) {
         self.columns.borrow_mut().clear();
+        self.forget_parts();
         for (index, piece) in self.pieces.iter().enumerate() {
             let blocks = match *piece {
                 Piece::Block(block) => std::slice::from_ref(&self.blocks[block]),

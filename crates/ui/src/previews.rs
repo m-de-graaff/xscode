@@ -5,17 +5,21 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext, Context, Entity, Window};
+use backend::FileChange;
+use buffer::{Eol, Position, Selection};
+use editor::Affinity;
+use gpui::{AppContext, Context, Entity, EntityId, Window};
 use state::Resource;
 
+use crate::editor_view::EditorView;
 use crate::editors::group_model::OpenOptions;
 use crate::editors::panes::{Pane, PaneContent};
 use crate::editors::part::{DocId, GroupId};
 use crate::file_icons;
-use crate::files::{Document, Loaded, load, open};
+use crate::files::{Document, Loaded, load};
+use crate::go_to_file::select_in;
 use crate::markdown_preview::{MarkdownPreview, PreviewEvent};
 use crate::shell::Shell;
-use buffer::Eol;
 
 /// A Markdown preview with a tab of its own: VS Code's `DynamicMarkdownPreview`.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +47,75 @@ impl PreviewTab {
         } else {
             format!("Preview {name}")
         }
+    }
+}
+
+/// What the previews of a file saw of one of its views, to know what changed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Seen {
+    version: u64,
+    line: Option<f64>,
+    selected: usize,
+}
+
+impl Seen {
+    fn of(view: &EditorView) -> Self {
+        Self {
+            version: view.editor.version(),
+            line: view.visible_line(),
+            // VS Code's first selection is the primary one.
+            selected: view.editor.selections()[0].head.line - 1,
+        }
+    }
+}
+
+impl Document {
+    /// The file that the previews in this tab show.
+    pub(crate) fn preview_source(&self) -> Resource {
+        match &self.preview {
+            Some(tab) => tab.source.clone(),
+            None => self.resource(),
+        }
+    }
+}
+
+impl EditorView {
+    /// `getVisibleLine`: the first line that shows all of its height, from 0, and how far into it
+    /// that is when it wraps. `None` before it is drawn.
+    pub(crate) fn visible_line(&self) -> Option<f64> {
+        let line_height = f64::from(self.font.as_ref()?.line_height);
+        let row = (self.scroll.top() / line_height - 1e-6).ceil().max(0.0) as usize + 1;
+        let row = self.editor.view_row(row);
+        let length = self.editor.buffer().line_len(row.line) as f64;
+        Some((row.line - 1) as f64 + (row.start_column - 1) as f64 / (length + 2.0))
+    }
+
+    /// `scrollEditorToLine`
+    fn show_line_at_top(&mut self, line: f64, cx: &mut Context<Self>) {
+        if self.font.is_some() {
+            self.scroll_line_to_top(line);
+        } else {
+            self.top_line = Some(line);
+        }
+        cx.notify();
+    }
+
+    /// `revealRange` with `AtTop`.
+    pub(crate) fn scroll_line_to_top(&mut self, line: f64) {
+        let Some(font) = &self.font else { return };
+        let line_height = f64::from(font.line_height);
+        let buffer = self.editor.buffer();
+        let line = line.max(0.0);
+        let at = if line as usize >= buffer.line_count() {
+            Position::new(buffer.line_count(), 1)
+        } else {
+            let number = line as usize + 1;
+            let column = (line.fract() * buffer.line_len(number) as f64) as usize;
+            Position::new(number, column + 1)
+        };
+        let row = self.editor.to_view(at, Affinity::Right).row;
+        self.scroll
+            .scroll_to(self.scroll.left(), (row - 1) as f64 * line_height);
     }
 }
 
@@ -127,12 +200,15 @@ impl Shell {
             locked,
             source_group,
         };
+        let line = self
+            .active_view()
+            .and_then(|view| view.read(cx).visible_line());
         let id = match self.matching_preview(group, &tab, None) {
             Some(id) => id,
             None => self.new_preview(group, tab, window, cx),
         };
         self.activate_editor_in(group, id, true, window, cx);
-        self.update_preview(id, source, window, cx);
+        self.update_preview(id, source, line, window, cx);
     }
 
     /// `matchesResource`: the preview of a group that shows this too, or that would once it
@@ -213,9 +289,9 @@ impl Shell {
 
     fn preview_event(
         &mut self,
-        _preview: &Entity<MarkdownPreview>,
+        preview: &Entity<MarkdownPreview>,
         event: &PreviewEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -224,34 +300,241 @@ impl Shell {
                     cx.open_url(href);
                 }
             }
+            PreviewEvent::Refresh => {
+                if let Some((_, source)) = self.previewed(preview) {
+                    self.feed_preview(preview, &source, window, cx);
+                }
+            }
+            PreviewEvent::Scrolled(line) => self.preview_scrolled(preview, *line, cx),
+            PreviewEvent::DoubleClicked(line) => {
+                let Some((id, source)) = self.previewed(preview) else {
+                    return;
+                };
+                let group = self.doc(id).map(|doc| match &doc.preview {
+                    Some(tab) => tab.source_group,
+                    None => doc.group,
+                });
+                let group = group.unwrap_or(self.editors.active_group);
+                self.open_source(&source, group, Some(*line), window, cx);
+            }
         }
     }
 
-    /// `update`: the preview shows this file from now on.
+    /// The tab a preview is in, and the file it shows.
+    fn previewed(&self, preview: &Entity<MarkdownPreview>) -> Option<(DocId, Resource)> {
+        let doc = self.documents.iter().find(|doc| {
+            let mut panes = doc.panes.iter();
+            panes.any(|pane| pane.content.entity_id() == preview.entity_id())
+        })?;
+        Some((doc.id, doc.preview_source()))
+    }
+
+    /// The previews of a file.
+    fn previews_of(&self, source: &Resource) -> Vec<Entity<MarkdownPreview>> {
+        self.documents
+            .iter()
+            .filter(|doc| !doc.panes.is_empty() && doc.preview_source() == *source)
+            .flat_map(|doc| &doc.panes)
+            .map(|pane| match &pane.content {
+                PaneContent::Markdown(preview) => preview.clone(),
+            })
+            .collect()
+    }
+
+    /// `#onDidScrollPreview`: the text of the file, where it shows, goes to the same line. The
+    /// file's other previews follow it.
+    fn preview_scrolled(
+        &mut self,
+        preview: &Entity<MarkdownPreview>,
+        line: f64,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings.markdown_preview.scroll_editor_with_preview {
+            return;
+        }
+        let Some((_, source)) = self.previewed(preview) else {
+            return;
+        };
+        let Some(id) = self.doc_of(&source).map(|doc| doc.id) else {
+            return;
+        };
+        let mut views = Vec::new();
+        for group in self.editors.ids() {
+            let shown = self
+                .editors
+                .group(group)
+                .and_then(|group| group.model.active());
+            if shown == Some(&id) {
+                views.extend(self.group_view(group));
+            }
+        }
+        if views.is_empty() {
+            return;
+        }
+        for view in views {
+            let seen = view.update(cx, |view, cx| {
+                view.show_line_at_top(line, cx);
+                Seen::of(view)
+            });
+            // The preview does not follow the text that follows it.
+            if let Some(doc) = self.doc_mut(id) {
+                doc.seen_by_previews.insert(view.entity_id(), seen);
+            }
+        }
+        for other in self.previews_of(&source) {
+            if other != *preview {
+                other.update(cx, |other, cx| other.reveal_line(line, cx));
+            }
+        }
+    }
+
+    /// A view of a file changed: its previews show the edit, the line at the top of the view, and
+    /// where the cursor is.
+    pub(crate) fn sync_previews(&mut self, id: DocId, view: EntityId, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc(id) else {
+            return;
+        };
+        if doc.preview.is_some() || !is_markdown(doc.language_id) {
+            return;
+        }
+        let previews = self.previews_of(&doc.resource());
+        if previews.is_empty() {
+            return;
+        }
+        let Some(seen) = doc
+            .views()
+            .find(|of| of.entity_id() == view)
+            .map(|view| Seen::of(view.read(cx)))
+        else {
+            return;
+        };
+        let before = match self.doc_mut(id) {
+            Some(doc) => doc.seen_by_previews.insert(view, seen),
+            None => return,
+        };
+        for preview in previews {
+            preview.update(cx, |preview, cx| {
+                if before.is_some_and(|before| before.version != seen.version) {
+                    preview.refresh(cx);
+                }
+                if let Some(line) = seen.line
+                    && before.is_none_or(|before| before.line != seen.line)
+                {
+                    preview.reveal_line(line, cx);
+                }
+                if before.is_none_or(|before| before.selected != seen.selected) {
+                    preview.select_line(Some(seen.selected), cx);
+                }
+            });
+        }
+    }
+
+    /// Other programs changed files: a preview of one that is not open reads it again, and the
+    /// images load again.
+    pub(crate) fn preview_files_changed(&mut self, changes: &[FileChange], cx: &mut Context<Self>) {
+        for doc in &self.documents {
+            for pane in &doc.panes {
+                let PaneContent::Markdown(preview) = &pane.content;
+                let source = doc.preview_source();
+                let open = self.doc_of(&source).is_some();
+                preview.update(cx, |preview, cx| {
+                    for change in changes {
+                        if !open && source == Resource::File(change.path.clone()) {
+                            preview.refresh(cx);
+                        }
+                        preview.file_changed(&change.path, cx);
+                    }
+                });
+            }
+        }
+    }
+
+    /// The explorer moved a file or a folder: the previews of what was in it show it where it is.
+    pub(crate) fn previews_moved(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for doc in &mut self.documents {
+            if let Some(tab) = &mut doc.preview
+                && let Resource::File(path) = &tab.source
+                && let Some(rest) = backend::relative(from, path)
+            {
+                let path = if rest.as_os_str().is_empty() {
+                    to.to_owned()
+                } else {
+                    to.join(rest)
+                };
+                tab.source = Resource::File(path);
+            }
+        }
+        let previews: Vec<_> = self
+            .documents
+            .iter()
+            .filter(|doc| match doc.preview_source() {
+                Resource::File(path) => backend::relative(to, &path).is_some(),
+                Resource::Untitled(_) => false,
+            })
+            .flat_map(|doc| doc.panes.iter().map(|pane| (pane, doc.preview_source())))
+            .map(|(pane, source)| match &pane.content {
+                PaneContent::Markdown(preview) => (preview.clone(), source),
+            })
+            .collect();
+        for (preview, source) in previews {
+            self.feed_preview(&preview, &source, window, cx);
+        }
+    }
+
+    /// `update`: the preview shows this file from now on, with this line at the top.
     pub(crate) fn update_preview(
         &mut self,
         id: DocId,
         source: Resource,
+        line: Option<f64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(doc) = self.doc_mut(id) else {
             return;
         };
-        let Some(tab) = &mut doc.preview else {
-            return;
-        };
-        if tab.source == source {
-            return;
-        }
-        tab.source = source.clone();
         let Some(PaneContent::Markdown(preview)) = doc.pane_in(doc.group).cloned() else {
             return;
         };
-        preview.update(cx, |preview, cx| preview.scroll_to_top(cx));
-        self.feed_preview(&preview, &source, window, cx);
+        let Some(tab) = &mut doc.preview else {
+            return;
+        };
+        let other = tab.source != source;
+        tab.source = source.clone();
+        if other {
+            preview.update(cx, |preview, cx| preview.scroll_to_top(cx));
+            self.feed_preview(&preview, &source, window, cx);
+        }
+        self.previews_saw(&source, cx);
+        if let Some(line) = line {
+            preview.update(cx, |preview, cx| preview.reveal_line(line, cx));
+        }
         self.update_title(window, cx);
         cx.notify();
+    }
+
+    /// The previews of a file know where its views are now.
+    fn previews_saw(&mut self, source: &Resource, cx: &mut Context<Self>) {
+        let Some(id) = self.doc_of(source).map(|doc| doc.id) else {
+            return;
+        };
+        let Some(doc) = self.doc_mut(id) else {
+            return;
+        };
+        doc.seen_by_previews = doc
+            .views()
+            .map(|view| (view.entity_id(), Seen::of(view.read(cx))))
+            .collect();
+        let selected = Seen::of(doc.view.read(cx)).selected;
+        for preview in self.previews_of(source) {
+            preview.update(cx, |preview, cx| preview.select_line(Some(selected), cx));
+        }
     }
 
     /// The open file with this name.
@@ -308,6 +591,9 @@ impl Shell {
             Some(doc) if is_markdown(doc.language_id) => doc.resource(),
             _ => return,
         };
+        let line = self
+            .active_view()
+            .and_then(|view| view.read(cx).visible_line());
         let following: Vec<DocId> = self
             .documents
             .iter()
@@ -319,7 +605,7 @@ impl Shell {
             .map(|doc| doc.id)
             .collect();
         for id in following {
-            self.update_preview(id, source.clone(), window, cx);
+            self.update_preview(id, source.clone(), line, window, cx);
         }
     }
 
@@ -354,17 +640,23 @@ impl Shell {
             None if doc.pane_in(group).is_some() => (doc.resource(), group),
             None => return,
         };
-        self.open_source(&source, group, window, cx);
+        self.open_source(&source, group, None, window, cx);
     }
 
-    /// Shows the text of a file in a group, or in the active one when that is gone.
+    /// Shows the text of a file in a group, or in the active one when that is gone, with the
+    /// cursor at the start of a line when there is one.
     pub(crate) fn open_source(
         &mut self,
         source: &Resource,
         group: GroupId,
+        line: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let selection = line.map(|line| {
+            let start = Position::new(line + 1, 1);
+            Selection::new(start, start)
+        });
         let group = if self.editors.group(group).is_some() {
             group
         } else {
@@ -372,13 +664,14 @@ impl Shell {
         };
         if let Some(id) = self.doc_of(source).map(|doc| doc.id) {
             self.activate_editor_in(group, id, true, window, cx);
+            if let (Some(selection), Some(view)) = (selection, self.active_view()) {
+                view.update(cx, |view, cx| select_in(view, selection, cx));
+            }
             return;
         }
         if let Resource::File(path) = source.clone() {
             self.focus_group(group, window, cx);
-            self.start(window, cx, async move |shell, cx| {
-                open(&shell, path, false, cx).await;
-            });
+            self.open_file_selecting(path, selection, true, false, true, window, cx);
         }
     }
 }
