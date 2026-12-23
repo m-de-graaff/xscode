@@ -222,7 +222,9 @@ fn front_matter_shows_as_a_table_or_an_error(cx: &mut TestAppContext) {
 
 #[test]
 fn tabs_are_four_columns_wide() {
-    assert_eq!(blocks::expand_tabs("\ta\tb\n\tc"), "    a   b\n    c");
+    let (text, parts) = code::pieces("\ta\tb\n\tc", &[]);
+    assert_eq!(text, "    a   b\n    c");
+    assert_eq!(parts, [(text.len(), None)]);
 }
 
 #[test]
@@ -310,4 +312,44 @@ fn an_image_in_a_link_opens_the_link(cx: &mut TestAppContext) {
         *events.borrow(),
         [PreviewEvent::OpenLink("other.md".into())]
     );
+}
+
+#[gpui::test]
+fn code_has_the_colors_of_its_language(cx: &mut TestAppContext) {
+    let (preview, cx) = show("```rs\nlet é = \"b\";\n```\n\n```\nlet\n```\n", cx);
+    cx.run_until_parked();
+    preview.read_with(cx, |preview, _| {
+        assert_eq!(preview.code.spans.len(), 1);
+        let ((_, text), spans) = preview.code.spans.iter().next().unwrap();
+        let (_, parts) = code::pieces(text, spans);
+        let lens: Vec<_> = parts
+            .iter()
+            .map(|(len, scope)| (*len, scope.is_some()))
+            .collect();
+        // `let`, the space, `é` which is two bytes long.
+        assert_eq!(lens[..3], [(3, true), (1, false), (2, true)]);
+        assert_eq!(lens.iter().map(|(len, _)| len).sum::<usize>(), text.len());
+    });
+}
+
+#[gpui::test]
+fn the_button_in_a_code_block_copies_it(cx: &mut TestAppContext) {
+    let (preview, cx) = show("```\na\n\tb\n```\n", cx);
+    let button = bounds(cx, "markdown-copy");
+    let code = bounds(cx, "markdown-code");
+    assert_eq!(button.right(), code.right() - px(9.0));
+    assert_eq!(button.size, size(px(28.0), px(28.0)));
+    // It shows while the mouse is on the block, and only then takes a click.
+    cx.simulate_mouse_move(button.center(), None, Modifiers::none());
+    cx.simulate_click(button.center(), Modifiers::none());
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("a\n\tb\n"));
+    let shows = |cx: &mut VisualTestContext| {
+        preview.read_with(cx, |preview, _| preview.code.copied.is_some())
+    };
+    assert!(shows(cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    assert!(!shows(cx));
 }
