@@ -8,7 +8,7 @@ use gpui::{DevicePixels, RenderImage, SvgRenderer};
 use image::{Frame, RgbaImage};
 
 use super::zoom::{PIXELATED, Pair};
-use crate::pictures::Picture;
+use crate::pictures::{MAX_DRAWN, Picture};
 
 /// The largest side a texture of the graphics card can have.
 const MAX_TEXTURE: u32 = 16_384;
@@ -88,7 +88,7 @@ impl Wanted {
         if picture.is_drawing() {
             let (width, height) = (picture.width, picture.height);
             let most = (MAX_DRAWING / (width * height).max(1.0)).sqrt();
-            let side = MAX_TEXTURE as f32 / width.max(height).max(1.0);
+            let side = MAX_DRAWN / width.max(height).max(1.0);
             // What was drawn when it was read is twice as large as it is.
             return (!(1.0..=2.0).contains(&device)).then_some(Self {
                 how: How::Drawn(device.min(most).min(side)),
@@ -104,10 +104,19 @@ impl Wanted {
                 made: Region::around(from, to, 0.25, (width, height)),
             });
         }
-        (device <= SMALL).then_some(Self {
+        if device > SMALL {
+            return None;
+        }
+        let (shown, made) = if width.max(height) as f32 * device > MAX_TEXTURE as f32 {
+            let shown = Region::around(from, to, 0.0, (width, height));
+            (shown, Region::around(from, to, 0.25, (width, height)))
+        } else {
+            (whole, whole)
+        };
+        Some(Self {
             how: How::Smaller(device),
-            shown: whole,
-            made: whole,
+            shown,
+            made,
         })
     }
 
@@ -152,6 +161,30 @@ pub fn make(picture: &Picture, wanted: &Wanted, svg: &SvgRenderer) -> Option<Ren
     let frames: Option<Vec<Frame>> = (0..image.frame_count())
         .map(|frame| {
             let made = make(image.as_bytes(frame)?, width);
+            Some(Frame::from_parts(made, 0, 0, image.delay(frame)))
+        })
+        .collect();
+    Some(RenderImage::new(frames?))
+}
+
+/// An image that is too large for a texture, made as large as one can be. `None`: it is not.
+pub fn for_a_texture(image: &RenderImage) -> Option<RenderImage> {
+    let size = image.size(0);
+    let (width, height) = (side(size.width), side(size.height));
+    let largest = width.max(height);
+    if largest <= MAX_TEXTURE {
+        return None;
+    }
+    let scale = MAX_TEXTURE as f32 / largest as f32;
+    let whole = Region {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    let frames: Option<Vec<Frame>> = (0..image.frame_count())
+        .map(|frame| {
+            let made = smaller(image.as_bytes(frame)?, width as usize, whole, scale);
             Some(Frame::from_parts(made, 0, 0, image.delay(frame)))
         })
         .collect();
@@ -286,5 +319,12 @@ mod tests {
         let made = smaller(&pixels, 2, part, 0.5);
         assert_eq!(made.dimensions(), (1, 1));
         assert_eq!(made.get_pixel(0, 0).0, [200, 100, 0, 127]);
+    }
+
+    #[test]
+    fn a_smaller_image_too_large_for_a_texture_is_made_in_part() {
+        let wanted = wanted((10, 40_000), 0.5, (0.0, 1000.0), (10.0, 3000.0)).unwrap();
+        assert_eq!(wanted.how, How::Smaller(0.5));
+        assert_eq!((wanted.made.y, wanted.made.height), (500, 3000));
     }
 }

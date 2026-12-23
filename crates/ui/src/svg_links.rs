@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use roxmltree::{Attribute, Document, Node, ParsingOptions};
+use usvg::roxmltree::{Attribute, Document, Node, ParsingOptions};
 
 /// The drawing without links to anything outside of it.
 pub fn without_outside_links(bytes: Vec<u8>) -> Result<Vec<u8>, String> {

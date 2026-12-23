@@ -38,8 +38,8 @@ futures = "0.3.34"
 # The images that GPUI decodes are of this crate's types; the version is GPUI's.
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 percent-encoding = "2.3.2"
-# As usvg, which GPUI draws an SVG with, reads it; the version is its.
-roxmltree = "0.21.1"
+# What GPUI draws an SVG with; the version is GPUI's.
+usvg = { version = "0.49.0", default-features = false }
 # The TLS and the certificates of the system: nothing to keep up to date, and little code.
 ureq = { version = "3.6.0", default-features = false, features = [
     "gzip",

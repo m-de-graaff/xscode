@@ -9,15 +9,18 @@ use std::sync::Arc;
 
 use base64::Engine;
 use futures::AsyncReadExt;
-use gpui::http_client::AsyncBody;
+use gpui::http_client::{AsyncBody, Url};
 use gpui::{App, Image, ImageFormat, RenderImage, SMOOTH_SVG_SCALE_FACTOR, SvgRenderer, Task};
 use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
 use percent_encoding::percent_decode_str;
 
+use crate::image_viewer::sharp;
 use crate::links::scheme;
 use crate::svg_links::without_outside_links;
 
+/// The largest side GPUI draws an SVG with, in pixels: a larger one is made smaller.
+pub const MAX_DRAWN: f32 = 8192.0;
 /// The largest file that is read: 128 MiB.
 const MAX_FILE: u64 = 128 * 1024 * 1024;
 
@@ -35,6 +38,8 @@ pub enum Source {
 #[derive(Clone)]
 pub struct Picture {
     pub image: Arc<RenderImage>,
+    /// The image made smaller, when it is too large for the graphics card.
+    small: Option<Arc<RenderImage>>,
     /// In pixels of the page.
     pub width: f32,
     pub height: f32,
@@ -44,6 +49,11 @@ pub struct Picture {
 }
 
 impl Picture {
+    /// The image for the graphics card, all of it.
+    pub fn shown(&self) -> &Arc<RenderImage> {
+        self.small.as_ref().unwrap_or(&self.image)
+    }
+
     /// Made of shapes, which can be drawn at any size.
     pub fn is_drawing(&self) -> bool {
         self.format == ImageFormat::Svg
@@ -200,6 +210,11 @@ fn data_bytes(address: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(data).ok()
 }
 
+/// An address of the web as it is asked for: what may not be in one is encoded.
+fn web_address(address: &str) -> Option<String> {
+    Url::parse(address).ok().map(String::from)
+}
+
 /// Reads and decodes an image, away from the window.
 pub fn load(source: Source, cx: &App) -> Task<Result<Picture, String>> {
     let client = cx.http_client();
@@ -215,6 +230,7 @@ pub fn load(source: Source, cx: &App) -> Task<Result<Picture, String>> {
             }
             Source::Data(address) => data_bytes(&address).ok_or("Not a data: address")?,
             Source::Web(address) => {
+                let address = web_address(&address).ok_or("Not an address")?;
                 let mut response = client
                     .get(&address, AsyncBody::empty(), true)
                     .await
@@ -231,8 +247,18 @@ pub fn load(source: Source, cx: &App) -> Task<Result<Picture, String>> {
                 bytes
             }
         };
-        decode(bytes, svg)
+        let mut picture = decode(bytes, svg)?;
+        picture.small = sharp::for_a_texture(&picture.image).map(Arc::new);
+        Ok(picture)
     })
+}
+
+/// The size that a drawing says it has.
+fn drawing_size(bytes: &[u8]) -> Option<(f32, f32)> {
+    let size = usvg::Tree::from_data(bytes, &usvg::Options::default())
+        .ok()?
+        .size();
+    Some((size.width(), size.height()))
 }
 
 /// Decodes the bytes of an image file.
@@ -254,10 +280,16 @@ pub fn decode(bytes: Vec<u8>, svg: SvgRenderer) -> Result<Picture, String> {
         1.0
     };
     let size = image.size(0);
+    let mut own = (size.width.0 as f32 / scale, size.height.0 as f32 / scale);
+    if format == ImageFormat::Svg && size.width.max(size.height).0 as f32 >= MAX_DRAWN {
+        // It can be larger than it was drawn.
+        own = drawing_size(&source).unwrap_or(own);
+    }
     Ok(Picture {
         image,
-        width: size.width.0 as f32 / scale,
-        height: size.height.0 as f32 / scale,
+        small: None,
+        width: own.0,
+        height: own.1,
         source,
         format,
     })
@@ -282,6 +314,7 @@ pub(crate) mod tests {
         let frame = image::Frame::new(image::RgbaImage::new(width, height));
         Picture {
             image: Arc::new(RenderImage::new(vec![frame])),
+            small: None,
             width: width as f32,
             height: height as f32,
             source: Arc::default(),
@@ -368,5 +401,35 @@ pub(crate) mod tests {
         let bytes = std::fs::read(&red).unwrap();
         let data = base64::engine::general_purpose::STANDARD.encode(bytes);
         assert!(drawn(&format!("data:image/png;base64,{data}")));
+    }
+
+    #[gpui::test]
+    fn a_large_drawing_has_its_own_size(cx: &mut gpui::TestAppContext) {
+        let renderer = cx.update(|cx| cx.svg_renderer());
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="10000"/>"#;
+        let picture = decode(svg.into(), renderer).unwrap();
+        assert_eq!((picture.width, picture.height), (800.0, 10_000.0));
+    }
+
+    /// A texture of the graphics card has at most 16384 pixels a side.
+    #[gpui::test]
+    async fn an_image_too_large_for_a_texture_shows_smaller(cx: &mut gpui::TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("long.bmp");
+        std::fs::write(&path, crate::image_viewer::tests::bitmap(20, 20_000)).unwrap();
+        let picture = cx.update(|cx| load(Source::File(path), cx)).await.unwrap();
+        assert_eq!((picture.width, picture.height), (20.0, 20_000.0));
+        assert_eq!(picture.shown().size(0).height.0, 16_384);
+        // The copy is of the image itself.
+        assert_eq!(picture.image.size(0).height.0, 20_000);
+    }
+
+    #[test]
+    fn an_address_of_the_web_is_encoded_as_a_browser_does() {
+        assert_eq!(
+            web_address("https://example.com/Screen Shot é.png?a b").as_deref(),
+            Some("https://example.com/Screen%20Shot%20%C3%A9.png?a%20b")
+        );
+        assert_eq!(web_address("https://"), None);
     }
 }

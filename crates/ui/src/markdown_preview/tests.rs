@@ -532,3 +532,20 @@ fn an_edit_leaves_what_is_on_the_screen_where_it_is(cx: &mut TestAppContext) {
     let (fresh, cx) = show(&text, cx);
     assert_eq!(changed, max(&fresh, cx));
 }
+
+#[gpui::test]
+fn text_without_spaces_wraps_beside_images_and_in_the_center(cx: &mut TestAppContext) {
+    for word in ["漢字".repeat(150), "x".repeat(300)] {
+        let (_, cx) = show(&format!("<p align=\"center\">{word}</p>\n\nend\n"), cx);
+        // Many lines of 22.4 px.
+        assert!(top(cx, "markdown-text-end") > 80.0, "{word}");
+    }
+}
+
+#[test]
+fn text_breaks_after_spaces_and_between_ideographs() {
+    let parts = |text| text::break_parts(text).collect::<Vec<_>>();
+    assert_eq!(parts("one two  x"), ["one ", "two ", " ", "x"]);
+    assert_eq!(parts("a漢字。「か」b"), ["a", "漢", "字。", "「か」", "b"]);
+    assert!(parts("").is_empty());
+}

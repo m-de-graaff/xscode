@@ -5,7 +5,7 @@
 //! again when its file changes. A click makes it larger and a click with Ctrl smaller, as the
 //! wheel does with Ctrl.
 
-mod sharp;
+pub mod sharp;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod zoom;

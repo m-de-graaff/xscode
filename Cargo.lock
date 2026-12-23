@@ -6170,7 +6170,6 @@ dependencies = [
  "markdown",
  "percent-encoding",
  "raw-window-handle",
- "roxmltree",
  "search",
  "settings",
  "state",
@@ -6178,6 +6177,7 @@ dependencies = [
  "tempfile",
  "theme",
  "ureq",
+ "usvg",
  "windows-sys 0.101.0",
 ]
 

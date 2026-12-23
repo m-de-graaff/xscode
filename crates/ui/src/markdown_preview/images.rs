@@ -233,7 +233,7 @@ impl MarkdownPreview {
     fn forget_image(&mut self, source: &Source, cx: &mut Context<Self>) {
         if let Some(Load::Ready(picture)) = self.images.loads.remove(source) {
             // Out of the memory of the graphics card, once this frame is drawn.
-            cx.defer(move |cx| cx.drop_image(picture.image, None));
+            cx.defer(move |cx| cx.drop_image(picture.shown().clone(), None));
         }
     }
 
@@ -241,7 +241,7 @@ impl MarkdownPreview {
     pub(super) fn forget_images(&mut self, cx: &mut gpui::App) {
         for (_, load) in self.images.loads.drain() {
             if let Load::Ready(picture) = load {
-                cx.defer(move |cx| cx.drop_image(picture.image, None));
+                cx.defer(move |cx| cx.drop_image(picture.shown().clone(), None));
             }
         }
     }
@@ -269,7 +269,7 @@ impl Painter<'_, '_> {
             Load::Ready(picture) => {
                 let (width, height) = shown_size(image, (picture.width, picture.height), max);
                 let id = self.next_text();
-                img(picture.image.clone())
+                img(picture.shown().clone())
                     // The frames of a moving image are counted by it.
                     .id(super::text::element_id("image", id))
                     .object_fit(ObjectFit::Fill)

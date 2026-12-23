@@ -288,7 +288,9 @@ impl Painter<'_, '_> {
                     let words: Vec<&str> = if whole {
                         vec![text]
                     } else {
-                        text.split_inclusive(' ').collect()
+                        break_parts(text)
+                            .flat_map(|part| self.fitting(part, style, face, width))
+                            .collect()
                     };
                     for word in words {
                         let element = self.word(word, style, face, hovered);
@@ -298,6 +300,39 @@ impl Painter<'_, '_> {
             }
         }
         row.into_any_element()
+    }
+
+    /// `word-wrap: break-word`: a part of a text that is wider than a line, in parts that fit.
+    fn fitting<'a>(&self, part: &'a str, style: &Style, face: Face, width: f32) -> Vec<&'a str> {
+        let width = (width - if style.code { 8.0 } else { 0.0 }).max(face.size);
+        // No letter is wider than this.
+        if part.len() as f32 * face.size * 2.0 <= width {
+            return vec![part];
+        }
+        let line = self.shape_line(part, style, face);
+        let (mut parts, mut start) = (Vec::new(), 0);
+        while start < part.len() {
+            let left = line.x_for_index(start);
+            let first = part[start..].chars().next().map_or(1, char::len_utf8);
+            let end = line
+                .index_for_x(left + px(width))
+                .map_or(part.len(), |end| end.max(start + first));
+            parts.push(&part[start..end]);
+            start = end;
+        }
+        parts
+    }
+
+    fn shape_line(&self, text: &str, style: &Style, face: Face) -> gpui::ShapedLine {
+        let run = self.run(text.len(), style, face, false);
+        let font_size = px(if style.sub || style.sup {
+            face.size * SMALLER
+        } else {
+            face.size
+        });
+        self.window
+            .text_system()
+            .shape_line(text.to_owned().into(), font_size, &[run], None)
     }
 
     /// A word in its style: a key has a box around it, and `sub` and `sup` are small and lower or
@@ -386,18 +421,7 @@ impl Painter<'_, '_> {
     /// The narrowest and the widest this text can be: its longest word, and its longest line.
     pub(super) fn text_widths(&self, inlines: &[Inline], face: Face) -> (f32, f32) {
         let measure = |text: &str, style: &Style| {
-            let run = self.run(text.len(), style, face, false);
-            let font_size = px(if style.sub || style.sup {
-                face.size * SMALLER
-            } else {
-                face.size
-            });
-            let line = self.window.text_system().shape_line(
-                text.to_owned().into(),
-                font_size,
-                &[run],
-                None,
-            );
+            let line = self.shape_line(text, style, face);
             let extra = if style.keyboard || style.code {
                 8.0
             } else {
@@ -420,7 +444,10 @@ impl Painter<'_, '_> {
                 }
                 Inline::Text(text, style) => {
                     line += measure(text, style);
-                    for part in text.split_inclusive(' ') {
+                    for (index, part) in break_parts(text).enumerate() {
+                        if index > 0 {
+                            word = 0.0;
+                        }
                         word += measure(part.trim_end(), style);
                         min = min.max(word);
                         if part.ends_with(' ') {
@@ -438,6 +465,47 @@ impl Painter<'_, '_> {
 
 pub(super) fn element_id(name: &'static str, id: super::TextId) -> ElementId {
     ElementId::NamedInteger(name.into(), ((id.0 as u64) << 24) | id.1 as u64)
+}
+
+/// The parts of a text that are not broken over two lines: up to and with a space, and each
+/// ideograph, kana and Hangul syllable, with the signs that stay at it.
+pub(super) fn break_parts(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let mut chars = rest.char_indices();
+        let (_, mut before) = chars.next()?;
+        let end = chars
+            .find(|(_, c)| {
+                let breaks = before == ' '
+                    || (*c != ' '
+                        && (is_wide(before) || is_wide(*c))
+                        && !OPENING.contains(before)
+                        && !CLOSING.contains(*c));
+                before = *c;
+                breaks
+            })
+            .map_or(rest.len(), |(at, _)| at);
+        let (part, after) = rest.split_at(end);
+        rest = after;
+        Some(part)
+    })
+}
+
+/// Signs that do not end a line, and those that do not start one.
+const OPENING: &str = "([{“‘（［｛「『【〈《〔";
+const CLOSING: &str = ")]}”’.,:;!?、。，．：；！？）］｝」』】〉》〕ー…・";
+
+/// A character of a script that is written without spaces, or that a line may break at each
+/// syllable of.
+fn is_wide(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2e80}'..='\u{9fff}'
+            | '\u{ac00}'..='\u{d7a3}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{ff00}'..='\u{ff60}'
+            | '\u{20000}'..='\u{3ffff}'
+    )
 }
 
 /// The links of a text, each once, in the order `Painter::shape` finds them.
