@@ -37,9 +37,11 @@ pub(super) struct Sync {
     /// The space above what is in each piece.
     pub above: Vec<f32>,
     /// The line that was last at the top: `#line`.
-    pub line: Option<f64>,
+    line: Option<f64>,
     /// A line to show at the top once it is known where it is, and how often that was tried.
     revealing: Option<(f64, usize)>,
+    /// The user scrolled here, and the text does not know it yet.
+    unseen: Option<f64>,
     /// The user scrolled since the last frame.
     pub scrolled: Rc<Cell<bool>>,
     /// The line of the cursor in the text.
@@ -250,8 +252,20 @@ impl MarkdownPreview {
             && let Some(line) = self.top_line()
         {
             self.sync.line = Some(line);
+            self.sync.unseen = Some(line);
             cx.emit(PreviewEvent::Scrolled(line));
         }
+    }
+
+    /// The line that is at the top.
+    pub fn line(&self) -> Option<f64> {
+        self.sync.line
+    }
+
+    /// `getPreviousStaticEditorLineByUri`: where the user scrolled to, for the text that shows
+    /// next. Only once.
+    pub fn take_scrolled_line(&mut self) -> Option<f64> {
+        self.sync.unseen.take()
     }
 
     /// Whether [`Self::drawn`] has something to do.

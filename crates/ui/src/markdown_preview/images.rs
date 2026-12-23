@@ -175,9 +175,20 @@ impl MarkdownPreview {
     /// Another program changed a file: an image of it loads again.
     pub fn file_changed(&mut self, path: &Path, cx: &mut Context<Self>) {
         let source = Source::File(path.to_owned());
-        if !self.images.loads.contains_key(&source) {
-            return;
+        if self.images.loads.contains_key(&source) {
+            self.load_again(source, cx);
         }
+    }
+
+    /// All images load again, those of the web too.
+    pub fn reload_images(&mut self, cx: &mut Context<Self>) {
+        let sources: Vec<Source> = self.images.loads.keys().cloned().collect();
+        for source in sources {
+            self.load_again(source, cx);
+        }
+    }
+
+    fn load_again(&mut self, source: Source, cx: &mut Context<Self>) {
         let picture = pictures::load(source.clone(), cx);
         let of = source.clone();
         let task = cx.spawn(async move |preview, cx| {

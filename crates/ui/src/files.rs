@@ -368,7 +368,7 @@ impl Shell {
             if focus_editor {
                 self.keep_editor_of(id, cx);
             }
-            self.activate_editor(id, focus_editor, window, cx);
+            self.activate_as_text(id, focus_editor, window, cx);
             return;
         }
         self.editor_takes_focus = focus_editor;
@@ -696,7 +696,7 @@ pub async fn open(
         if focus {
             shell.keep_editor_of(id, cx);
         }
-        shell.activate_editor(id, focus, window, cx);
+        shell.activate_as_text(id, focus, window, cx);
         Some(())
     });
     if !matches!(shown, Ok(None)) {

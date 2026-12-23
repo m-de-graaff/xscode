@@ -955,6 +955,30 @@ const COMMANDS: &[(&str, Command)] = &[
         "markdown.showPreviewToSide",
         Command::Window(Shell::show_preview_to_side),
     ),
+    (
+        "markdown.showLockedPreviewToSide",
+        Command::Window(Shell::show_locked_preview_to_side),
+    ),
+    (
+        "markdown.reopenAsPreview",
+        Command::Window(Shell::reopen_as_preview),
+    ),
+    (
+        "markdown.reopenAsSource",
+        Command::Window(Shell::reopen_as_source),
+    ),
+    (
+        "markdown.togglePreview",
+        Command::Window(Shell::toggle_preview),
+    ),
+    (
+        "markdown.preview.refresh",
+        Command::Window(Shell::refresh_previews),
+    ),
+    (
+        "markdown.preview.toggleLock",
+        Command::Window(Shell::toggle_preview_lock),
+    ),
     ("markdown.showSource", Command::Window(Shell::show_source)),
     // `status_pickers.rs`.
     (

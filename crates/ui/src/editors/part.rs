@@ -616,6 +616,23 @@ impl Shell {
         self.group_focused(group, window, cx);
     }
 
+    /// A file is opened, and not only its tab chosen: its text shows, not a preview in its place.
+    pub(crate) fn activate_as_text(
+        &mut self,
+        id: DocId,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate_editor(id, false, window, cx);
+        if self.show_as_text(self.editors.active_group, id, cx) {
+            self.editor_changed(window, cx);
+        }
+        if focus {
+            self.focus_active_editor(window, cx);
+        }
+    }
+
     /// Something in a group took the keyboard.
     pub(crate) fn group_focused(
         &mut self,

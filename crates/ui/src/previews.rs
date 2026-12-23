@@ -127,6 +127,9 @@ pub fn is_markdown(language_id: &str) -> bool {
     )
 }
 
+/// The id of the editor that shows a Markdown file as its preview, in the file's own tab.
+pub const PREVIEW_EDITOR: &str = "vscode.markdown.preview.editor";
+
 /// Whether a file is Markdown, by its name.
 pub fn is_markdown_file(path: &Path) -> bool {
     is_markdown(file_icons::language_id(path, None))
@@ -143,6 +146,147 @@ impl Shell {
         self.preview_of_editor(true, false, window, cx);
     }
 
+    /// `markdown.showLockedPreviewToSide`
+    pub fn show_locked_preview_to_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview_of_editor(true, true, window, cx);
+    }
+
+    /// `markdown.preview.toggleLock`: the active preview stays at its file, or follows again.
+    pub fn toggle_preview_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (_, Some(id)) = self.command_target() else {
+            return;
+        };
+        let Some(tab) = self.doc_mut(id).and_then(|doc| doc.preview.as_mut()) else {
+            return;
+        };
+        tab.locked = !tab.locked;
+        self.close_redundant_previews(id, window, cx);
+        self.update_title(window, cx);
+        cx.notify();
+    }
+
+    /// `markdown.preview.refresh`: all previews read their file and their images again.
+    pub fn refresh_previews(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let previews: Vec<_> = self
+            .documents
+            .iter()
+            .flat_map(|doc| doc.panes.iter().map(|pane| (pane, doc.preview_source())))
+            .map(|(pane, source)| match &pane.content {
+                PaneContent::Markdown(preview) => (preview.clone(), source),
+            })
+            .collect();
+        for (preview, source) in previews {
+            preview.update(cx, |preview, cx| preview.reload_images(cx));
+            self.feed_preview(&preview, &source, window, cx);
+        }
+    }
+
+    /// `markdown.reopenAsPreview`: the tab shows the preview of its file in place of the text.
+    pub fn reopen_as_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (group, Some(id)) = self.command_target() else {
+            return;
+        };
+        let line = match self.doc(id) {
+            Some(doc) if doc.pane_in(group).is_none() && is_markdown(doc.language_id) => doc
+                .view_in(group)
+                .and_then(|view| view.read(cx).visible_line()),
+            _ => return,
+        };
+        self.show_as_preview(group, id, line, window, cx);
+        self.focus_group(group, window, cx);
+    }
+
+    /// `markdown.reopenAsSource`: the tab shows the text of its file again.
+    pub fn reopen_as_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (group, Some(id)) = self.command_target() else {
+            return;
+        };
+        if self.show_as_text(group, id, cx) {
+            self.focus_group(group, window, cx);
+        }
+    }
+
+    /// `markdown.togglePreview`
+    pub fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (group, Some(id)) = self.command_target() else {
+            return;
+        };
+        if self.doc(id).is_some_and(|doc| doc.pane_in(group).is_some()) {
+            self.reopen_as_source(window, cx);
+        } else {
+            self.reopen_as_preview(window, cx);
+        }
+    }
+
+    /// Puts a preview in place of a file's text in a group, with this line at the top.
+    pub(crate) fn show_as_preview(
+        &mut self,
+        group: GroupId,
+        id: DocId,
+        line: Option<f64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.markdown_pane(id, group, window, cx);
+        let PaneContent::Markdown(preview) = pane.content.clone();
+        let Some(doc) = self.doc_mut(id) else {
+            return;
+        };
+        let source = doc.resource();
+        doc.panes.push(pane);
+        self.feed_preview(&preview, &source, window, cx);
+        self.previews_saw(&source, cx);
+        if let Some(line) = line {
+            preview.update(cx, |preview, cx| preview.reveal_line(line, cx));
+        }
+        cx.notify();
+    }
+
+    /// Takes the preview of a file's text away in a group. The text goes to where the user
+    /// scrolled in the preview. Returns whether there was one; a preview with a tab of its own
+    /// stays.
+    pub(crate) fn show_as_text(
+        &mut self,
+        group: GroupId,
+        id: DocId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(doc) = self.doc_mut(id).filter(|doc| doc.preview.is_none()) else {
+            return false;
+        };
+        let Some(at) = doc.panes.iter().position(|pane| pane.group == group) else {
+            return false;
+        };
+        let PaneContent::Markdown(preview) = doc.panes.remove(at).content;
+        let line = preview.update(cx, |preview, _| preview.take_scrolled_line());
+        if let (Some(line), Some(view)) = (line, doc.view_in(group)) {
+            view.update(cx, |view, cx| view.show_line_at_top(line, cx));
+        }
+        cx.notify();
+        true
+    }
+
+    /// A tab opened in another group too: it shows the preview there when it does here.
+    pub(crate) fn copy_pane(
+        &mut self,
+        id: DocId,
+        from: GroupId,
+        to: GroupId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.doc(id) else {
+            return;
+        };
+        if doc.is_singleton() || doc.pane_in(to).is_some() {
+            return;
+        }
+        if let Some(PaneContent::Markdown(preview)) = doc.pane_in(from) {
+            let line = preview.read(cx).line();
+            self.show_as_preview(to, id, line, window, cx);
+        }
+    }
+
     /// `showPreview` of the file a command works on. In a preview it shows the file.
     fn preview_of_editor(
         &mut self,
@@ -157,11 +301,12 @@ impl Shell {
         let Some(doc) = self.doc(id) else {
             return;
         };
-        if doc.pane_in(group).is_some() {
+        // With no text editor active, VS Code shows the source.
+        if self.editors.menu_editor.is_none() && doc.pane_in(group).is_some() {
             self.show_source(window, cx);
             return;
         }
-        let source = doc.resource();
+        let source = doc.preview_source();
         if self.editors.active_group != group {
             self.focus_group(group, window, cx);
         }
@@ -663,6 +808,7 @@ impl Shell {
             self.editors.active_group
         };
         if let Some(id) = self.doc_of(source).map(|doc| doc.id) {
+            self.show_as_text(group, id, cx);
             self.activate_editor_in(group, id, true, window, cx);
             if let (Some(selection), Some(view)) = (selection, self.active_view()) {
                 view.update(cx, |view, cx| select_in(view, selection, cx));

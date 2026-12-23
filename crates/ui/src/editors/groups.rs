@@ -53,6 +53,7 @@ impl Shell {
         let new = self.editors.add_group(source, direction, sizing);
         if let Some(id) = editor {
             self.open_in_group(new, id, true, window, cx);
+            self.copy_pane(id, source, new, window, cx);
         }
         self.focus_group(new, window, cx);
     }
@@ -71,6 +72,7 @@ impl Shell {
             .and_then(|group| group.model.active().copied());
         if let Some(id) = active {
             self.open_in_group(to, id, true, window, cx);
+            self.copy_pane(id, from, to, window, cx);
         }
     }
 

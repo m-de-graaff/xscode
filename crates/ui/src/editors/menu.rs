@@ -12,6 +12,7 @@ use settings::Value;
 use super::grid::Direction;
 use super::part::{DocId, GroupId};
 use crate::context_menu::{MenuItem, entries};
+use crate::editors::panes::PaneContent;
 use crate::files::Document;
 use crate::icons;
 use crate::keymap;
@@ -151,14 +152,28 @@ impl Shell {
                 icon: icons::FILE_CODE,
             }];
         }
-        if doc.pane_in(group).is_none() && is_markdown(doc.language_id) {
+        if !is_markdown(doc.language_id) {
+            return Vec::new();
+        }
+        if doc.pane_in(group).is_some() {
             return vec![TitleAction {
+                command: "markdown.reopenAsSource",
+                alt: None,
+                icon: icons::FILE_CODE,
+            }];
+        }
+        vec![
+            TitleAction {
                 command: "markdown.showPreviewToSide",
                 alt: Some("markdown.showPreview"),
                 icon: icons::BOOK_OPEN,
-            }];
-        }
-        Vec::new()
+            },
+            TitleAction {
+                command: "markdown.reopenAsPreview",
+                alt: None,
+                icon: icons::EYE,
+            },
+        ]
     }
 
     /// A click on the More Actions of a group.
@@ -191,7 +206,15 @@ impl Shell {
                 "workbench.action.toggleMaximizeEditorGroup",
             ));
         }
-        let entries = entries(vec![close, vec![preview], operations]);
+        let mut markdown = Vec::new();
+        if matches!(self.group_pane(group), Some(PaneContent::Markdown(_))) {
+            markdown.push(item("Refresh Preview", "markdown.preview.refresh"));
+            markdown.push(item(
+                "Toggle Preview Locking",
+                "markdown.preview.toggleLock",
+            ));
+        }
+        let entries = entries(vec![markdown, close, vec![preview], operations]);
         let active = self
             .editors
             .group(group)

@@ -53,6 +53,12 @@ pub enum Shown {
     MarkdownText,
     /// The active editor is a Markdown preview.
     MarkdownPreview,
+    /// The active editor shows a Markdown file as its preview, in the file's own tab.
+    MarkdownInPlace,
+    /// The active tab is a Markdown file's, as text or as its preview.
+    MarkdownFile,
+    /// The text of a Markdown file, or a preview.
+    MarkdownAny,
     /// `inSearchEditor`: the active editor is a Search editor.
     SearchEditor,
     /// `notificationCenterVisible`.
@@ -1115,9 +1121,45 @@ pub const PALETTE: &[PaletteCommand] = &[
         shown: Shown::MarkdownText,
     },
     PaletteCommand {
+        id: "markdown.showLockedPreviewToSide",
+        category: Some("Markdown"),
+        title: "Open Locked Preview to the Side",
+        shown: Shown::MarkdownText,
+    },
+    PaletteCommand {
         id: "markdown.showSource",
         category: Some("Markdown"),
         title: "Open Source File",
+        shown: Shown::MarkdownPreview,
+    },
+    PaletteCommand {
+        id: "markdown.reopenAsPreview",
+        category: Some("Markdown"),
+        title: "Open as Preview",
+        shown: Shown::MarkdownText,
+    },
+    PaletteCommand {
+        id: "markdown.reopenAsSource",
+        category: Some("Markdown"),
+        title: "Reopen as source file",
+        shown: Shown::MarkdownInPlace,
+    },
+    PaletteCommand {
+        id: "markdown.togglePreview",
+        category: Some("Markdown"),
+        title: "Toggle Preview",
+        shown: Shown::MarkdownFile,
+    },
+    PaletteCommand {
+        id: "markdown.preview.refresh",
+        category: Some("Markdown"),
+        title: "Refresh Preview",
+        shown: Shown::MarkdownAny,
+    },
+    PaletteCommand {
+        id: "markdown.preview.toggleLock",
+        category: Some("Markdown"),
+        title: "Toggle Preview Locking",
         shown: Shown::MarkdownPreview,
     },
 ];
@@ -1225,6 +1267,17 @@ impl Shell {
             Shown::MarkdownText => self
                 .active_text_doc()
                 .is_some_and(|doc| is_markdown(doc.language_id)),
+            Shown::MarkdownInPlace => {
+                self.palette_shows(Shown::MarkdownPreview, cx)
+                    && self.palette_shows(Shown::MarkdownFile, cx)
+            }
+            Shown::MarkdownFile => self
+                .active_doc()
+                .is_some_and(|doc| doc.preview.is_none() && is_markdown(doc.language_id)),
+            Shown::MarkdownAny => {
+                self.palette_shows(Shown::MarkdownText, cx)
+                    || self.palette_shows(Shown::MarkdownPreview, cx)
+            }
             Shown::MarkdownPreview => {
                 matches!(self.active_pane(), Some(PaneContent::Markdown(_)))
             }

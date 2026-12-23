@@ -232,6 +232,7 @@ impl Shell {
         }
         if copy {
             self.open_in_group(to, id, true, window, cx);
+            self.copy_pane(id, from, to, window, cx);
             if let Some(group) = self.editors.group_mut(to) {
                 group.model.move_editor(&id, index);
             }
@@ -274,6 +275,7 @@ impl Shell {
         };
         if copy {
             self.open_in_group(target, id, true, window, cx);
+            self.copy_pane(id, from, target, window, cx);
         } else {
             self.move_editor_at(id, from, target, None, window, cx);
         }

@@ -21,6 +21,7 @@ use crate::active_theme;
 use crate::activity_bar::{self, ActivityItem};
 use crate::context_menu::ContextMenu;
 use crate::editors::group_model::ModelOptions;
+use crate::editors::panes::PaneContent;
 use crate::editors::part::{DocId, EditorPart, GroupId};
 use crate::explorer::{Explorer, ExplorerEvent};
 use crate::files::Document;
@@ -34,6 +35,7 @@ use crate::notifications::model::{ItemId, Notification};
 use crate::notifications::{Notifications, NotificationsEvent};
 use crate::panel::{self, PanelAction};
 use crate::parts;
+use crate::previews::PREVIEW_EDITOR;
 use crate::quick_access::{Closing, QuickInput};
 use crate::sashes::SashDrag;
 use crate::search_view::SearchView;
@@ -439,6 +441,8 @@ impl Shell {
             context.set("resourceLangId", doc.language_id);
             if doc.preview.is_some() {
                 context.set("activeWebviewPanelId", "markdown.preview");
+            } else if let Some(PaneContent::Markdown(_)) = self.active_pane() {
+                context.set("activeCustomEditorId", PREVIEW_EDITOR);
             }
         }
         if self.active_editor_is_pinned() {
