@@ -12,7 +12,7 @@ mod slug;
 
 pub use html::{
     Align, Block, BlockKind, Cell, Details, Image, Inline, Item, Length, Link, List, Row, Style,
-    Table,
+    Table, line_of_id,
 };
 pub use lines::{Drawn, Lines, line_at, offset_of};
 pub use render::render;

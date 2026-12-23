@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use backend::FileChange;
 use buffer::{Eol, Position, Selection};
 use editor::Affinity;
-use gpui::{AppContext, Context, Entity, EntityId, Window};
+use gpui::{AppContext, AsyncWindowContext, Context, Entity, EntityId, WeakEntity, Window};
 use state::Resource;
 
 use crate::editor_view::EditorView;
@@ -18,6 +18,7 @@ use crate::editors::part::{DocId, GroupId};
 use crate::file_icons;
 use crate::files::{Document, Loaded, load};
 use crate::go_to_file::select_in;
+use crate::links::{self, Target};
 use crate::markdown_preview::{MarkdownPreview, PreviewEvent};
 use crate::shell::Shell;
 
@@ -440,11 +441,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
-            PreviewEvent::OpenLink(href) => {
-                if href.starts_with("https:") || href.starts_with("http:") {
-                    cx.open_url(href);
-                }
-            }
+            PreviewEvent::OpenLink(href) => self.open_preview_link(preview, href, window, cx),
             PreviewEvent::Refresh => {
                 if let Some((_, source)) = self.previewed(preview) {
                     self.feed_preview(preview, &source, window, cx);
@@ -463,6 +460,61 @@ impl Shell {
                 self.open_source(&source, group, Some(*line), window, cx);
             }
         }
+    }
+
+    /// `#onDidClickPreviewLink`
+    fn open_preview_link(
+        &mut self,
+        preview: &Entity<MarkdownPreview>,
+        href: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, source)) = self.previewed(preview) else {
+            return;
+        };
+        let document = match &source {
+            Resource::File(path) => Some(path.as_path()),
+            Resource::Untitled(_) => None,
+        };
+        let root = self
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.folder.as_path());
+        let (path, fragment) = match links::resolve(href, document, root) {
+            Some(Target::External(address)) => {
+                cx.open_url(&address);
+                return;
+            }
+            Some(Target::Path { path, fragment }) => (path, fragment),
+            None => return,
+        };
+        let backend = self.backend.clone();
+        self.start(window, cx, async move |shell, cx| {
+            let mut path = path;
+            let mut is_folder = false;
+            match backend.stat(&path).await {
+                Ok(stat) => is_folder = stat.is_folder,
+                // `[a](notes)` is `notes.md`.
+                Err(_) if path.extension().is_none() => {
+                    let with_extension = path.with_extension("md");
+                    if backend.stat(&with_extension).await.is_ok() {
+                        path = with_extension;
+                    }
+                }
+                Err(_) => {}
+            }
+            if is_folder {
+                let _ = shell.update_in(cx, |shell, window, cx| {
+                    shell.show_explorer(window, cx);
+                    shell
+                        .explorer
+                        .update(cx, |explorer, cx| explorer.reveal_file(&path, cx));
+                });
+            } else {
+                open_linked_file(&shell, id, path, fragment, cx).await;
+            }
+        });
     }
 
     /// The tab a preview is in, and the file it shows.
@@ -664,6 +716,17 @@ impl Shell {
         cx.notify();
     }
 
+    /// Shows a heading or an anchor in the preview of a tab.
+    fn reveal_in_preview(&self, id: DocId, fragment: Option<String>, cx: &mut Context<Self>) {
+        let pane = self.doc(id).and_then(|doc| {
+            doc.pane_in(self.editors.active_group)
+                .or_else(|| doc.pane_in(doc.group))
+        });
+        if let (Some(PaneContent::Markdown(preview)), Some(fragment)) = (pane, fragment) {
+            preview.update(cx, |preview, cx| preview.reveal_id(fragment, cx));
+        }
+    }
+
     /// The previews of a file know where its views are now.
     fn previews_saw(&mut self, source: &Resource, cx: &mut Context<Self>) {
         let Some(id) = self.doc_of(source).map(|doc| doc.id) else {
@@ -719,15 +782,15 @@ impl Shell {
             return;
         };
         let weak = preview.downgrade();
-        cx.spawn_in(window, async move |shell, cx| {
+        let reading = cx.spawn_in(window, async move |shell, cx| {
             let loaded = load(&shell, &path, false, cx).await;
             // Fails only when the preview is gone.
             let _ = weak.update(cx, |preview, cx| match loaded {
                 Ok(loaded) => preview.set_text(loaded.into_buffer(), cx),
                 Err(_) => preview.not_found(&path, cx),
             });
-        })
-        .detach();
+        });
+        preview.update(cx, |preview, _| preview.wait_for(reading));
     }
 
     /// A Markdown file got the keyboard: the previews that follow show it.
@@ -820,6 +883,82 @@ impl Shell {
             self.open_file_selecting(path, selection, true, false, true, window, cx);
         }
     }
+}
+
+/// A link of the preview in the tab `from` leads to a file: a Markdown file shows in the preview,
+/// another one in an editor.
+async fn open_linked_file(
+    shell: &WeakEntity<Shell>,
+    from: DocId,
+    path: PathBuf,
+    fragment: Option<String>,
+    cx: &mut AsyncWindowContext,
+) {
+    let in_place = shell.update_in(cx, |shell, window, cx| {
+        let options = &shell.settings.markdown_preview;
+        let in_preview = options.open_links_in_preview && is_markdown_file(&path);
+        let beside = options.open_links_beside;
+        if in_preview && shell.doc(from).is_some_and(|doc| doc.preview.is_some()) {
+            // `update`, also when it is the file it shows.
+            shell.update_preview(from, Resource::File(path.clone()), None, window, cx);
+            shell.reveal_in_preview(from, fragment.clone(), cx);
+            return None;
+        }
+        if !in_preview {
+            // Where its text shows already, or by `markdown.links.openLocation`.
+            let shown = shell.doc_by_path(&path).and_then(|id| {
+                let doc = shell.doc(id)?;
+                shell.editors.ids().into_iter().find(|group| {
+                    let has = shell
+                        .editors
+                        .group(*group)
+                        .is_some_and(|group| group.model.contains(&id));
+                    has && doc.pane_in(*group).is_none()
+                })
+            });
+            let group = match shown {
+                Some(group) => group,
+                None if beside => shell.side_group(),
+                None => shell.editors.active_group,
+            };
+            shell.editors.activate_group(group);
+        }
+        shell.open_pinned = Some(false);
+        Some(in_preview)
+    });
+    let Ok(Some(in_preview)) = in_place else {
+        return;
+    };
+    crate::files::open(shell, path.clone(), false, cx).await;
+    // Fails only when the window is gone.
+    let _ = shell.update_in(cx, |shell, window, cx| {
+        shell.open_pinned = None;
+        let Some(id) = shell.doc_by_path(&path) else {
+            return;
+        };
+        if in_preview {
+            let group = shell.editors.active_group;
+            shell.show_as_preview(group, id, None, window, cx);
+            shell.reveal_in_preview(id, fragment, cx);
+            shell.focus_active_editor(window, cx);
+            return;
+        }
+        let (Some(fragment), Some(view)) = (fragment, shell.active_view()) else {
+            return;
+        };
+        let selection = links::selection_of(&fragment).or_else(|| {
+            // A heading of the file.
+            let blocks = is_markdown_file(&path).then(|| {
+                let text = view.read(cx).editor.buffer().text();
+                markdown::parse(&text, &markdown::Options::default())
+            });
+            let start = Position::new(markdown::line_of_id(&blocks?, &fragment)? + 1, 1);
+            Some(Selection::new(start, start))
+        });
+        if let Some(selection) = selection {
+            view.update(cx, |view, cx| select_in(view, selection, cx));
+        }
+    });
 }
 
 #[cfg(test)]

@@ -13,6 +13,8 @@ use gpui::http_client::AsyncBody;
 use gpui::{App, Image, ImageFormat, RenderImage, SMOOTH_SVG_SCALE_FACTOR, Task};
 use percent_encoding::percent_decode_str;
 
+use crate::links::scheme;
+
 /// The largest file that is read: 128 MiB.
 const MAX_FILE: u64 = 128 * 1024 * 1024;
 
@@ -38,40 +40,44 @@ pub struct Picture {
 /// Where the image of a document is. `document` is the document's file and `root` the open
 /// folder. `None`: it is not allowed, or nothing we know.
 pub fn resolve(src: &str, document: Option<&Path>, root: Option<&Path>) -> Option<Source> {
-    let scheme = src
-        .split_once(':')
-        .map(|(scheme, _)| scheme.to_ascii_lowercase())
-        .filter(|scheme| {
-            !scheme.is_empty() && scheme.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
-        });
-    let path = match scheme.as_deref() {
+    match scheme(src).as_deref() {
         // The content security policy of `strict`: `img-src 'self' https: data:`.
         Some("https") => return Some(Source::Web(src.to_owned())),
         Some("data") => return Some(Source::Data(src.to_owned())),
-        Some("file") => {
-            let path = decoded(&src["file:".len()..]);
-            // `/C:/a.png` is `C:/a.png`.
-            let path = path.trim_start_matches('/');
-            PathBuf::from(path)
-        }
+        Some("file") | None => {}
         Some(_) => return None,
-        None => {
-            let path = decoded(src);
-            let folder = document?.parent()?;
-            match path.strip_prefix(['/', '\\']) {
-                // From the open folder, if the document is in it.
-                Some(rest) => root
-                    .filter(|root| folder.starts_with(root))
-                    .unwrap_or(folder)
-                    .join(rest.trim_start_matches(['/', '\\'])),
-                None => folder.join(path),
-            }
-        }
-    };
-    let path = normalized(&path);
+    }
+    let path = path_of(src, document, root)?;
     roots(document?, root)
         .is_some_and(|root| path.starts_with(root))
         .then_some(Source::File(path))
+}
+
+/// The file that an address in a document names: a `file:` address or a path, from the document
+/// or, with a `/` at its start, from the open folder.
+pub fn path_of(address: &str, document: Option<&Path>, root: Option<&Path>) -> Option<PathBuf> {
+    let path = if scheme(address).is_some() {
+        let path = decoded(address.split_once(':')?.1);
+        // `/C:/a.png` is `C:/a.png`.
+        let short = path.trim_start_matches('/');
+        PathBuf::from(if short.get(1..2) == Some(":") {
+            short.to_owned()
+        } else {
+            format!("/{short}")
+        })
+    } else {
+        let path = decoded(address);
+        let folder = document?.parent()?;
+        match path.strip_prefix(['/', '\\']) {
+            // From the open folder, if the document is in it.
+            Some(rest) => root
+                .filter(|root| folder.starts_with(root))
+                .unwrap_or(folder)
+                .join(rest.trim_start_matches(['/', '\\'])),
+            None => folder.join(path),
+        }
+    };
+    Some(normalized(&path))
 }
 
 /// `getMarkdownLocalResourceRoots`: the images of a document come from the open folder, or, for a

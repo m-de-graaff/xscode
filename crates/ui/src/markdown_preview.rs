@@ -28,6 +28,7 @@ use gpui::{
     Render, Size, Task, Window, canvas, div, list, point, prelude::*, px, rgba,
 };
 use markdown::{Align, Block, BlockKind, Inline, Link, Style};
+use percent_encoding::percent_decode_str;
 use settings::MarkdownPreviewOptions;
 
 use crate::active_theme;
@@ -177,6 +178,7 @@ impl MarkdownPreview {
         self.sync.above = vec![0.0; self.pieces.len()];
         self.columns.borrow_mut().clear();
         self.forget_parts();
+        self.reveal_wanted_id(cx);
         self.hovered_link = None;
         self.load_images(cx);
         self.color_code(cx);
@@ -199,7 +201,10 @@ impl MarkdownPreview {
         let end = end.saturating_sub(1);
         let top = self.list.logical_scroll_top();
         self.list.splice(start..old - end, new - end - start);
-        if (start..old - end).contains(&top.item_ix) {
+        if top.item_ix == 0 && top.offset_in_item == px(0.0) {
+            // At the top it stays there, whatever comes before what was first.
+            self.list.scroll_to(top);
+        } else if (start..old - end).contains(&top.item_ix) {
             self.list.scroll_to(ListOffset {
                 item_ix: top.item_ix.min(new - end - 1),
                 offset_in_item: top.offset_in_item,
@@ -227,6 +232,11 @@ impl MarkdownPreview {
     pub fn set_text(&mut self, text: TextBuffer, cx: &mut Context<Self>) {
         self.text = Some(text);
         self.read_text(cx);
+    }
+
+    /// The text is on its way: lines and headings to show wait for it.
+    pub fn wait_for(&mut self, reading: Task<()>) {
+        self.reading = Some(reading);
     }
 
     fn read_text(&mut self, cx: &mut Context<Self>) {
@@ -316,6 +326,11 @@ impl MarkdownPreview {
     }
 
     fn open_link(&mut self, link: &Link, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = link.href.strip_prefix('#') {
+            let id = percent_decode_str(id).decode_utf8_lossy().into_owned();
+            self.reveal_id(id, cx);
+            return;
+        }
         cx.emit(PreviewEvent::OpenLink(link.href.clone()));
     }
 

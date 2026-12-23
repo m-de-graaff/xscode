@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, Context, ListOffset, Pixels, SharedString, canvas, div, prelude::*, px, rgba,
 };
-use markdown::{Block, BlockKind, Drawn, Lines, line_at, offset_of};
+use markdown::{Block, BlockKind, Drawn, Lines, line_at, line_of_id, offset_of};
 
 use super::blocks::Painter;
 use super::{MarkdownPreview, Piece, PreviewEvent, code};
@@ -40,6 +40,10 @@ pub(super) struct Sync {
     line: Option<f64>,
     /// A line to show at the top once it is known where it is, and how often that was tried.
     revealing: Option<(f64, usize)>,
+    /// The user went there, by a link in the page: the text goes too.
+    followed: bool,
+    /// A heading or an anchor to show once the text is read.
+    wanted_id: Option<String>,
     /// The user scrolled here, and the text does not know it yet.
     unseen: Option<f64>,
     /// The user scrolled since the last frame.
@@ -198,6 +202,30 @@ impl MarkdownPreview {
         }
     }
 
+    /// Shows the heading or the anchor with this id at the top, as a browser does with `#id`. The
+    /// text that is being read can have it.
+    pub fn reveal_id(&mut self, id: String, cx: &mut Context<Self>) {
+        self.sync.wanted_id = Some(id);
+        if self.reading.is_none() {
+            self.reveal_wanted_id(cx);
+        }
+    }
+
+    pub(super) fn reveal_wanted_id(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.sync.wanted_id.take() else {
+            return;
+        };
+        let line = match line_of_id(&self.blocks, &id) {
+            Some(line) => line as f64,
+            None if id.is_empty() || id.eq_ignore_ascii_case("top") => 0.0,
+            None => return,
+        };
+        self.sync.revealing = Some((line, 0));
+        self.sync.followed = true;
+        self.go_to_revealed(cx);
+        cx.notify();
+    }
+
     /// `scrollToRevealSourceLine`
     fn go_to_revealed(&mut self, cx: &mut Context<Self>) {
         let Some((line, tries)) = self.sync.revealing else {
@@ -209,6 +237,7 @@ impl MarkdownPreview {
         }
         if line <= 0.0 {
             self.sync.revealing = None;
+            self.arrived();
             self.scroll_to_offset(0.0, cx);
             return;
         }
@@ -243,6 +272,14 @@ impl MarkdownPreview {
         };
         self.sync.revealing = None;
         self.scroll_to_offset(offset.max(1.0), cx);
+        self.arrived();
+    }
+
+    /// The line to show is at the top. The text goes there too when a link led to it.
+    fn arrived(&mut self) {
+        if std::mem::take(&mut self.sync.followed) {
+            self.sync.scrolled.set(true);
+        }
     }
 
     /// After a frame: goes on to the line to show, and tells where the user scrolled to.

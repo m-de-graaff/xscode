@@ -141,6 +141,30 @@ pub struct Image {
     pub link: Option<Arc<Link>>,
 }
 
+/// The line of the block that a link to `#id` goes to: that of its heading, or of the text that
+/// the anchor is in.
+pub fn line_of_id(blocks: &[Block], id: &str) -> Option<usize> {
+    blocks.iter().find_map(|block| {
+        let inside = match &block.kind {
+            BlockKind::Quote(blocks) => line_of_id(blocks, id),
+            BlockKind::List(list) => list.items.iter().find_map(|item| {
+                line_of_id(&item.blocks, id).map(|line| line.max(item.line.unwrap_or(line)))
+            }),
+            BlockKind::Table(table) => table
+                .rows
+                .iter()
+                .flat_map(|row| &row.cells)
+                .find_map(|cell| line_of_id(&cell.blocks, id)),
+            BlockKind::Details(details) => {
+                line_of_id(&details.summary, id).or_else(|| line_of_id(&details.blocks, id))
+            }
+            _ => None,
+        };
+        let here = block.ids.iter().any(|other| other == id);
+        inside.or_else(|| here.then_some(block.line).flatten())
+    })
+}
+
 /// Reads the HTML of a preview.
 pub fn read(html: &str) -> Vec<Block> {
     let dom = parse_document(RcDom::default(), ParseOpts::default()).one(html);

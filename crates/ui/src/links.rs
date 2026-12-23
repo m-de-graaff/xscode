@@ -1,3 +1,89 @@
+//! Where a link of a Markdown preview goes, from VS Code 1.150.0's
+//! `extensions/markdown-language-features/src/util/openDocumentLink.ts` (MIT, Copyright (c)
+//! Microsoft Corporation).
+
+use std::path::{Path, PathBuf};
+
+use buffer::{Position, Selection};
+use percent_encoding::percent_decode_str;
+
+use crate::pictures::path_of;
+
+/// What a link leads to, before it is known whether a file or a folder is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// An address for the browser or the mail program.
+    External(String),
+    Path {
+        path: PathBuf,
+        /// What is after the `#`.
+        fragment: Option<String>,
+    },
+}
+
+/// `getAbsoluteUri`: the scheme of a link that is a whole address. A Windows path has none.
+pub fn scheme(href: &str) -> Option<String> {
+    let (scheme, rest) = href.split_once(':')?;
+    let mut letters = scheme.chars();
+    let valid = letters.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && letters.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'));
+    let drive = scheme.len() == 1 && rest.starts_with(['/', '\\']);
+    (valid && !drive).then(|| scheme.to_ascii_lowercase())
+}
+
+/// `resolveDocumentLink`: what the link of a document leads to. `None`: a scheme that is not
+/// opened from a preview, or a path with nothing to be relative to.
+pub fn resolve(href: &str, document: Option<&Path>, root: Option<&Path>) -> Option<Target> {
+    match scheme(href).as_deref() {
+        Some("http" | "https" | "mailto") => return Some(Target::External(href.to_owned())),
+        Some("file") | None => {}
+        Some(_) => return None,
+    }
+    let fragment = href
+        .split_once('#')
+        .map(|(_, fragment)| {
+            percent_decode_str(fragment)
+                .decode_utf8_lossy()
+                .into_owned()
+        })
+        .filter(|fragment| !fragment.is_empty());
+    // A file that was never saved is at the top of the open folder.
+    let nowhere = root.map(|root| root.join("Untitled"));
+    let path = path_of(href, document.or(nowhere.as_deref()), root)?;
+    Some(Target::Path { path, fragment })
+}
+
+/// `getSelectionFromLocationFragment`: `L12`, `12,3` or `L12-L14` as what it selects.
+pub fn selection_of(fragment: &str) -> Option<Selection> {
+    let place = |text: &str| -> Option<(usize, Option<usize>)> {
+        let number = |digits: &str| {
+            let digits = Some(digits).filter(|digits| !digits.is_empty())?;
+            digits
+                .chars()
+                .all(|c| c.is_ascii_digit())
+                .then(|| digits.parse().ok())?
+        };
+        let text = text.strip_prefix(['L', 'l']).unwrap_or(text);
+        match text.split_once(',') {
+            Some((line, column)) => Some((number(line)?, Some(number(column)?))),
+            None => Some((number(text)?, None)),
+        }
+    };
+    let (start, end) = match fragment.split_once('-') {
+        Some((start, end)) => (place(start)?, Some(place(end)?)),
+        None => (place(fragment)?, None),
+    };
+    let position = |(line, column): (usize, Option<usize>)| {
+        (line > 0).then(|| Position::new(line, column.unwrap_or(1).max(1)))
+    };
+    let start = position(start)?;
+    let end = match end {
+        Some(end) => position(end)?,
+        None => start,
+    };
+    Some(Selection::new(start.min(end), start.max(end)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
