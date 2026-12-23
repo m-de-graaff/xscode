@@ -149,3 +149,28 @@ impl Shell {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_is_known_by_its_name() {
+        for name in ["a.png", "a.PNG", "a.jpeg", "a.ico", "a.avif"] {
+            assert!(is_image_file(Path::new(name)), "{name}");
+        }
+        for name in ["a.svg", "png", "a.png.txt", "a.tiff"] {
+            assert!(!is_image_file(Path::new(name)), "{name}");
+        }
+        assert!(is_svg_file(Path::new("a.SVG")));
+    }
+
+    #[test]
+    fn a_size_has_two_decimals_from_a_kilobyte() {
+        assert_eq!(size_label(0), "0B");
+        assert_eq!(size_label(1023), "1023B");
+        assert_eq!(size_label(1024), "1.00KB");
+        assert_eq!(size_label(1_500_000), "1.43MB");
+        assert_eq!(size_label(3 << 30), "3.00GB");
+    }
+}

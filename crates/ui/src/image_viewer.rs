@@ -4,7 +4,9 @@
 //! stands in the middle on a checkerboard, and is read again when its file changes.
 
 #[cfg(test)]
+mod sharp;
 mod tests;
+pub mod zoom;
 
 use std::cell::Cell;
 use std::path::PathBuf;

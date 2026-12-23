@@ -6166,6 +6166,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "ignore",
+ "image",
  "markdown",
  "percent-encoding",
  "raw-window-handle",

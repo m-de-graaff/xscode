@@ -7,6 +7,7 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::editors::tests::{Setup, active, open as open_file, setup, start, tabs, user_settings};
+use crate::image_viewer::tests::bitmap;
 
 /// The project of the editors' tests with two Markdown files.
 fn markdown_setup() -> Setup {
@@ -612,4 +613,34 @@ fn links_can_open_in_the_editor_and_at_the_side(cx: &mut TestAppContext) {
         view.read(cx).editor.selections()[0].head.line
     });
     assert_eq!(line, 123);
+}
+
+#[gpui::test]
+fn the_menu_of_an_image_copies_and_opens_it(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    fs::create_dir(setup.path("img")).unwrap();
+    fs::write(setup.path("img/a.bmp"), bitmap(40, 20)).unwrap();
+    fs::write(setup.path("README.md"), "![a](img/a.bmp)\n").unwrap();
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    run(&shell, cx, "markdown.showPreview");
+    let menu = |cx: &mut VisualTestContext| {
+        let image = cx.debug_bounds("markdown-image-img/a.bmp").unwrap();
+        cx.simulate_mouse_down(image.center(), MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+    };
+    menu(cx);
+    let labels = shell.read_with(cx, |shell, cx| {
+        shell.context_menu.as_ref().unwrap().0.read(cx).labels()
+    });
+    assert_eq!(labels, ["Copy Image", "Open Image"]);
+    click(cx, "menu-item-_markdown.copyImage");
+    let item = cx.update(|_, cx| cx.read_from_clipboard()).unwrap();
+    assert!(matches!(
+        item.entries().first(),
+        Some(gpui::ClipboardEntry::Image(_))
+    ));
+    menu(cx);
+    click(cx, "menu-item-_markdown.openImage");
+    assert_eq!(active(&shell, cx).as_deref(), Some("a.bmp"));
+    assert!(shows(cx, "image-viewer-image"));
 }

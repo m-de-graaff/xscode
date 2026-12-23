@@ -224,6 +224,18 @@ pub(crate) mod tests {
             .unwrap()
     }
 
+    /// An image of this size, which is no file.
+    pub(crate) fn picture(width: u32, height: u32) -> Picture {
+        let frame = image::Frame::new(image::RgbaImage::new(width, height));
+        Picture {
+            image: Arc::new(RenderImage::new(vec![frame])),
+            width: width as f32,
+            height: height as f32,
+            source: Arc::default(),
+            format: ImageFormat::Bmp,
+        }
+    }
+
     fn at(src: &str) -> Option<Source> {
         let document = Path::new(r"C:\work\docs\readme.md");
         resolve(src, Some(document), Some(Path::new(r"C:\work")))
