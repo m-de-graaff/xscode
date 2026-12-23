@@ -9,7 +9,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+html5ever = "0.40.1"
 linkify = "0.12.0"
+markup5ever_rcdom = "0.40.1"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 regex = "1.13.2"
 yaml-rust2 = { version = "0.13.2", default-features = false }

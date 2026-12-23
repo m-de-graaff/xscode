@@ -3,6 +3,8 @@
 //! Copyright (c) Microsoft Corporation), with the line of every block.
 
 mod front_matter;
+mod html;
+mod lines;
 mod render;
 mod slug;
 
