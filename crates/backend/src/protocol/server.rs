@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::task::{Id, JoinError, JoinSet};
+use tokio::task::{AbortHandle, Id, JoinError, JoinSet};
 
 use super::frame::{Frame, Kind, MAX_PAYLOAD, write_queue};
 use super::handshake::shake_hands;
@@ -32,8 +32,8 @@ impl Service {
         Service::default()
     }
 
-    /// Answers a request with `handler`. Work that takes long and does not wait belongs in
-    /// `tokio::task::spawn_blocking`.
+    /// Answers a request with `handler`. When the request is cancelled, its future is dropped where
+    /// it waits. Work that takes long and does not wait belongs in `tokio::task::spawn_blocking`.
     pub fn on_call<T, F, Fut>(mut self, handler: F) -> Self
     where
         T: Request,
@@ -133,6 +133,7 @@ where
                         let _ = outgoing.send_async(answer.await).await;
                     });
                 }
+                Some(frame) if frame.kind == Kind::Cancel => running.cancel(frame.id),
                 Some(frame) => {
                     return Err(ProtocolError::Broken(format!("The app sent a {:?}.", frame.kind)));
                 }
@@ -154,21 +155,31 @@ where
 struct Running {
     tasks: JoinSet<()>,
     ids: HashMap<Id, u64>,
+    handles: HashMap<u64, AbortHandle>,
 }
 
 impl Running {
     fn start(&mut self, id: u64, task: impl Future<Output = ()> + Send + 'static) {
         let handle = self.tasks.spawn(task);
         self.ids.insert(handle.id(), id);
+        self.handles.insert(id, handle);
     }
 
-    /// Forgets a request that is answered. Gives the answer of one that panicked.
+    /// A request that is already answered is not there any more.
+    fn cancel(&mut self, id: u64) {
+        if let Some(handle) = self.handles.get(&id) {
+            handle.abort();
+        }
+    }
+
+    /// Forgets a request that is answered or cancelled. Gives the answer of one that panicked.
     fn done(&mut self, done: Result<(Id, ()), JoinError>) -> Option<Frame> {
         let task = match &done {
             Ok((task, ())) => *task,
             Err(error) => error.id(),
         };
         let id = self.ids.remove(&task)?;
+        self.handles.remove(&id);
         let error = done.err().filter(JoinError::is_panic)?;
         let panic = error.into_panic();
         let text = panic

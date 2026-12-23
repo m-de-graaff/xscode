@@ -1,7 +1,7 @@
 //! What the app and the agent say to each other, over any pair of byte streams: the stdio of
 //! `wsl.exe` first, an SSH channel or a socket later. Follows VS Code 1.150.0's
 //! `src/vs/base/parts/ipc/common/ipc.ts` (MIT, Copyright (c) Microsoft Corporation): requests with
-//! ids, whose answers come in any order.
+//! ids, whose answers come in any order, and which can be cancelled.
 //!
 //! Both sides start with a [`Hello`], and go on only when they speak the same
 //! [`PROTOCOL`]. The app then sends requests over a [`Connection`]; the agent answers them with a

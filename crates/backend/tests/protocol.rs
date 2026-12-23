@@ -38,7 +38,16 @@ request!(Fill { size: usize } => Vec<u8>, Oops);
 request!(Panic {} => (), Oops);
 request!(NotThere {} => (), Oops);
 
-/// What the agent does. `events` tells when a request that never completes starts.
+/// Says so when it is dropped.
+struct OnDrop(flume::Sender<&'static str>);
+
+impl Drop for OnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.send("dropped");
+    }
+}
+
+/// What the agent does. `events` tells when a request that never completes starts and stops.
 fn service(events: flume::Sender<&'static str>) -> Service {
     Service::new()
         .on_call(|_: Marco| async { Ok("polo".to_owned()) })
@@ -46,6 +55,7 @@ fn service(events: flume::Sender<&'static str>) -> Service {
         .on_call(move |_: NeverComplete| {
             let events = events.clone();
             async move {
+                let _guard = OnDrop(events.clone());
                 let _ = events.send("started");
                 pending().await
             }
@@ -218,10 +228,60 @@ async fn bytes_that_make_no_sense_close_the_connection() {
 const HELLO: &[u8] =
     b"\0xscode\n\x19\0\0\0\0\0\0\0\0\0\0\0\0\x82\xa8protocol\x01\xa7version\xa50.1.0";
 
+/// The frame of a request with the id 1.
+fn request_1(content: &[u8]) -> Vec<u8> {
+    let mut frame = vec![content.len() as u8, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0];
+    frame.extend_from_slice(content);
+    frame
+}
+
 /// An agent that says hello, then nonsense.
 async fn babble(mut stream: DuplexStream) -> DuplexStream {
     stream.write_all(HELLO).await.unwrap();
     stream.write_all(&[0, 0, 0, 0, 255]).await.unwrap();
     stream.write_all(&[0; 8]).await.unwrap();
     stream
+}
+
+/// VS Code's "cancel call with cancellation token (async)".
+#[tokio::test]
+async fn dropping_a_call_cancels_it() {
+    let talk = talk().await;
+    let call = talk.app.call(&NeverComplete {});
+    assert_eq!(soon(talk.events.recv_async()).await, Ok("started"));
+    drop(call);
+    assert_eq!(soon(talk.events.recv_async()).await, Ok("dropped"));
+    assert_eq!(soon(talk.app.call(&Marco {})).await.unwrap(), "polo");
+}
+
+/// VS Code's "cancel call with cancellation token (sync)": at once, before the agent has it.
+#[tokio::test]
+async fn a_call_can_be_cancelled_before_it_arrives() {
+    let talk = talk().await;
+    drop(talk.app.call(&NeverComplete {}));
+    assert_eq!(soon(talk.app.call(&Marco {})).await.unwrap(), "polo");
+    // It may have started or not, but it does not run any more.
+    let events: Vec<_> = talk.events.drain().collect();
+    assert!(
+        events.is_empty() || events == ["started", "dropped"],
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_app_that_is_gone_cancels_what_runs() {
+    let (mut near, far) = duplex(1024);
+    let (sender, events) = flume::unbounded();
+    let agent = tokio::spawn(async move {
+        let (read, write) = split(far);
+        serve(read, write, "agent 1", &service(sender)).await
+    });
+    near.write_all(HELLO).await.unwrap();
+    near.write_all(&request_1(b"\x12test/NeverComplete\x80"))
+        .await
+        .unwrap();
+    assert_eq!(soon(events.recv_async()).await, Ok("started"));
+    drop(near);
+    assert_eq!(soon(events.recv_async()).await, Ok("dropped"));
+    assert_eq!(soon(agent).await.unwrap(), Ok(()));
 }

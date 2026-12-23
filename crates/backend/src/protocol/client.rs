@@ -52,7 +52,7 @@ impl Connection {
             version: version.to_owned(),
         };
         let (frames, agent) = shake_hands(read, &mut write, &ours).await?;
-        // Without a limit: a call never waits before it is sent.
+        // Without a limit: dropping an answer has to send its Cancel at once.
         let (outgoing, queue) = flume::unbounded();
         let waiting = Arc::new(Waiting {
             requests: Mutex::new(Some(HashMap::new())),
@@ -77,7 +77,7 @@ impl Connection {
         &self.agent
     }
 
-    /// Sends a request now, and gives its reply.
+    /// Sends a request now, and gives its reply. Dropping the future cancels the request.
     pub fn call<T: Request>(
         &self,
         request: &T,
@@ -97,6 +97,7 @@ impl Connection {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, frames) = flume::unbounded();
         let mut answers = Answers {
+            id,
             frames,
             link: self.link.clone(),
             end: None,
@@ -154,6 +155,14 @@ impl Waiting {
         }
     }
 
+    /// Whether the request was still waiting.
+    fn remove(&self, id: u64) -> bool {
+        self.lock()
+            .as_mut()
+            .is_some_and(|requests| requests.remove(&id).is_some())
+    }
+
+    /// An answer that nobody waits for was on its way when its request was cancelled.
     fn answer(&self, frame: Frame) {
         let mut requests = self.lock();
         let Some(requests) = &mut *requests else {
@@ -189,8 +198,9 @@ impl Waiting {
     }
 }
 
-/// The answer to a request.
+/// The answer to a request. Dropping it cancels the request.
 pub struct Answers<T: Request> {
+    id: u64,
     frames: flume::Receiver<Frame>,
     link: Link,
     /// The last of the answer, once it is there.
@@ -219,6 +229,18 @@ impl<T: Request> Answers<T> {
             Kind::Error => Err(value::read(&frame.payload).map_or_else(fault, CallError::Failed)),
             _ => Err(value::read(&frame.payload).map_or_else(fault, CallError::Fault)),
         });
+    }
+}
+
+impl<T: Request> Drop for Answers<T> {
+    fn drop(&mut self) {
+        if self.link.waiting.remove(self.id) {
+            let _ = self.link.outgoing.send(Frame {
+                kind: Kind::Cancel,
+                id: self.id,
+                payload: Vec::new(),
+            });
+        }
     }
 }
 
