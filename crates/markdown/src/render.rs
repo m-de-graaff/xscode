@@ -5,8 +5,7 @@
 
 use linkify::{LinkFinder, LinkKind};
 use pulldown_cmark::{
-    Alignment, CodeBlockKind, Event, LinkType, Options as Extensions, Parser, Tag, TagEnd,
-    TextMergeWithOffset,
+    Alignment, CodeBlockKind, CowStr, Event, LinkType, Options as Extensions, Parser, Tag, TagEnd,
 };
 
 use crate::slug::SlugBuilder;
@@ -68,11 +67,37 @@ pub fn render(text: &str, options: &Options) -> String {
         strikes: Vec::new(),
         out,
     };
-    let events = Parser::new_ext(body, extensions).into_offset_iter();
-    for (event, range) in TextMergeWithOffset::new(events) {
+    let mut texts = Vec::new();
+    for (event, range) in Parser::new_ext(body, extensions).into_offset_iter() {
+        if let Event::Text(text) = event {
+            texts.push((text, range));
+            continue;
+        }
+        writer.texts(&mut texts);
         writer.event(event, range);
     }
+    writer.texts(&mut texts);
     writer.out
+}
+
+/// The addresses in a text, with what is around them.
+fn spans(text: &str) -> impl Iterator<Item = (&str, Option<String>)> {
+    LinkFinder::new().spans(text).map(|span| {
+        let shown = span.as_str();
+        let href = match span.kind() {
+            Some(LinkKind::Email) => Some(format!("mailto:{shown}")),
+            // The schemes of `linkify-it`; without one it is no link (`fuzzyLink: false`).
+            Some(LinkKind::Url) => {
+                let lower = shown.to_ascii_lowercase();
+                ["http://", "https://", "ftp://"]
+                    .iter()
+                    .any(|scheme| lower.starts_with(scheme))
+                    .then(|| shown.to_owned())
+            }
+            _ => None,
+        };
+        (shown, href)
+    })
 }
 
 struct Writer<'a> {
@@ -112,6 +137,73 @@ impl Writer<'_> {
     fn open(&mut self, tag: &str, at: usize) {
         let source = self.source(at);
         self.out.push_str(&format!("<{tag}{source}>"));
+    }
+
+    /// Texts that follow each other. An address in them stays as it is written: the typographer
+    /// changes what is around it.
+    fn texts(&mut self, texts: &mut Vec<(CowStr, std::ops::Range<usize>)>) {
+        let Some(start) = texts.first().map(|(_, range)| range.start) else {
+            return;
+        };
+        let texts = std::mem::take(texts);
+        let plain = self.code || !self.images.is_empty();
+        if plain || !self.options.typographer || !self.options.linkify || self.links > 0 {
+            let text: String = texts.iter().map(|(text, _)| &**text).collect();
+            self.event(Event::Text(text.into()), start..start);
+            return;
+        }
+        // The text as it is written, and where in it the typographer made something else.
+        let mut written = String::new();
+        let mut made = Vec::new();
+        for (text, range) in &texts {
+            let source = &self.body[range.clone()];
+            let sign = !source.is_empty()
+                && source
+                    .bytes()
+                    .all(|c| matches!(c, b'-' | b'.' | b'\'' | b'"'));
+            if sign && source != &**text {
+                made.push((written.len()..written.len() + source.len(), &**text));
+                written.push_str(source);
+            } else {
+                written.push_str(text);
+            }
+        }
+        let mut at = 0;
+        for (span, href) in spans(&written) {
+            let end = at + span.len();
+            if let Some(href) = href {
+                self.write_link(&href, span);
+            } else {
+                let mut text = String::new();
+                let mut from = at;
+                for (range, sign) in &made {
+                    if range.start >= from && range.end <= end {
+                        text.push_str(&written[from..range.start]);
+                        text.push_str(sign);
+                        from = range.end;
+                    }
+                }
+                text.push_str(&written[from..end]);
+                self.write_plain(&signs(&text));
+            }
+            at = end;
+        }
+    }
+
+    /// Text that is no address.
+    fn write_plain(&mut self, text: &str) {
+        if let Some((_, _, plain)) = &mut self.heading {
+            plain.push_str(text);
+        }
+        self.out.push_str(&escape(text));
+    }
+
+    fn write_link(&mut self, href: &str, shown: &str) {
+        let href = escape(href);
+        self.out
+            .push_str(&format!("<a href=\"{href}\" data-href=\"{href}\">"));
+        self.write_plain(shown);
+        self.out.push_str("</a>");
     }
 
     fn event(&mut self, event: Event, range: std::ops::Range<usize>) {
@@ -376,32 +468,14 @@ impl Writer<'_> {
         } else {
             text
         };
-        if let Some((_, _, plain)) = &mut self.heading {
-            plain.push_str(text);
-        }
         if !self.options.linkify || self.links > 0 {
-            self.out.push_str(&escape(text));
+            self.write_plain(text);
             return;
         }
-        for span in LinkFinder::new().spans(text) {
-            let shown = escape(span.as_str());
-            let href = match span.kind() {
-                Some(LinkKind::Email) => Some(format!("mailto:{shown}")),
-                // The schemes of `linkify-it`; without one it is no link (`fuzzyLink: false`).
-                Some(LinkKind::Url) => {
-                    let lower = shown.to_ascii_lowercase();
-                    ["http://", "https://", "ftp://"]
-                        .iter()
-                        .any(|scheme| lower.starts_with(scheme))
-                        .then(|| shown.clone())
-                }
-                _ => None,
-            };
+        for (shown, href) in spans(text) {
             match href {
-                Some(href) => self.out.push_str(&format!(
-                    "<a href=\"{href}\" data-href=\"{href}\">{shown}</a>"
-                )),
-                None => self.out.push_str(&shown),
+                Some(href) => self.write_link(&href, shown),
+                None => self.write_plain(shown),
             }
         }
     }
@@ -581,5 +655,29 @@ mod tests {
         let html = html("# A `b` *c* ![d](e)\n\n# A `b` *c* ![d](e)");
         assert!(html.contains("id=\"a-b-c-d\""), "{html}");
         assert!(html.contains("id=\"a-b-c-d-1\""), "{html}");
+    }
+
+    #[test]
+    fn the_typographer_leaves_addresses_as_they_are() {
+        let made = with(
+            "\"x\" -- https://a.example/a--b(c)...d -- (c) me--you@a.example",
+            |o| o.typographer = true,
+        );
+        let link = "https://a.example/a--b(c)...d";
+        assert!(
+            made.contains(&format!(
+                "“x” – <a href=\"{link}\" data-href=\"{link}\">{link}</a> – ©"
+            )),
+            "{made}"
+        );
+        assert!(made.contains("mailto:me--you@a.example"), "{made}");
+        // What is escaped or written as an entity is no quote or dash of the typographer.
+        let made = with("&mdash; \\\"a\\\" https://a.example/x&amp;y", |o| {
+            o.typographer = true;
+        });
+        assert!(
+            made.contains("— &quot;a&quot; <a href=\"https://a.example/x&amp;y\""),
+            "{made}"
+        );
     }
 }

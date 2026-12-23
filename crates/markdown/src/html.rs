@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use html5ever::tendril::TendrilSink;
+use html5ever::tree_builder::TreeBuilderOpts;
 use html5ever::{ParseOpts, parse_document};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
@@ -167,7 +168,16 @@ pub fn line_of_id(blocks: &[Block], id: &str) -> Option<usize> {
 
 /// Reads the HTML of a preview.
 pub fn read(html: &str) -> Vec<Block> {
-    let dom = parse_document(RcDom::default(), ParseOpts::default()).one(html);
+    let options = ParseOpts {
+        tree_builder: TreeBuilderOpts {
+            // A page without a doctype is not in quirks mode, where a table does not end the
+            // paragraph before it. VS Code's page has a doctype.
+            iframe_srcdoc: true,
+            ..TreeBuilderOpts::default()
+        },
+        ..ParseOpts::default()
+    };
+    let dom = parse_document(RcDom::default(), options).one(html);
     let mut flow = Flow::default();
     flow.children(&dom.document, &Context::default());
     flow.finish()
@@ -285,12 +295,19 @@ impl Flow {
         flow.finish()
     }
 
-    /// The text in an element, without blocks.
-    fn text_inside(node: &Handle, context: &Context) -> (Vec<Inline>, Vec<String>) {
+    /// The text in an element, its ids and its side. Blocks in it are lines of the text.
+    fn text_inside(node: &Handle, context: &Context) -> (Vec<Inline>, Vec<String>, Align) {
         let mut flow = Flow::default();
         flow.children(node, context);
-        let ids = std::mem::take(&mut flow.ids);
-        (collapse(flow.inlines), ids)
+        if flow.blocks.is_empty() {
+            let ids = std::mem::take(&mut flow.ids);
+            return (collapse(flow.inlines), ids, context.align);
+        }
+        let blocks = flow.finish();
+        let align = blocks.first().map_or(context.align, |block| block.align);
+        let (mut inlines, mut ids) = (Vec::new(), Vec::new());
+        lines_of(blocks, &mut inlines, &mut ids);
+        (inlines, ids, align)
     }
 
     fn finish(mut self) -> Vec<Block> {
@@ -406,7 +423,7 @@ impl Flow {
         let align = context.align;
         match name {
             "p" => {
-                let (inlines, ids) = Self::text_inside(node, &context);
+                let (inlines, ids, align) = Self::text_inside(node, &context);
                 self.ids.extend(ids);
                 if !inlines.is_empty() {
                     self.push(line, align, BlockKind::Paragraph(inlines));
@@ -414,7 +431,7 @@ impl Flow {
             }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 let level = name.as_bytes()[1] - b'0';
-                let (inlines, ids) = Self::text_inside(node, &context);
+                let (inlines, ids, align) = Self::text_inside(node, &context);
                 self.ids.extend(ids);
                 self.push(line, align, BlockKind::Heading(level, inlines));
             }
@@ -592,6 +609,53 @@ impl Flow {
                 Some("img") => self.image(child, dark.take(), light.take(), context),
                 _ => {}
             }
+        }
+    }
+}
+
+/// The text of these blocks, each on a line of its own.
+fn lines_of(blocks: Vec<Block>, inlines: &mut Vec<Inline>, ids: &mut Vec<String>) {
+    for block in blocks {
+        ids.extend(block.ids);
+        let line = match block.kind {
+            BlockKind::Heading(_, line) | BlockKind::Paragraph(line) | BlockKind::Text(line) => {
+                line
+            }
+            BlockKind::Code { text, .. } => vec![Inline::Text(
+                text,
+                Style {
+                    code: true,
+                    ..Style::default()
+                },
+            )],
+            BlockKind::Quote(blocks) => {
+                lines_of(blocks, inlines, ids);
+                continue;
+            }
+            BlockKind::List(list) => {
+                for item in list.items {
+                    lines_of(item.blocks, inlines, ids);
+                }
+                continue;
+            }
+            BlockKind::Table(table) => {
+                for cell in table.rows.into_iter().flat_map(|row| row.cells) {
+                    lines_of(cell.blocks, inlines, ids);
+                }
+                continue;
+            }
+            BlockKind::Details(details) => {
+                lines_of(details.summary, inlines, ids);
+                lines_of(details.blocks, inlines, ids);
+                continue;
+            }
+            BlockKind::Rule | BlockKind::Error { .. } => continue,
+        };
+        if !line.is_empty() {
+            if !inlines.is_empty() {
+                inlines.push(Inline::Break);
+            }
+            inlines.extend(line);
         }
     }
 }
@@ -944,5 +1008,34 @@ mod tests {
         assert_eq!(blocks(&deep).len(), 1);
         let quotes = "> ".repeat(2_000) + "x";
         assert_eq!(blocks(&quotes).len(), 1);
+    }
+
+    #[test]
+    fn a_table_ends_the_paragraph_it_is_in() {
+        for text in [
+            "<p align=\"center\"><table><tr><td>a</td></tr></table></p>\n",
+            "<p align=\"center\">\n\n| a |\n|---|\n| b |\n",
+        ] {
+            let blocks = blocks(text);
+            let table = |block: &Block| matches!(block.kind, BlockKind::Table(_));
+            assert!(blocks.iter().any(table), "{blocks:?}");
+        }
+    }
+
+    #[test]
+    fn a_heading_keeps_the_text_of_the_blocks_in_it() {
+        let blocks = blocks("<h1><center>My <b>Project</b></center><p id=\"x\">two</p></h1>\n");
+        let [block] = &blocks[..] else {
+            panic!("{blocks:?}");
+        };
+        assert_eq!(block.align, Align::Center);
+        assert_eq!(block.ids, ["x"]);
+        let expected = vec![
+            plain("My "),
+            styled("Project", |style| style.bold = true),
+            Inline::Break,
+            plain("two"),
+        ];
+        assert_eq!(block.kind, BlockKind::Heading(1, expected));
     }
 }
