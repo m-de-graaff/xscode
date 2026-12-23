@@ -6,6 +6,7 @@ mod editors;
 mod explorer;
 mod json;
 mod keybindings;
+mod markdown_preview;
 mod resolver;
 mod search;
 mod values;

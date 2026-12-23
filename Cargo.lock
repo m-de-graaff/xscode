@@ -5161,6 +5161,7 @@ dependencies = [
  "buffer",
  "editor",
  "jsonc-parser",
+ "markdown",
  "serde_json",
 ]
 
