@@ -16,6 +16,7 @@ use image::{ExtendedColorType, ImageEncoder};
 use percent_encoding::percent_decode_str;
 
 use crate::links::scheme;
+use crate::svg_links::without_outside_links;
 
 /// The largest file that is read: 128 MiB.
 const MAX_FILE: u64 = 128 * 1024 * 1024;
@@ -37,7 +38,7 @@ pub struct Picture {
     /// In pixels of the page.
     pub width: f32,
     pub height: f32,
-    /// The file it was read from.
+    /// The file it was read from; a drawing is without its links to other files.
     pub source: Arc<Vec<u8>>,
     format: ImageFormat,
 }
@@ -237,6 +238,11 @@ pub fn load(source: Source, cx: &App) -> Task<Result<Picture, String>> {
 /// Decodes the bytes of an image file.
 pub fn decode(bytes: Vec<u8>, svg: SvgRenderer) -> Result<Picture, String> {
     let format = format_of(&bytes).ok_or("Not an image")?;
+    let bytes = if format == ImageFormat::Svg {
+        without_outside_links(bytes)?
+    } else {
+        bytes
+    };
     let source = Arc::new(bytes.clone());
     let image = Image::from_bytes(format, bytes)
         .to_image_data(svg)
@@ -338,5 +344,29 @@ pub(crate) mod tests {
         assert_eq!(format_of(&svg), Some(ImageFormat::Svg));
         assert_eq!(format_of(&dot()), Some(ImageFormat::Png));
         assert_eq!(format_of(b"text"), None);
+    }
+
+    /// `usvg` would read the file, also one on another computer.
+    #[gpui::test]
+    fn a_drawing_reads_no_other_file(cx: &mut gpui::TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let red = folder.path().join("red.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]))
+            .save(&red)
+            .unwrap();
+        let renderer = cx.update(|cx| cx.svg_renderer());
+        let drawn = |href: &str| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><image width="4" height="4" href="{href}"/></svg>"#
+            );
+            let picture = decode(svg.into_bytes(), renderer.clone()).unwrap();
+            let pixels = picture.image.as_bytes(0).unwrap();
+            pixels.iter().any(|byte| *byte != 0)
+        };
+        assert!(!drawn(&red.to_string_lossy()));
+        // What is in the drawing itself still shows.
+        let bytes = std::fs::read(&red).unwrap();
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        assert!(drawn(&format!("data:image/png;base64,{data}")));
     }
 }

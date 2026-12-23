@@ -6170,6 +6170,7 @@ dependencies = [
  "markdown",
  "percent-encoding",
  "raw-window-handle",
+ "roxmltree",
  "search",
  "settings",
  "state",

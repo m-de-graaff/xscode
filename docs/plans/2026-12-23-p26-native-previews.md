@@ -17594,6 +17594,8 @@ The plan was written from its own build, so most of what was learned is already 
 6. **Task 12:** a click on a scrollbar's first pixels is on the side bar's sash, so the test clicks 10 px in. A click on the status bar takes the keyboard, so the zoom picker gives it back with `focus_editor`, which handles panes now. An SVG that only has a `viewBox` uses its size, where a browser stretches it.
 7. **Task 13:** a file whose image showed as text (a broken image opened with "Open in Text Editor") comes back as text, as its state has no `pane`. A preview's file is read again only after all documents are open, so that it shows their unsaved text.
 
+8. **Task 5, found while executing:** `usvg` reads the file that an SVG's `<image>` names, from any path, so a drawing in a README, also one of the web, could show a file from outside the folder or make Windows sign in to another computer (`\\host\share`). `svg_links.rs` takes the links to anything outside of an SVG out before it is drawn, as a browser loads none for an image. New dependency: `roxmltree`, which `usvg` has already.
+
 ## Self-review
 
 1. **Spec coverage.** "Markdown preview in GPUI": Tasks 1 to 10. "Image preview in GPUI": Tasks 11 and 12. "README files preview side by side": Task 7, with README HTML (Task 2) and images (Task 5), compared in Task 14. The user's choices: all of the preview (Tasks 3 to 10), the README tags (Tasks 2 and 4), `https:` images (Task 5), the benchmark as the last task (Task 15). Restoring (Task 13) is part of behaving as VS Code.

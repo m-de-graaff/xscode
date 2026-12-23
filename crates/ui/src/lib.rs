@@ -47,6 +47,7 @@ mod search_view;
 mod shell;
 mod status_bar;
 mod status_pickers;
+mod svg_links;
 mod tab_bar;
 mod text_field;
 mod title_bar;
