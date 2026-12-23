@@ -2,11 +2,11 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px, rgba, svg};
+use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, rgba, svg};
 use markdown::{Align, Block, BlockKind, Cell, Inline, Item, Table};
 
 use super::text::{Face, element_id};
-use super::{Column, Fonts, MarkdownPreview, Piece, SCROLLBAR_WIDTH, SIDE_PADDING, TextId};
+use super::{Column, Fonts, MarkdownPreview, Piece, SCROLLBAR_WIDTH, SIDE_PADDING, TextId, code};
 use crate::active_theme;
 use crate::colors::Colors;
 use crate::icons;
@@ -15,10 +15,6 @@ use crate::icons;
 const LIST_INDENT: f32 = 40.0;
 /// Between a bullet or number and the text.
 const MARKER_GAP: f32 = 8.0;
-/// `code { line-height: 1.357em }`
-const CODE_LINE_HEIGHT: f32 = 1.357;
-/// `pre { padding: 16px }`
-pub(super) const CODE_PADDING: f32 = 16.0;
 /// `body.scrollBeyondLastLine { margin-bottom: calc(100vh - 22px) }`
 const LAST_LINE: f32 = 22.0;
 
@@ -281,7 +277,7 @@ impl Painter<'_, '_> {
                 .h(px(2.0))
                 .border_b_1()
                 .border_color(rgba(self.colors.markdown_line)),
-            BlockKind::Code { language, text } => self.code(language.as_deref(), text, place),
+            BlockKind::Code { language, text } => self.code(language.as_deref(), text),
             BlockKind::Quote(blocks) => {
                 let inside = Place {
                     width: place.width - 5.0 - 10.0 - 16.0,
@@ -471,7 +467,7 @@ impl Painter<'_, '_> {
                     let longest = text.lines().max_by_key(|line| line.len()).unwrap_or("");
                     let line = [Inline::Text(longest.to_owned(), style)];
                     let (_, max) = self.text_widths(&line, self.face(place));
-                    (100.0, max + CODE_PADDING * 2.0 + 2.0)
+                    (100.0, max + code::PADDING * 2.0 + 2.0)
                 }
                 BlockKind::Quote(blocks) => {
                     let (min, max) = self.widths(blocks, place);
@@ -615,34 +611,6 @@ impl Painter<'_, '_> {
         }
         .child(table)
     }
-
-    /// A code block.
-    fn code(&mut self, _language: Option<&str>, text: &str, _place: Place) -> gpui::Div {
-        let id = self.next_text();
-        let size = self.em();
-        // `tab-size: 4`
-        let text: SharedString = expand_tabs(text).into();
-        div()
-            .w_full()
-            .debug_selector(|| "markdown-code".into())
-            .rounded(px(3.0))
-            .border_1()
-            .border_color(rgba(self.colors.widget_border_outer))
-            .bg(rgba(self.colors.text_code_bg))
-            .child(
-                div()
-                    .id(element_id("code", id))
-                    .w_full()
-                    .p(px(CODE_PADDING))
-                    .overflow_x_scroll()
-                    .restrict_scroll_to_axis()
-                    .font(self.fonts.code.clone())
-                    .text_size(px(size))
-                    .line_height(px(size * CODE_LINE_HEIGHT))
-                    .when(!self.view.wrap_code, |code| code.whitespace_nowrap())
-                    .child(text),
-            )
-    }
 }
 
 /// The space in a cell, at its sides and above and below its text.
@@ -665,28 +633,4 @@ fn cell_place(cell: &Cell, place: Place) -> Place {
         },
         ..place
     }
-}
-
-/// Spaces for the tabs, up to the next fourth column.
-pub(super) fn expand_tabs(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut column = 0;
-    for c in text.chars() {
-        match c {
-            '\t' => {
-                let spaces = 4 - column % 4;
-                out.extend(std::iter::repeat_n(' ', spaces));
-                column += spaces;
-            }
-            '\n' => {
-                out.push(c);
-                column = 0;
-            }
-            _ => {
-                out.push(c);
-                column += 1;
-            }
-        }
-    }
-    out
 }

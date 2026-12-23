@@ -6,6 +6,7 @@
 //! list each.
 
 mod blocks;
+mod code;
 mod images;
 mod text;
 
@@ -87,6 +88,7 @@ pub struct MarkdownPreview {
     /// The columns of the tables, by the table's address.
     columns: RefCell<HashMap<usize, Rc<Vec<Column>>>>,
     images: images::Images,
+    code: code::CodeBlocks,
     /// The link under the mouse: its text, and which of the text's links.
     hovered_link: Option<(TextId, usize)>,
     /// The scrollbar's slider being dragged: where the mouse went down, and the scroll then.
@@ -114,6 +116,7 @@ impl MarkdownPreview {
             fonts: None,
             columns: RefCell::default(),
             images: images::Images::default(),
+            code: code::CodeBlocks::default(),
             hovered_link: None,
             drag: None,
         }
@@ -153,6 +156,7 @@ impl MarkdownPreview {
         self.columns.borrow_mut().clear();
         self.hovered_link = None;
         self.load_images(cx);
+        self.color_code(cx);
         cx.notify();
     }
 

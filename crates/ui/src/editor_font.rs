@@ -113,29 +113,34 @@ impl EditorFont {
 
     /// `len` bytes of text in the style of its part of the text.
     pub fn styled_run(&self, len: usize, style: TokenStyle) -> TextRun {
-        let mut font = self.font.clone();
-        if style.bold {
-            font.weight = FontWeight::BOLD;
-        }
-        if style.italic {
-            font.style = FontStyle::Italic;
-        }
-        let line = px(1.0);
-        TextRun {
-            len,
-            font,
-            color: rgba(style.color).into(),
-            background_color: None,
-            underline: style.underline.then_some(UnderlineStyle {
-                thickness: line,
-                color: None,
-                wavy: false,
-            }),
-            strikethrough: style.strikethrough.then_some(StrikethroughStyle {
-                thickness: line,
-                color: None,
-            }),
-        }
+        styled_run(&self.font, len, style)
+    }
+}
+
+/// A run of text in a font, with the look of a token.
+pub fn styled_run(font: &Font, len: usize, style: TokenStyle) -> TextRun {
+    let mut font = font.clone();
+    if style.bold {
+        font.weight = FontWeight::BOLD;
+    }
+    if style.italic {
+        font.style = FontStyle::Italic;
+    }
+    let line = px(1.0);
+    TextRun {
+        len,
+        font,
+        color: rgba(style.color).into(),
+        background_color: None,
+        underline: style.underline.then_some(UnderlineStyle {
+            thickness: line,
+            color: None,
+            wavy: false,
+        }),
+        strikethrough: style.strikethrough.then_some(StrikethroughStyle {
+            thickness: line,
+            color: None,
+        }),
     }
 }
 
