@@ -39,7 +39,7 @@ pub fn tab_size_items(configured: usize, current: usize) -> Vec<QuickItem> {
 impl Shell {
     /// `workbench.action.editor.changeEOL`: LF or CRLF, the text's own first.
     pub fn change_eol(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.active_doc() else {
+        let Some(doc) = self.active_text_doc() else {
             return;
         };
         let active = match doc.view.read(cx).editor.buffer().eol() {
@@ -59,7 +59,7 @@ impl Shell {
 
     /// `changeEditorIndentation`: what to change about the indentation.
     pub fn change_indentation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_doc().is_none() {
+        if self.active_text_doc().is_none() {
             return;
         }
         let items = INDENTATION_ACTIONS

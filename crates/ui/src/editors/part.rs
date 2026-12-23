@@ -338,10 +338,14 @@ impl Shell {
         })
     }
 
-    /// The view of a group's active editor.
+    /// The view of a group's active editor, when it shows text.
     pub fn group_view(&self, group: GroupId) -> Option<gpui::Entity<EditorView>> {
         let id = *self.editors.group(group)?.model.active()?;
-        self.doc(id)?.view_in(group).cloned()
+        let doc = self.doc(id)?;
+        if doc.pane_in(group).is_some() {
+            return None;
+        }
+        doc.view_in(group).cloned()
     }
 
     /// The view of the active editor, in the active group.
@@ -574,7 +578,12 @@ impl Shell {
             .editors
             .group(group)
             .is_some_and(|group| group.model.contains(&id));
-        if !shown {
+        // A preview is open in one group: that is where it shows.
+        let group = match self.doc(id) {
+            Some(doc) if !shown && doc.is_singleton() => doc.group,
+            _ => group,
+        };
+        if !shown && !self.doc(id).is_some_and(Document::is_singleton) {
             // Open in another group: a view of its own here, as VS Code without `revealIfOpen`.
             let pinned = focus || !self.settings.editors.enable_preview;
             self.keep_find_options(cx);
@@ -604,6 +613,16 @@ impl Shell {
         let Some(group) = self.doc(id).and_then(|doc| doc.group_of(view)) else {
             return;
         };
+        self.group_focused(group, window, cx);
+    }
+
+    /// Something in a group took the keyboard.
+    pub(crate) fn group_focused(
+        &mut self,
+        group: GroupId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.editors.active_group != group {
             self.keep_find_options(cx);
             self.editors.activate_group(group);
@@ -611,7 +630,8 @@ impl Shell {
         }
     }
 
-    /// Opens an open file in a group too, in a view of its own of the same text.
+    /// Opens an open file in a group too, in a view of its own of the same text. A preview with a
+    /// tab of its own stays where it is.
     pub(crate) fn open_in_group(
         &mut self,
         group: GroupId,
@@ -620,7 +640,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.doc(id).is_none() {
+        if self.doc(id).is_none_or(Document::is_singleton) {
             return;
         }
         self.add_twin(group, id, window, cx);
@@ -667,6 +687,7 @@ impl Shell {
         let Some(doc) = self.doc_mut(id) else {
             return;
         };
+        doc.panes.retain(|pane| pane.group != group);
         if let Some(at) = doc.twins.iter().position(|twin| twin.group == group) {
             doc.twins.remove(at);
         } else if doc.group == group && !doc.twins.is_empty() {
@@ -680,6 +701,7 @@ impl Shell {
     /// The active editor changed, or its file's name: the title, the explorer and the window
     /// follow.
     pub(crate) fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.previews_follow(window, cx);
         self.record_navigation(cx);
         if let Some(doc) = self.editors.active_editor() {
             let active = (self.editors.active_group, doc);
@@ -698,6 +720,10 @@ impl Shell {
 
     /// Gives the keyboard to the active editor, or to the window when there is none.
     pub(crate) fn focus_active_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(focus) = self.active_pane().map(|pane| pane.focus(cx)) {
+            window.focus(&focus, cx);
+            return;
+        }
         match self.active_view() {
             Some(view) => {
                 let focus = view.focus_handle(cx);
@@ -754,10 +780,7 @@ impl Shell {
         if was_active {
             self.keep_find_options(cx);
         }
-        let had_focus = self
-            .doc(id)
-            .and_then(|doc| doc.view_in(group))
-            .is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx));
+        let had_focus = self.editor_has_focus(id, group, window, cx);
         self.remember_closed(group, id, cx);
         if let Some(model) = self.editors.group_mut(group).map(|group| &mut group.model) {
             model.close(&id);

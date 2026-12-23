@@ -14,9 +14,11 @@ use gpui::{Context, Window};
 use settings::Value;
 
 use crate::commands::{self, Command};
+use crate::editors::panes::PaneContent;
 use crate::files;
 use crate::icons;
 use crate::keymap::{self, RunCommand};
+use crate::previews::is_markdown;
 use crate::quick_access::Purpose;
 use crate::quick_pick::{QuickButton, QuickItem};
 use crate::shell::Shell;
@@ -47,6 +49,10 @@ pub enum Shown {
     SeveralGroups,
     /// `panelVisible`.
     PanelVisible,
+    /// The active editor shows the text of a Markdown file.
+    MarkdownText,
+    /// The active editor is a Markdown preview.
+    MarkdownPreview,
     /// `inSearchEditor`: the active editor is a Search editor.
     SearchEditor,
     /// `notificationCenterVisible`.
@@ -1096,6 +1102,24 @@ pub const PALETTE: &[PaletteCommand] = &[
         title: "Clear Command History",
         shown: Shown::Always,
     },
+    PaletteCommand {
+        id: "markdown.showPreview",
+        category: Some("Markdown"),
+        title: "Open Preview",
+        shown: Shown::MarkdownText,
+    },
+    PaletteCommand {
+        id: "markdown.showPreviewToSide",
+        category: Some("Markdown"),
+        title: "Open Preview to the Side",
+        shown: Shown::MarkdownText,
+    },
+    PaletteCommand {
+        id: "markdown.showSource",
+        category: Some("Markdown"),
+        title: "Open Source File",
+        shown: Shown::MarkdownPreview,
+    },
 ];
 
 /// A command that matched: which, where its label matches, and how recently it was used.
@@ -1198,6 +1222,12 @@ impl Shell {
                 .is_some_and(|view| view.read(cx).editor.options().folding),
             Shown::Workspace => self.workspace.is_some(),
             Shown::SearchEditor => self.active_search_editor().is_some(),
+            Shown::MarkdownText => self
+                .active_text_doc()
+                .is_some_and(|doc| is_markdown(doc.language_id)),
+            Shown::MarkdownPreview => {
+                matches!(self.active_pane(), Some(PaneContent::Markdown(_)))
+            }
             Shown::PreviewEditors => self.settings.editors.enable_preview,
             Shown::NotificationCenterVisible => self.notifications.read(cx).center_visible,
             Shown::NotificationToastsVisible => self.notifications.read(cx).toasts_visible(),

@@ -71,6 +71,10 @@ pub struct Document {
     backup: Option<Task<()>>,
     /// A Search editor's inputs, above the text.
     pub search: Option<crate::search_editor::SearchEditor>,
+    /// A preview of another file, in a tab of its own. It has no text: `view` is empty.
+    pub preview: Option<crate::previews::PreviewTab>,
+    /// What shows in place of the text, by group.
+    pub panes: Vec<crate::editors::panes::Pane>,
     /// The group `view` is in.
     pub group: GroupId,
     /// Its views in other groups: the same text, with cursors of their own.
@@ -101,6 +105,10 @@ pub(crate) struct Loaded {
 }
 
 impl Loaded {
+    pub(crate) fn into_buffer(self) -> TextBuffer {
+        self.buffer
+    }
+
     /// Text that is in no file. `eol` is for text without line breaks.
     pub(crate) fn new(text: &str, eol: Eol) -> Self {
         Self {
@@ -186,6 +194,9 @@ impl Document {
                 Some(path) => crate::search_editor::saved_editor_name(path),
                 None => crate::search_editor::editor_name(&search.query),
             };
+        }
+        if let Some(preview) = &self.preview {
+            return preview.title();
         }
         match &self.path {
             Some(path) => name(path),
@@ -504,7 +515,9 @@ impl Shell {
         let (loaded, search) = split_search_file(path.as_deref(), loaded);
         let doc = self.document(id, path, untitled, loaded, window, cx);
         if let Some(old) = self.doc_mut(id) {
+            let panes = std::mem::take(&mut old.panes);
             *old = doc;
+            old.panes = panes;
         }
         if let Some(config) = search {
             self.attach_search_editor(id, Some(&config), window, cx);
@@ -549,6 +562,8 @@ impl Shell {
             auto_save: None,
             backup: None,
             search: None,
+            preview: None,
+            panes: Vec::new(),
             group: self.editors.active_group,
             twins: Vec::new(),
             subscriptions,
@@ -852,6 +867,10 @@ async fn save_in(
 ) -> bool {
     let start = shell.read_with(cx, |shell, cx| {
         let doc = shell.doc(id)?;
+        // A preview has nothing to save.
+        if doc.preview.is_some() {
+            return None;
+        }
         let needed =
             save_as || with.is_some() || doc.on_disk == Expected::Missing || doc.is_dirty(cx);
         needed.then(|| {

@@ -15,15 +15,17 @@ mod tests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 
+use buffer::TextBuffer;
 use editor::{EditorOptions, FontOptions, Scrollbar, WordWrap};
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, Font, FontFallbacks, FontFeatures,
     FontStyle, FontWeight, IntoElement, ListAlignment, ListOffset, ListState, MouseButton, Pixels,
-    Render, Size, Window, canvas, div, list, point, prelude::*, px, rgba,
+    Render, Size, Task, Window, canvas, div, list, point, prelude::*, px, rgba,
 };
-use markdown::{Block, BlockKind, Link};
+use markdown::{Align, Block, BlockKind, Inline, Link, Style};
 use settings::MarkdownPreviewOptions;
 
 use crate::active_theme;
@@ -76,6 +78,9 @@ pub struct MarkdownPreview {
     /// `editor.wordWrap` is on: the lines of code blocks wrap.
     wrap_code: bool,
     scroll_beyond_last_line: bool,
+    /// The text it shows, and the reading of it.
+    text: Option<TextBuffer>,
+    reading: Option<Task<()>>,
     blocks: Rc<Vec<Block>>,
     pieces: Vec<Piece>,
     /// How many `<details>` come before each piece.
@@ -108,6 +113,8 @@ impl MarkdownPreview {
             code_font: editor.font.clone(),
             wrap_code: editor.word_wrap != WordWrap::Off,
             scroll_beyond_last_line: editor.scroll_beyond_last_line,
+            text: None,
+            reading: None,
             blocks: Rc::default(),
             pieces: Vec::new(),
             details_before: Vec::new(),
@@ -157,6 +164,73 @@ impl MarkdownPreview {
         self.hovered_link = None;
         self.load_images(cx);
         self.color_code(cx);
+        cx.notify();
+    }
+
+    /// Shows a text, read in the background.
+    pub fn set_text(&mut self, text: TextBuffer, cx: &mut Context<Self>) {
+        self.text = Some(text);
+        self.read_text(cx);
+    }
+
+    fn read_text(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.text.clone() else {
+            return;
+        };
+        let options = self.options.render;
+        self.reading = Some(cx.spawn(async move |preview, cx| {
+            let blocks = cx
+                .background_spawn(async move { markdown::parse(&text.text(), &options) })
+                .await;
+            // Fails only when the preview is gone.
+            let _ = preview.update(cx, |preview, cx| {
+                preview.reading = None;
+                preview.set_blocks(blocks, cx);
+            });
+        }));
+    }
+
+    /// `renderFileNotFoundDocument`
+    pub fn not_found(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let message = format!("{} cannot be found", name.to_string_lossy());
+        self.text = None;
+        self.reading = None;
+        let block = Block {
+            line: None,
+            ids: Vec::new(),
+            align: Align::Left,
+            kind: BlockKind::Text(vec![Inline::Text(message, Style::default())]),
+        };
+        self.set_blocks(vec![block], cx);
+    }
+
+    /// The settings changed.
+    pub fn set_options(
+        &mut self,
+        options: &MarkdownPreviewOptions,
+        editor: &EditorOptions,
+        cx: &mut Context<Self>,
+    ) {
+        let read = options.render != self.options.render;
+        self.options = options.clone();
+        self.code_font = editor.font.clone();
+        self.wrap_code = editor.word_wrap != WordWrap::Off;
+        self.scroll_beyond_last_line = editor.scroll_beyond_last_line;
+        self.fonts = None;
+        self.columns.borrow_mut().clear();
+        self.list.remeasure();
+        if read {
+            self.read_text(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn scroll_to_top(&mut self, cx: &mut Context<Self>) {
+        self.list.scroll_to(ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.0),
+        });
         cx.notify();
     }
 

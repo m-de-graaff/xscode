@@ -67,7 +67,7 @@ impl Shell {
     /// `workbench.action.editor.changeEncoding`: reopen or save, then the encoding. A file that
     /// was never saved can only be saved with one.
     pub fn change_encoding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.active_doc() else {
+        let Some(doc) = self.active_text_doc() else {
             return;
         };
         if doc.path.is_none() {
@@ -88,7 +88,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let path = self.active_doc().and_then(|doc| doc.path.clone());
+        let path = self.active_text_doc().and_then(|doc| doc.path.clone());
         let read = path.map(|path| self.backend.read(&path));
         self.start(window, cx, async move |shell, cx| {
             let guessed = match read {
@@ -115,7 +115,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(doc) = self.active_doc() else {
+        let Some(doc) = self.active_text_doc() else {
             return;
         };
         let current = doc.encoding().supported().map(|entry| entry.key);

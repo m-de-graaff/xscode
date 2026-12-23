@@ -435,6 +435,12 @@ impl Shell {
         if self.active_doc().is_some() {
             context.add("editorIsOpen");
         }
+        if let Some(doc) = self.active_doc() {
+            context.set("resourceLangId", doc.language_id);
+            if doc.preview.is_some() {
+                context.set("activeWebviewPanelId", "markdown.preview");
+            }
+        }
         if self.active_editor_is_pinned() {
             context.add("activeEditorIsPinned");
         }

@@ -949,6 +949,13 @@ const COMMANDS: &[(&str, Command)] = &[
         "workbench.action.toggleActivityBarVisibility",
         Command::Window(Shell::toggle_activity_bar),
     ),
+    // `previews.rs`.
+    ("markdown.showPreview", Command::Window(Shell::show_preview)),
+    (
+        "markdown.showPreviewToSide",
+        Command::Window(Shell::show_preview_to_side),
+    ),
+    ("markdown.showSource", Command::Window(Shell::show_source)),
     // `status_pickers.rs`.
     (
         "workbench.action.editor.changeEOL",

@@ -192,6 +192,11 @@ impl Shell {
             self.remove_from_group(from, id, window, cx);
         } else {
             if let Some(doc) = self.doc_mut(id) {
+                for pane in &mut doc.panes {
+                    if pane.group == from {
+                        pane.group = to;
+                    }
+                }
                 if doc.group == from {
                     doc.group = to;
                 } else if let Some(twin) = doc.twins.iter_mut().find(|twin| twin.group == from) {
@@ -212,6 +217,7 @@ impl Shell {
             };
             group.model.open(id, options);
         }
+        self.close_redundant_previews(id, window, cx);
     }
 
     /// A group with no tab left closes, with `workbench.editor.closeEmptyGroups`.

@@ -13,8 +13,11 @@ use super::grid::Direction;
 use super::part::{DocId, GroupId};
 use crate::context_menu::{MenuItem, entries};
 use crate::files::Document;
+use crate::icons;
 use crate::keymap;
+use crate::previews::is_markdown;
 use crate::shell::Shell;
+use crate::tab_bar::TitleAction;
 use crate::workspace::MenuOwner;
 
 /// `REVEAL_IN_OS_LABEL`
@@ -107,6 +110,10 @@ impl Shell {
             files.push(item(REVEAL_LABEL, "revealFileInOS"));
             files.push(item("Reveal in Explorer View", "revealInExplorer"));
         }
+        let mut open = Vec::new();
+        if doc.preview.is_none() && is_markdown(doc.language_id) {
+            open.push(item("Open Preview", "markdown.showPreview"));
+        }
         let mut preview = Vec::new();
         if self.settings.editors.enable_preview {
             preview.push(disabled(
@@ -123,9 +130,35 @@ impl Shell {
             Direction::Down => item("Split Down", "workbench.action.splitEditor"),
             _ => item("Split Right", "workbench.action.splitEditor"),
         }];
-        let entries = entries(vec![close, save, copy, files, preview, split]);
+        let entries = entries(vec![close, save, copy, open, files, preview, split]);
         self.editors.menu_editor = Some((group, Some(id)));
         self.show_context_menu(entries, position, MenuOwner::Editors, window, cx);
+    }
+
+    /// The actions of a group's active editor, beside its tabs.
+    pub(crate) fn title_actions(&self, group: GroupId) -> Vec<TitleAction> {
+        let doc = self
+            .editors
+            .group(group)
+            .and_then(|group| self.doc(*group.model.active()?));
+        let Some(doc) = doc else {
+            return Vec::new();
+        };
+        if doc.preview.is_some() {
+            return vec![TitleAction {
+                command: "markdown.showSource",
+                alt: None,
+                icon: icons::FILE_CODE,
+            }];
+        }
+        if doc.pane_in(group).is_none() && is_markdown(doc.language_id) {
+            return vec![TitleAction {
+                command: "markdown.showPreviewToSide",
+                alt: Some("markdown.showPreview"),
+                icon: icons::BOOK_OPEN,
+            }];
+        }
+        Vec::new()
     }
 
     /// A click on the More Actions of a group.

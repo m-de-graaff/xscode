@@ -79,6 +79,17 @@ pub struct TabInfo<'a> {
     /// Another program deleted the file: the name is struck through in `list.errorForeground`,
     /// VS Code's decoration of an orphaned file (`textFileService.ts`).
     pub deleted: bool,
+    /// The icon of a preview, in place of the file's.
+    pub icon: Option<&'static str>,
+}
+
+/// An action of the group's active editor, before Split Editor: `navigation` of
+/// `MenuId.EditorTitle`.
+pub struct TitleAction {
+    pub command: &'static str,
+    /// What a click with Alt runs.
+    pub alt: Option<&'static str>,
+    pub icon: &'static str,
 }
 
 impl TabInfo<'_> {
@@ -105,6 +116,7 @@ pub struct TabBar<'a> {
     pub tabs: Vec<TabInfo<'a>>,
     pub options: &'a EditorPartOptions,
     pub hover: TabHover,
+    pub actions: Vec<TitleAction>,
     pub scroll: &'a ScrollHandle,
     /// Where a dragged tab would go among these tabs.
     pub drop: Option<usize>,
@@ -221,6 +233,16 @@ pub fn tab_bar(
         .flex_row()
         .items_center()
         .gap(px(EDITOR_ACTIONS_GAP))
+        .children(bar.actions.into_iter().map(|title| {
+            let selector = format!("editor-action-{}-{group}", title.command);
+            action(title.command, selector, title.icon).on_click(cx.listener(
+                move |shell, event: &gpui::ClickEvent, window, cx| {
+                    let alt = title.alt.filter(|_| event.modifiers().alt);
+                    shell.focus_group(group, window, cx);
+                    shell.run(alt.unwrap_or(title.command), window, cx);
+                },
+            ))
+        }))
         .child(
             action(
                 "editor-actions-split",
@@ -297,8 +319,15 @@ fn tab(
     let icon = options
         .show_icons
         .then(|| {
+            if let Some(icon) = tab.icon {
+                let icon = svg()
+                    .data(icon.as_bytes())
+                    .size(px(ACTION_ICON))
+                    .text_color(rgba(fg));
+                return Some(icon.into_any_element());
+            }
             let item = file_icons::describe(tab.path, ItemKind::File, false, Some(tab.language_id));
-            file_icons::icon(&item, window, cx)
+            file_icons::icon(&item, window, cx).map(IntoElement::into_any_element)
         })
         .flatten()
         .map(|icon| {

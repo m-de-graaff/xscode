@@ -340,7 +340,10 @@ impl Shell {
                 (MenuOwner::Explorer, MenuEvent::Picked(command)) => {
                     window.focus(&explorer.focus_handle(cx), cx);
                     let ran = explorer.update(cx, |explorer, cx| explorer.run(command, window, cx));
-                    if !ran {
+                    if *command == "markdown.showPreview" {
+                        let paths = explorer.read(cx).target_paths();
+                        shell.preview_files(paths, window, cx);
+                    } else if !ran {
                         shell.run(command, window, cx);
                     }
                 }

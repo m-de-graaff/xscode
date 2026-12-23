@@ -47,7 +47,7 @@ pub fn language_items(current: &str, empty: bool) -> (Vec<QuickItem>, Vec<Option
 impl Shell {
     /// `workbench.action.editor.changeLanguageMode`.
     pub fn change_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.active_doc() else {
+        let Some(doc) = self.active_text_doc() else {
             return;
         };
         let empty = doc.view.read(cx).editor.buffer().len_bytes() == 0;
