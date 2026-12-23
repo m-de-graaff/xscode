@@ -1,11 +1,12 @@
 //! Previews in tabs, through the window as the user works it.
 
 use std::fs;
+use std::time::Duration;
 
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::editors::tests::{Setup, active, open as open_file, setup, start, tabs};
+use crate::editors::tests::{Setup, active, open as open_file, setup, start, tabs, user_settings};
 
 /// The project of the editors' tests with two Markdown files.
 fn markdown_setup() -> Setup {
@@ -232,4 +233,164 @@ fn the_menu_of_a_markdown_tab_opens_its_preview(cx: &mut TestAppContext) {
         tabs(&shell, cx),
         ["README.md", "a.txt", "Preview README.md"]
     );
+}
+
+/// A Markdown file of a hundred paragraphs, `p0` on line 0, `p1` on line 2 and so on.
+fn long(setup: &Setup) {
+    let text: String = (0..100).map(|n| format!("p{n}\n\n")).collect();
+    fs::write(setup.path("long.md"), text).unwrap();
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() <= 1.0
+}
+
+fn top(cx: &mut VisualTestContext, name: &'static str) -> f32 {
+    cx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("no element {name}"))
+        .top()
+        .as_f32()
+}
+
+/// The view of the first group.
+fn first_view(shell: &Entity<Shell>, cx: &VisualTestContext) -> Entity<EditorView> {
+    shell.read_with(cx, |shell, _| {
+        let group = shell.group_ids()[0];
+        shell.group_view(group).unwrap()
+    })
+}
+
+fn visible_line(shell: &Entity<Shell>, cx: &VisualTestContext) -> f64 {
+    first_view(shell, cx).read_with(cx, |view, _| view.visible_line().unwrap())
+}
+
+fn scroll_text(shell: &Entity<Shell>, line: f64, cx: &mut VisualTestContext) {
+    first_view(shell, cx).update(cx, |view, cx| view.show_line_at_top(line, cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_preview_shows_an_edit_a_moment_later(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    cx.simulate_keystrokes("ctrl-k v");
+    cx.run_until_parked();
+    run(&shell, cx, "workbench.action.focusFirstEditorGroup");
+    cx.simulate_keystrokes("ctrl-end");
+    cx.simulate_input("more");
+    cx.run_until_parked();
+    assert!(!shows(cx, "markdown-text-more"));
+    // From the first edit on, not from the last.
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.simulate_input("!");
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert!(shows(cx, "markdown-text-text more!"));
+}
+
+#[gpui::test]
+fn the_text_and_its_preview_scroll_together(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    long(&setup);
+    let (shell, cx) = start(cx, &setup, &["long.md"]);
+    scroll_text(&shell, 60.0, cx);
+    // It opens where the text is.
+    cx.simulate_keystrokes("ctrl-k v");
+    cx.run_until_parked();
+    let page = top(cx, "markdown-preview");
+    assert!(near(top(cx, "markdown-text-p30"), page));
+    // The text scrolls the preview.
+    scroll_text(&shell, 100.0, cx);
+    assert!(near(top(cx, "markdown-text-p50"), page));
+    // The preview scrolls the text, which does not scroll the preview back.
+    cx.simulate_keystrokes("pagedown");
+    cx.run_until_parked();
+    let line = visible_line(&shell, cx);
+    assert!((110.0..140.0).contains(&line), "{line}");
+    let before = top(cx, "markdown-text-p70");
+    first_view(&shell, cx).update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(top(cx, "markdown-text-p70"), before);
+}
+
+#[gpui::test]
+fn a_double_click_goes_to_the_line_in_the_text(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    user_settings(
+        &setup,
+        r#"{ "markdown.preview.doubleClickToSwitchToEditor": true }"#,
+    );
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    cx.simulate_keystrokes("ctrl-k v");
+    cx.run_until_parked();
+    let double_click = |cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds("markdown-text-text").unwrap().center();
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            click_count: 2,
+            button: MouseButton::Left,
+            ..gpui::MouseDownEvent::default()
+        });
+        cx.run_until_parked();
+    };
+    let cursor = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            assert_eq!(shell.active_doc().unwrap().name(), "README.md");
+            let view = shell.active_view().unwrap();
+            view.read(cx).editor.selections()[0].head
+        })
+    };
+    double_click(cx);
+    assert_eq!(cursor(cx), Position::new(3, 1));
+    // The same when the file was closed.
+    run(&shell, cx, "workbench.action.closeActiveEditor");
+    double_click(cx);
+    assert_eq!(cursor(cx), Position::new(3, 1));
+}
+
+#[gpui::test]
+fn the_cursor_marks_its_block_in_the_preview(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    user_settings(
+        &setup,
+        r#"{ "markdown.preview.markEditorSelection": true }"#,
+    );
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    cx.simulate_keystrokes("ctrl-k v");
+    cx.run_until_parked();
+    assert!(shows(cx, "markdown-active-0"));
+    run(&shell, cx, "workbench.action.focusFirstEditorGroup");
+    cx.simulate_keystrokes("down down");
+    cx.run_until_parked();
+    assert!(shows(cx, "markdown-active-2"));
+    assert!(!shows(cx, "markdown-active-0"));
+}
+
+#[gpui::test]
+fn a_preview_follows_a_file_that_is_renamed(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    cx.simulate_keystrokes("ctrl-k v");
+    cx.run_until_parked();
+    let (from, to) = (setup.path("README.md"), setup.path("NEW.md"));
+    fs::rename(&from, &to).unwrap();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.file_moved(&from, &to, window, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(groups(&shell, cx), [vec!["NEW.md"], vec!["Preview NEW.md"]]);
+    // Not open, and changed by another program.
+    run(&shell, cx, "workbench.action.focusFirstEditorGroup");
+    run(&shell, cx, "workbench.action.closeActiveEditor");
+    fs::write(&to, "changed\n").unwrap();
+    let change = FileChange {
+        path: to,
+        kind: backend::ChangeKind::Updated,
+    };
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.files_changed(&[change], window, cx));
+    });
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    assert!(shows(cx, "markdown-text-changed"));
 }

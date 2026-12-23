@@ -1,6 +1,6 @@
 use gpui::{
-    Bounds, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
-    point, px, size,
+    Bounds, Entity, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 
 use super::*;
@@ -352,4 +352,183 @@ fn the_button_in_a_code_block_copies_it(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_secs(2));
     cx.run_until_parked();
     assert!(!shows(cx));
+}
+
+/// Sixty paragraphs, two lines each: `p0` on line 0, `p1` on line 2, and so on.
+fn paragraphs(count: usize) -> String {
+    (0..count).map(|n| format!("p{n}\n\n")).collect()
+}
+
+/// With the settings that are off at first.
+fn show_with_all<'a>(
+    text: &str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<MarkdownPreview>, &'a mut VisualTestContext) {
+    let options = MarkdownPreviewOptions {
+        mark_editor_selection: true,
+        double_click_to_switch_to_editor: true,
+        ..MarkdownPreviewOptions::default()
+    };
+    show_with(text, options, cx)
+}
+
+/// The events of a preview, as they come.
+fn events(
+    preview: &Entity<MarkdownPreview>,
+    cx: &mut VisualTestContext,
+) -> Rc<RefCell<Vec<PreviewEvent>>> {
+    let events: Rc<RefCell<Vec<PreviewEvent>>> = Rc::default();
+    let heard = events.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(preview, move |_, event: &PreviewEvent, _| {
+            heard.borrow_mut().push(event.clone());
+        })
+        .detach();
+    });
+    events
+}
+
+fn reveal(preview: &Entity<MarkdownPreview>, line: f64, cx: &mut VisualTestContext) {
+    preview.update(cx, |preview, cx| preview.reveal_line(line, cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_line_of_the_text_shows_at_the_top(cx: &mut TestAppContext) {
+    let (preview, cx) = show(&paragraphs(60), cx);
+    reveal(&preview, 40.0, cx);
+    assert!(near(top(cx, "markdown-text-p20"), 0.0));
+    // Between two parts: at that part of the space between them.
+    reveal(&preview, 41.0, cx);
+    assert!(near(top(cx, "markdown-text-p21"), 8.0));
+    // The way back is the same line.
+    let line = preview.read_with(cx, |preview, _| preview.top_line().unwrap());
+    assert!((40.0..42.0).contains(&line), "{line}");
+    // At the top is the space above the text too.
+    reveal(&preview, 0.0, cx);
+    assert!(near(top(cx, "markdown-text-p0"), 14.0));
+
+    // `markdown.preview.scrollPreviewWithEditor`
+    let options = MarkdownPreviewOptions {
+        scroll_preview_with_editor: false,
+        ..MarkdownPreviewOptions::default()
+    };
+    preview.update(cx, |preview, cx| {
+        preview.set_options(&options, &EditorOptions::default(), cx);
+    });
+    reveal(&preview, 40.0, cx);
+    assert!(near(top(cx, "markdown-text-p0"), 14.0));
+}
+
+#[gpui::test]
+fn a_line_in_a_block_that_was_not_drawn_yet_shows_exactly(cx: &mut TestAppContext) {
+    let code: String = (0..40).map(|n| format!("c{n}\n")).collect();
+    // The fence is on line 80, and the last line of its text on line 120.
+    let text = format!(
+        "{}```\n{code}```\n\n> one\n>\n> two\n\nend\n\n{}",
+        paragraphs(40),
+        paragraphs(40)
+    );
+    let (preview, cx) = show(&text, cx);
+    reveal(&preview, 100.0, cx);
+    let block = bounds(cx, "markdown-code");
+    let height = block.size.height.as_f32() - 32.0;
+    assert!(
+        near(block.top().as_f32() + 16.0, -height / 2.0),
+        "{block:?}"
+    );
+    // The second paragraph of the quote, on line 125.
+    reveal(&preview, 0.0, cx);
+    reveal(&preview, 125.0, cx);
+    assert!(near(top(cx, "markdown-text-two"), 0.0));
+}
+
+#[gpui::test]
+fn only_the_user_scrolls_the_text(cx: &mut TestAppContext) {
+    let (preview, cx) = show(&paragraphs(60), cx);
+    let events = events(&preview, cx);
+    reveal(&preview, 20.0, cx);
+    assert_eq!(*events.borrow(), []);
+    // One paragraph and its space is 38.4 px: two lines.
+    cx.simulate_event(ScrollEvent {
+        position: point(px(400.0), px(300.0)),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-38.4))),
+        ..ScrollEvent::default()
+    });
+    cx.run_until_parked();
+    let line = match events.borrow().as_slice() {
+        [PreviewEvent::Scrolled(line)] => *line,
+        events => panic!("{events:?}"),
+    };
+    assert!((21.9..22.2).contains(&line), "{line}");
+    let focus = preview.read_with(cx, |preview, _| preview.focus.clone());
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_keystrokes("home");
+    cx.run_until_parked();
+    assert_eq!(events.borrow().last(), Some(&PreviewEvent::Scrolled(0.0)));
+}
+
+#[gpui::test]
+fn a_double_click_tells_the_line_unless_it_is_on_a_link(cx: &mut TestAppContext) {
+    let (preview, cx) = show_with_all("one\n\ntwo\n\n[three](x)\n\nfour\n", cx);
+    let events = events(&preview, cx);
+    let double_click = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            click_count: 2,
+            button: MouseButton::Left,
+            ..gpui::MouseDownEvent::default()
+        });
+        cx.run_until_parked();
+    };
+    let two = bounds(cx, "markdown-text-two").center();
+    double_click(cx, two);
+    assert_eq!(*events.borrow(), [PreviewEvent::DoubleClicked(2)]);
+    let link = bounds(cx, "markdown-text-three");
+    double_click(cx, point(link.left() + px(4.0), link.center().y));
+    assert_eq!(events.borrow().len(), 1);
+}
+
+#[gpui::test]
+fn the_block_with_the_cursor_has_a_bar(cx: &mut TestAppContext) {
+    let (preview, cx) = show_with_all("one\n\n- a\n- b\n\n| t |\n|---|\n| c |\n", cx);
+    let select = |line: usize, cx: &mut VisualTestContext| {
+        preview.update(cx, |preview, cx| preview.select_line(Some(line), cx));
+        cx.run_until_parked();
+    };
+    select(0, cx);
+    let bar = bounds(cx, "markdown-active-0");
+    let text = bounds(cx, "markdown-text-one");
+    assert_eq!(bar.left(), text.left() - px(12.0));
+    assert_eq!(bar.size, size(px(3.0), text.size.height));
+    // An empty line belongs to the block before it. An item's bar is left of its bullet.
+    select(3, cx);
+    assert!(cx.debug_bounds("markdown-active-0").is_none());
+    let bar = bounds(cx, "markdown-active-3");
+    assert_eq!(bar.left(), bounds(cx, "markdown-text-b").left() - px(30.0));
+    // A row of a table has none.
+    select(7, cx);
+    assert!(cx.debug_bounds("markdown-active-3").is_none());
+    assert!(cx.debug_bounds("markdown-active-7").is_none());
+}
+
+#[gpui::test]
+fn an_edit_leaves_what_is_on_the_screen_where_it_is(cx: &mut TestAppContext) {
+    let (preview, cx) = show(&paragraphs(60), cx);
+    reveal(&preview, 40.0, cx);
+    let before = top(cx, "markdown-text-p22");
+    // Three paragraphs more at the top of the document.
+    let text = format!("a\n\nb\n\nc\n\n{}", paragraphs(60));
+    let blocks = markdown::parse(&text, &markdown::Options::default());
+    preview.update(cx, |preview, cx| preview.set_blocks(blocks, cx));
+    cx.run_until_parked();
+    assert_eq!(top(cx, "markdown-text-p22"), before);
+    // The whole page is as high as if it were new.
+    let max = |preview: &Entity<MarkdownPreview>, cx: &mut VisualTestContext| {
+        preview.read_with(cx, |preview, _| preview.list.max_offset_for_scrollbar().y)
+    };
+    let changed = max(&preview, cx);
+    let (fresh, cx) = show(&text, cx);
+    assert_eq!(changed, max(&fresh, cx));
 }

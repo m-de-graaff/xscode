@@ -7,6 +7,7 @@ mod front_matter;
 mod html;
 mod lines;
 mod render;
+mod same;
 mod slug;
 
 pub use html::{
