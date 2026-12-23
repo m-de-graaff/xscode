@@ -27,6 +27,7 @@ mod goto_line;
 mod icons;
 mod keymap;
 mod layout;
+mod links;
 mod markdown_preview;
 mod notifications;
 mod open_recent;

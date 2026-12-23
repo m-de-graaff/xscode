@@ -513,3 +513,102 @@ fn the_text_takes_the_line_of_the_preview_only_once(cx: &mut TestAppContext) {
     assert!(lines[0].is_some());
     assert_eq!(lines[1], None);
 }
+
+/// Clicks a link of the preview. The links of these tests are in centered text, where each word
+/// is an element.
+fn follow(cx: &mut VisualTestContext, href: &str) {
+    let name = format!("markdown-link-{href}");
+    click(cx, Box::leak(name.into_boxed_str()));
+}
+
+fn linked_setup(json: &str) -> Setup {
+    let setup = markdown_setup();
+    let fill = "x\n\n".repeat(60);
+    let links = "<p align=center><a href=\"#usage\">u</a> <a href=\"other.md#end\">o</a> \
+                 <a href=\"b.txt#L1,2-L1,3\">b</a> <a href=\"src\">s</a> <a href=\"other\">m</a> \
+                 <a href=\"https://example.com/a\">w</a></p>";
+    fs::write(
+        setup.path("README.md"),
+        format!("{links}\n\n{fill}# Usage\n\n{fill}"),
+    )
+    .unwrap();
+    fs::write(
+        setup.path("other.md"),
+        format!("# Other\n\n{fill}## End\n\n{fill}"),
+    )
+    .unwrap();
+    user_settings(&setup, json);
+    setup
+}
+
+#[gpui::test]
+fn a_link_in_the_page_scrolls_the_preview_and_the_text(cx: &mut TestAppContext) {
+    let setup = linked_setup("{}");
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    cx.simulate_keystrokes("ctrl-k v");
+    cx.run_until_parked();
+    follow(cx, "#usage");
+    let page = top(cx, "markdown-preview");
+    assert!(near(top(cx, "markdown-text-Usage"), page));
+    assert_eq!(visible_line(&shell, cx), 122.0);
+}
+
+#[gpui::test]
+fn a_link_to_a_markdown_file_shows_it_in_the_preview(cx: &mut TestAppContext) {
+    let setup = linked_setup("{}");
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    cx.simulate_keystrokes("ctrl-k v");
+    cx.run_until_parked();
+    follow(cx, "other.md#end");
+    assert_eq!(groups(&shell, cx), [["README.md"], ["Preview other.md"]]);
+    let page = top(cx, "markdown-preview");
+    assert!(near(top(cx, "markdown-text-End"), page));
+
+    // From a file shown as its preview: a tab that is shown so too. The link needs no `.md`.
+    run(&shell, cx, "workbench.action.closeGroup");
+    run(&shell, cx, "markdown.togglePreview");
+    follow(cx, "other");
+    assert_eq!(active(&shell, cx).as_deref(), Some("other.md"));
+    assert!(shows(cx, "markdown-text-Other"));
+    assert!(shell.read_with(cx, |shell, _| shell.active_pane().is_some()));
+}
+
+#[gpui::test]
+fn a_link_to_another_file_opens_it_at_its_place(cx: &mut TestAppContext) {
+    let setup = linked_setup("{}");
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    run(&shell, cx, "markdown.showPreview");
+    follow(cx, "b.txt#L1,2-L1,3");
+    assert_eq!(active(&shell, cx).as_deref(), Some("b.txt"));
+    let selection = shell.read_with(cx, |shell, cx| {
+        shell.active_view().unwrap().read(cx).editor.selections()[0]
+    });
+    let (start, end) = (Position::new(1, 2), Position::new(1, 3));
+    assert_eq!(selection, Selection::new(start, end));
+
+    run(&shell, cx, "workbench.action.openEditorAtIndex2");
+    follow(cx, "https://example.com/a");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/a"));
+    follow(cx, "src");
+    let selected = shell.read_with(cx, |shell, cx| shell.explorer.read(cx).target_paths());
+    assert_eq!(selected, [setup.path("src")]);
+}
+
+#[gpui::test]
+fn links_can_open_in_the_editor_and_at_the_side(cx: &mut TestAppContext) {
+    let setup = linked_setup(
+        r#"{ "markdown.preview.openMarkdownLinks": "inEditor", "markdown.links.openLocation": "beside" }"#,
+    );
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    run(&shell, cx, "markdown.showPreview");
+    follow(cx, "other.md#end");
+    assert_eq!(
+        groups(&shell, cx),
+        [vec!["README.md", "Preview other.md"], vec!["other.md"]]
+    );
+    let line = shell.read_with(cx, |shell, cx| {
+        let view = shell.active_view().unwrap();
+        view.read(cx).editor.selections()[0].head.line
+    });
+    assert_eq!(line, 123);
+}
