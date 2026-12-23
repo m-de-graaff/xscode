@@ -4,6 +4,7 @@
 //! own calls.
 
 mod local;
+pub mod protocol;
 mod watch;
 
 use std::path::{Path, PathBuf};
