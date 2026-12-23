@@ -548,6 +548,7 @@ mod tests {
         editor.serializable.then(|| EditorState {
             resource: Resource::Untitled(editor.id.clone()),
             view: None,
+            pane: None,
         })
     }
 

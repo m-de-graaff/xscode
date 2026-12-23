@@ -6,7 +6,9 @@ use std::time::Duration;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::editors::tests::{Setup, active, open as open_file, setup, start, tabs, user_settings};
+use crate::editors::tests::{
+    Setup, active, close_window, open as open_file, setup, start, start_again, tabs, user_settings,
+};
 use crate::image_viewer::tests::bitmap;
 
 /// The project of the editors' tests with two Markdown files.
@@ -643,4 +645,71 @@ fn the_menu_of_an_image_copies_and_opens_it(cx: &mut TestAppContext) {
     click(cx, "menu-item-_markdown.openImage");
     assert_eq!(active(&shell, cx).as_deref(), Some("a.bmp"));
     assert!(shows(cx, "image-viewer-image"));
+}
+
+/// VS Code's `deserializeWebviewPanel`, and the custom editor of the workbench.
+#[gpui::test]
+fn previews_come_back_when_the_folder_opens_again(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    long(&setup);
+    {
+        let (shell, cx) = start(cx, &setup, &["README.md", "long.md"]);
+        run(&shell, cx, "markdown.showLockedPreviewToSide");
+        cx.simulate_keystrokes("pagedown");
+        cx.run_until_parked();
+        run(&shell, cx, "workbench.action.focusFirstEditorGroup");
+        run(&shell, cx, "markdown.showPreviewToSide");
+        run(&shell, cx, "workbench.action.focusFirstEditorGroup");
+        open_file(&shell, cx, &setup.path("README.md"));
+        run(&shell, cx, "markdown.reopenAsPreview");
+        let expected = [
+            vec!["README.md", "long.md"],
+            vec!["[Preview] long.md", "Preview README.md"],
+        ];
+        assert_eq!(groups(&shell, cx), expected);
+        close_window(&shell, cx);
+    }
+    let (shell, cx) = start_again(cx, &setup);
+    let expected = [
+        vec!["README.md", "long.md"],
+        vec!["[Preview] long.md", "Preview README.md"],
+    ];
+    assert_eq!(groups(&shell, cx), expected);
+    // The file in its own tab, and the one that follows.
+    let shown = shell.read_with(cx, |shell, _| {
+        let ids = shell.group_ids();
+        let shown = ids.iter().map(|group| shell.group_pane(*group).is_some());
+        shown.collect::<Vec<_>>()
+    });
+    assert_eq!(shown, [true, true]);
+    assert!(shows(cx, "markdown-h1"));
+    // The locked one is where it was scrolled to.
+    run(&shell, cx, "workbench.action.focusSecondEditorGroup");
+    run(&shell, cx, "workbench.action.openEditorAtIndex1");
+    assert_eq!(active(&shell, cx).as_deref(), Some("[Preview] long.md"));
+    let line = cx.update(|_, cx| {
+        let pane = shell.read(cx).active_pane().unwrap().clone();
+        pane.markdown().unwrap().read(cx).line()
+    });
+    assert!(line.is_some_and(|line| line > 5.0), "{line:?}");
+    // It still follows its file, which is open.
+    run(&shell, cx, "workbench.action.focusFirstEditorGroup");
+    run(&shell, cx, "markdown.reopenAsSource");
+    cx.simulate_input("# New\n\n");
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    run(&shell, cx, "workbench.action.focusSecondEditorGroup");
+    run(&shell, cx, "workbench.action.openEditorAtIndex2");
+    assert!(shows(cx, "markdown-text-New"));
+}
+
+#[gpui::test]
+fn a_closed_file_opens_again_as_its_preview(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    run(&shell, cx, "markdown.reopenAsPreview");
+    run(&shell, cx, "workbench.action.closeActiveEditor");
+    run(&shell, cx, "workbench.action.reopenClosedEditor");
+    assert_eq!(tabs(&shell, cx), ["README.md"]);
+    assert!(shows(cx, "markdown-h1"));
 }

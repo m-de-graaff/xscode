@@ -214,6 +214,7 @@ mod tests {
         EditorState {
             resource: Resource::File(PathBuf::from(path)),
             view: None,
+            pane: None,
         }
     }
 
@@ -228,6 +229,7 @@ mod tests {
                 EditorState {
                     resource: Resource::Untitled("Untitled-1".into()),
                     view: None,
+                    pane: None,
                 },
             ],
             mru: vec![1, 0, 2],
@@ -244,6 +246,7 @@ mod tests {
                     scroll_left: 0.0,
                     folded: vec![10],
                 }),
+                pane: None,
             }],
             mru: vec![0],
             preview: None,
@@ -363,5 +366,36 @@ mod tests {
         assert_eq!(group.editors, [file("/p/a.rs")]);
         assert_eq!(group.mru, [0]);
         assert_eq!(group.preview, Some(0));
+    }
+
+    #[test]
+    fn what_shows_in_place_of_the_text_is_kept() {
+        let with = |pane| EditorState {
+            pane: Some(pane),
+            ..file("/p/a.md")
+        };
+        let locked = with(PaneState::Markdown {
+            line: Some(3.5),
+            tab: Some(PreviewTabState {
+                locked: true,
+                source_group: 2,
+            }),
+        });
+        let image = with(PaneState::Image {
+            scale: None,
+            left: 1.0,
+            top: 2.0,
+        });
+        for state in [&locked, &image] {
+            let json = serde_json::to_string(state).unwrap();
+            assert_eq!(serde_json::from_str::<EditorState>(&json).unwrap(), *state);
+        }
+        assert!(locked.preview_tab().is_some_and(|tab| tab.locked));
+        assert_eq!(image.preview_tab(), None);
+        // As it was kept before there were previews.
+        let before = r#"{ "resource": "file:///p/a.md", "view": null }"#;
+        let before: EditorState = serde_json::from_str(before).unwrap();
+        assert_eq!(before.pane, None);
+        assert!(!serde_json::to_string(&before).unwrap().contains("pane"));
     }
 }

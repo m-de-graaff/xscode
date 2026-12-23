@@ -5,7 +5,9 @@ use std::fs;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point};
 
 use super::*;
-use crate::editors::tests::{Setup, active, open, setup, start, tabs, text};
+use crate::editors::tests::{
+    Setup, active, close_window, open, setup, start, start_again, tabs, text,
+};
 use crate::shell::Shell;
 
 /// A bitmap of this size, all in one color.
@@ -545,4 +547,61 @@ fn a_drawing_shows_as_an_image_and_as_its_text(cx: &mut TestAppContext) {
     click(cx, "editor-action-imagePreview.reopenAsText-0");
     assert_eq!(text(&shell, cx), svg);
     assert!(cx.debug_bounds("image-viewer").is_none());
+}
+
+#[gpui::test]
+fn images_come_back_when_the_folder_opens_again(cx: &mut TestAppContext) {
+    let setup = image_setup();
+    fs::write(
+        setup.path("a.svg"),
+        "<svg xmlns='http://www.w3.org/2000/svg' width='30' height='20'/>",
+    )
+    .unwrap();
+    {
+        let (shell, cx) = start(
+            cx,
+            &setup,
+            &["a.svg", "broken.png", "wide.bmp", "small.bmp"],
+        );
+        run(&shell, cx, "workbench.action.openEditorAtIndex1");
+        run(&shell, cx, "imagePreview.reopenAsPreview");
+        // This one opens as its text.
+        run(&shell, cx, "workbench.action.openEditorAtIndex2");
+        click(cx, "image-viewer-open-text");
+        run(&shell, cx, "workbench.action.openEditorAtIndex3");
+        run(&shell, cx, "workbench.action.splitEditor");
+        viewer(&shell, cx).update(cx, |viewer, cx| {
+            viewer.set_scale(Scale::By(3.0), cx);
+            viewer.scroll_to(30.0, 40.0, cx);
+        });
+        close_window(&shell, cx);
+    }
+    fs::remove_file(setup.path("small.bmp")).unwrap();
+    let (shell, cx) = start_again(cx, &setup);
+    assert_eq!(tabs(&shell, cx), ["wide.bmp"]);
+    assert_eq!(scale(&shell, cx), Scale::By(3.0));
+    assert_eq!(scroll(&shell, cx), (30.0, 40.0));
+    run(&shell, cx, "workbench.action.focusFirstEditorGroup");
+    assert_eq!(tabs(&shell, cx), ["a.svg", "broken.png", "wide.bmp"]);
+    assert_eq!(scale(&shell, cx), Scale::Fit);
+    run(&shell, cx, "workbench.action.openEditorAtIndex1");
+    let drawing = viewer(&shell, cx);
+    let size = drawing.read_with(cx, |viewer, _| {
+        let picture = viewer.picture().unwrap();
+        (picture.width, picture.height)
+    });
+    assert_eq!(size, (30.0, 20.0));
+    run(&shell, cx, "workbench.action.openEditorAtIndex2");
+    assert_eq!(text(&shell, cx), "not an image");
+}
+
+#[gpui::test]
+fn a_closed_image_opens_again_at_its_scale(cx: &mut TestAppContext) {
+    let setup = image_setup();
+    let (shell, cx) = start(cx, &setup, &["small.bmp"]);
+    run(&shell, cx, "imagePreview.zoomIn");
+    run(&shell, cx, "workbench.action.closeActiveEditor");
+    run(&shell, cx, "workbench.action.reopenClosedEditor");
+    assert_eq!(scale(&shell, cx), Scale::By(1.5));
+    assert_eq!(image_size(cx), (60.0, 30.0));
 }
