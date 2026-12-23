@@ -6,6 +6,8 @@ mod front_matter;
 mod render;
 mod slug;
 
+pub use render::render;
+pub use slug::{SlugBuilder, slug};
 
 /// `markdown.preview.frontMatter`: how the YAML at the start of a file shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

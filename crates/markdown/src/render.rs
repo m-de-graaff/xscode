@@ -1,3 +1,429 @@
+//! Markdown as HTML: `MarkdownItEngine.render` of VS Code 1.150.0's
+//! `extensions/markdown-language-features/src/markdownEngine.ts` (MIT, Copyright (c) Microsoft
+//! Corporation), with `pulldown-cmark` in place of `markdown-it`. Every block has the line it
+//! starts on (`pluginSourceMap`), every heading an id, and raw HTML goes through as it is.
+
+use linkify::{LinkFinder, LinkKind};
+use pulldown_cmark::{
+    Alignment, CodeBlockKind, Event, LinkType, Options as Extensions, Parser, Tag, TagEnd,
+    TextMergeWithOffset,
+};
+
+use crate::slug::SlugBuilder;
+use crate::{FrontMatter, Options, front_matter};
+
+/// `escapeHtml`
+pub(crate) fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The HTML of a Markdown document.
+pub fn render(text: &str, options: &Options) -> String {
+    let mut out = String::with_capacity(text.len() * 3 / 2);
+    let start = match front_matter::split(text) {
+        Some((content, end)) => {
+            match options.front_matter {
+                FrontMatter::Hide => {}
+                FrontMatter::CodeBlock => out.push_str(&format!(
+                    "<pre class=\"frontmatter hljs\"><code class=\"language-yaml\">{}</code></pre>\n",
+                    escape(content)
+                )),
+                FrontMatter::Table => out.push_str(&front_matter::table(content)),
+            }
+            end
+        }
+        None => 0,
+    };
+    let mut extensions = Extensions::ENABLE_TABLES | Extensions::ENABLE_STRIKETHROUGH;
+    if options.typographer {
+        extensions |= Extensions::ENABLE_SMART_PUNCTUATION;
+    }
+    let body = &text[start..];
+    let mut writer = Writer {
+        body,
+        start,
+        options,
+        // The line starts, for the line of an offset.
+        lines: std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+            .collect(),
+        slugs: SlugBuilder::default(),
+        heading: None,
+        links: 0,
+        images: Vec::new(),
+        aligns: Vec::new(),
+        column: 0,
+        in_head: false,
+        code: false,
+        strikes: Vec::new(),
+        out,
+    };
+    let events = Parser::new_ext(body, extensions).into_offset_iter();
+    for (event, range) in TextMergeWithOffset::new(events) {
+        writer.event(event, range);
+    }
+    writer.out
+}
+
+struct Writer<'a> {
+    body: &'a str,
+    start: usize,
+    options: &'a Options,
+    lines: Vec<usize>,
+    slugs: SlugBuilder,
+    /// A heading being written: where it starts in the output, its line, and its plain text.
+    heading: Option<(usize, usize, String)>,
+    /// How many links the text is in, Markdown's and HTML's.
+    links: usize,
+    /// The images being written, whose text is their `alt`: `src`, title and `alt`.
+    images: Vec<(String, String, String)>,
+    aligns: Vec<Alignment>,
+    column: usize,
+    in_head: bool,
+    /// In a code block.
+    code: bool,
+    /// The strikethroughs the text is in: whether each has two tildes.
+    strikes: Vec<bool>,
+    out: String,
+}
+
+impl Writer<'_> {
+    fn line(&self, at: usize) -> usize {
+        let at = self.start + at;
+        self.lines.partition_point(|start| *start <= at) - 1
+    }
+
+    /// The attributes `pluginSourceMap` gives a block.
+    fn source(&self, at: usize) -> String {
+        let line = self.line(at);
+        format!(" data-line=\"{line}\" class=\"code-line\" dir=\"auto\"")
+    }
+
+    fn open(&mut self, tag: &str, at: usize) {
+        let source = self.source(at);
+        self.out.push_str(&format!("<{tag}{source}>"));
+    }
+
+    fn event(&mut self, event: Event, range: std::ops::Range<usize>) {
+        let at = range.start;
+        // The text of an image is its `alt`.
+        if let Some((_, _, alt)) = self.images.last_mut() {
+            match &event {
+                Event::Text(text) | Event::Code(text) => {
+                    alt.push_str(text);
+                    if let Some((_, _, plain)) = &mut self.heading {
+                        plain.push_str(text);
+                    }
+                    return;
+                }
+                Event::SoftBreak | Event::HardBreak => {
+                    alt.push('\n');
+                    return;
+                }
+                Event::Start(Tag::Image { .. }) | Event::End(TagEnd::Image) => {}
+                _ => return,
+            }
+        }
+        match event {
+            Event::Start(tag) => self.start_tag(tag, at),
+            Event::End(tag) => self.end_tag(tag),
+            Event::Text(text) => self.write_text(&text),
+            Event::Code(text) => {
+                if let Some((_, _, plain)) = &mut self.heading {
+                    plain.push_str(&text);
+                }
+                self.out
+                    .push_str(&format!("<code>{}</code>", escape(&text)));
+            }
+            Event::Html(html) => self.out.push_str(&html),
+            Event::InlineHtml(html) => {
+                let lower = html.to_ascii_lowercase();
+                if lower.starts_with("<a ") || lower == "<a>" {
+                    self.links += 1;
+                } else if lower.starts_with("</a") {
+                    self.links = self.links.saturating_sub(1);
+                }
+                self.out.push_str(&html);
+            }
+            Event::SoftBreak if self.options.breaks => self.out.push_str("<br>\n"),
+            Event::SoftBreak => self.out.push('\n'),
+            Event::HardBreak => self.out.push_str("<br>\n"),
+            Event::Rule => {
+                self.open("hr", at);
+                self.out.push('\n');
+            }
+            // Not turned on: GitHub's, which VS Code's preview does not have either.
+            Event::InlineMath(_)
+            | Event::DisplayMath(_)
+            | Event::FootnoteReference(_)
+            | Event::TaskListMarker(_) => {}
+        }
+    }
+
+    fn start_tag(&mut self, tag: Tag, at: usize) {
+        match tag {
+            Tag::Paragraph => self.open("p", at),
+            Tag::Heading { .. } => {
+                self.heading = Some((self.out.len(), self.line(at), String::new()));
+            }
+            Tag::BlockQuote(_) => {
+                self.open("blockquote", at);
+                self.out.push('\n');
+            }
+            Tag::CodeBlock(kind) => {
+                let language = match &kind {
+                    CodeBlockKind::Fenced(info) => info.split_whitespace().next().unwrap_or(""),
+                    CodeBlockKind::Indented => "",
+                };
+                let class = if language.is_empty() {
+                    "code-line".to_owned()
+                } else {
+                    format!("code-line language-{}", escape(language))
+                };
+                let line = self.line(at);
+                self.code = true;
+                self.out.push_str(&format!(
+                    "<pre><code data-line=\"{line}\" class=\"{class}\" dir=\"auto\">"
+                ));
+            }
+            // A marker for its line, as VS Code's `html_block` renderer.
+            Tag::HtmlBlock => {
+                let source = self.source(at);
+                self.out.push_str(&format!("<div{source}></div>\n"));
+            }
+            Tag::List(None | Some(1)) => {
+                self.open(
+                    if matches!(tag, Tag::List(None)) {
+                        "ul"
+                    } else {
+                        "ol"
+                    },
+                    at,
+                );
+                self.out.push('\n');
+            }
+            Tag::List(Some(first)) => {
+                let source = self.source(at);
+                self.out
+                    .push_str(&format!("<ol start=\"{first}\"{source}>\n"));
+            }
+            Tag::Item => self.open("li", at),
+            Tag::Table(aligns) => {
+                self.aligns = aligns;
+                self.open("table", at);
+                self.out.push('\n');
+            }
+            Tag::TableHead => {
+                self.in_head = true;
+                self.column = 0;
+                self.open("thead", at);
+                self.open("tr", at);
+            }
+            Tag::TableRow => {
+                self.column = 0;
+                self.open("tr", at);
+            }
+            Tag::TableCell => {
+                let tag = if self.in_head { "th" } else { "td" };
+                let align = match self.aligns.get(self.column) {
+                    Some(Alignment::Left) => " style=\"text-align:left\"",
+                    Some(Alignment::Center) => " style=\"text-align:center\"",
+                    Some(Alignment::Right) => " style=\"text-align:right\"",
+                    _ => "",
+                };
+                self.column += 1;
+                self.out.push_str(&format!("<{tag}{align}>"));
+            }
+            Tag::Emphasis => self.out.push_str("<em>"),
+            Tag::Strong => self.out.push_str("<strong>"),
+            Tag::Strikethrough => {
+                // `markdown-it` takes two tildes only.
+                let double = self.body[at..].starts_with("~~");
+                self.strikes.push(double);
+                self.out.push_str(if double { "<s>" } else { "~" });
+            }
+            Tag::Link {
+                link_type,
+                dest_url,
+                title,
+                ..
+            } => {
+                self.links += 1;
+                let href = match link_type {
+                    LinkType::Email => format!("mailto:{dest_url}"),
+                    _ => dest_url.to_string(),
+                };
+                let href = escape(&href);
+                let title = if title.is_empty() {
+                    String::new()
+                } else {
+                    format!(" title=\"{}\"", escape(&title))
+                };
+                self.out
+                    .push_str(&format!("<a href=\"{href}\"{title} data-href=\"{href}\">"));
+            }
+            Tag::Image {
+                dest_url, title, ..
+            } => self
+                .images
+                .push((dest_url.to_string(), title.to_string(), String::new())),
+            // Not turned on.
+            Tag::FootnoteDefinition(_)
+            | Tag::DefinitionList
+            | Tag::DefinitionListTitle
+            | Tag::DefinitionListDefinition
+            | Tag::Superscript
+            | Tag::Subscript
+            | Tag::MetadataBlock(_) => {}
+        }
+    }
+
+    fn end_tag(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Paragraph => self.out.push_str("</p>\n"),
+            TagEnd::Heading(level) => {
+                let Some((start, line, plain)) = self.heading.take() else {
+                    return;
+                };
+                let level = level as usize;
+                let id = self.slugs.add(&plain);
+                let open = format!(
+                    "<h{level} data-line=\"{line}\" class=\"code-line\" dir=\"auto\" id=\"{}\">",
+                    escape(&id)
+                );
+                self.out.insert_str(start, &open);
+                self.out.push_str(&format!("</h{level}>\n"));
+            }
+            TagEnd::BlockQuote(_) => self.out.push_str("</blockquote>\n"),
+            TagEnd::CodeBlock => {
+                self.code = false;
+                self.out.push_str("</code></pre>\n");
+            }
+            TagEnd::List(ordered) => {
+                self.out
+                    .push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
+            }
+            TagEnd::Item => self.out.push_str("</li>\n"),
+            TagEnd::Table => self.out.push_str("</tbody></table>\n"),
+            TagEnd::TableHead => {
+                self.in_head = false;
+                self.out.push_str("</tr></thead>\n<tbody>");
+            }
+            TagEnd::TableRow => self.out.push_str("</tr>\n"),
+            TagEnd::TableCell => {
+                self.out
+                    .push_str(if self.in_head { "</th>" } else { "</td>" });
+            }
+            TagEnd::Emphasis => self.out.push_str("</em>"),
+            TagEnd::Strong => self.out.push_str("</strong>"),
+            TagEnd::Strikethrough => {
+                let double = self.strikes.pop().unwrap_or(false);
+                self.out.push_str(if double { "</s>" } else { "~" });
+            }
+            TagEnd::Link => {
+                self.links = self.links.saturating_sub(1);
+                self.out.push_str("</a>");
+            }
+            TagEnd::Image => {
+                let Some((src, title, alt)) = self.images.pop() else {
+                    return;
+                };
+                if let Some((_, _, outer)) = self.images.last_mut() {
+                    outer.push_str(&alt);
+                    return;
+                }
+                let src = escape(&src);
+                let title = if title.is_empty() {
+                    String::new()
+                } else {
+                    format!(" title=\"{}\"", escape(&title))
+                };
+                self.out.push_str(&format!(
+                    "<img src=\"{src}\" alt=\"{}\"{title} data-src=\"{src}\">",
+                    escape(&alt)
+                ));
+            }
+            TagEnd::HtmlBlock
+            | TagEnd::FootnoteDefinition
+            | TagEnd::DefinitionList
+            | TagEnd::DefinitionListTitle
+            | TagEnd::DefinitionListDefinition
+            | TagEnd::Superscript
+            | TagEnd::Subscript
+            | TagEnd::MetadataBlock(_) => {}
+        }
+    }
+
+    fn write_text(&mut self, text: &str) {
+        if self.code {
+            self.out.push_str(&escape(text));
+            return;
+        }
+        let replaced;
+        let text = if self.options.typographer {
+            replaced = signs(text);
+            &replaced
+        } else {
+            text
+        };
+        if let Some((_, _, plain)) = &mut self.heading {
+            plain.push_str(text);
+        }
+        if !self.options.linkify || self.links > 0 {
+            self.out.push_str(&escape(text));
+            return;
+        }
+        for span in LinkFinder::new().spans(text) {
+            let shown = escape(span.as_str());
+            let href = match span.kind() {
+                Some(LinkKind::Email) => Some(format!("mailto:{shown}")),
+                // The schemes of `linkify-it`; without one it is no link (`fuzzyLink: false`).
+                Some(LinkKind::Url) => {
+                    let lower = shown.to_ascii_lowercase();
+                    ["http://", "https://", "ftp://"]
+                        .iter()
+                        .any(|scheme| lower.starts_with(scheme))
+                        .then(|| shown.clone())
+                }
+                _ => None,
+            };
+            match href {
+                Some(href) => self.out.push_str(&format!(
+                    "<a href=\"{href}\" data-href=\"{href}\">{shown}</a>"
+                )),
+                None => self.out.push_str(&shown),
+            }
+        }
+    }
+}
+
+/// The signs `markdown-it`'s typographer makes besides quotes, dashes and dots.
+fn signs(text: &str) -> String {
+    let mut out = text.to_owned();
+    for (from, to) in [
+        ("(c)", "©"),
+        ("(C)", "©"),
+        ("(r)", "®"),
+        ("(R)", "®"),
+        ("(tm)", "™"),
+        ("(TM)", "™"),
+        ("+-", "±"),
+    ] {
+        out = out.replace(from, to);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
