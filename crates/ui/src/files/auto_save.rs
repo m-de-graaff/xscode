@@ -164,6 +164,7 @@ impl Shell {
             encoding,
             exact,
             on_disk,
+            image: false,
         };
         let untitled = match &resource {
             Resource::Untitled(name) => Some(name.clone()),

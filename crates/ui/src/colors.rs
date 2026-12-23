@@ -549,6 +549,8 @@ pub struct Colors {
     pub markdown_line_strong: u32,
     pub markdown_active_block: u32,
     pub markdown_hover_block: u32,
+    /// Every other square of the checkerboard behind an image.
+    pub image_checker: u32,
     pub icon_passed: u32,
     pub editor_error_fg: u32,
     /// Buttons after the first, as in a notification; the border of every button (0 for none).
@@ -751,6 +753,7 @@ impl Colors {
             markdown_line_strong: opaque(BORDER_HOVER),
             markdown_active_block: opaque(BORDER_STRONG),
             markdown_hover_block: opaque(BORDER_HOVER),
+            image_checker: opaque(SURFACE_ELEVATED),
             icon_passed: opaque(SUCCESS),
             editor_error_fg: opaque(ERROR),
             button_border: 0,
@@ -806,6 +809,11 @@ impl Colors {
             ThemeKind::Dark => [0xffffff2e, 0xffffffb0, 0xffffff66, 0xffffff99],
             ThemeKind::Light => [0x0000002e, 0x000000b0, 0x00000026, 0x00000066],
             _ => [foreground, foreground, 0xffa000b3, 0xffa000ff],
+        };
+        // `imagePreview.css`: rgb(230) for light themes, rgb(20) for the others.
+        let image_checker = match theme.kind {
+            ThemeKind::Light | ThemeKind::HighContrastLight => 0xe6e6e6ff,
+            _ => 0x141414ff,
         };
         Colors {
             title_bar_bg,
@@ -983,6 +991,7 @@ impl Colors {
             markdown_line_strong,
             markdown_active_block,
             markdown_hover_block,
+            image_checker,
             icon_passed: color("testing.iconPassed"),
             editor_error_fg: color("editorError.foreground"),
             button_border: color("button.border"),

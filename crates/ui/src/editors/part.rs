@@ -696,6 +696,9 @@ impl Shell {
                 subscriptions,
             });
         }
+        if self.doc(id).is_some_and(|doc| doc.image_only) {
+            self.add_image_pane(id, group, window, cx);
+        }
     }
 
     /// A file's view in a group goes. When it was the file's first view, a view in another group

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use base64::Engine;
 use futures::AsyncReadExt;
 use gpui::http_client::AsyncBody;
-use gpui::{App, Image, ImageFormat, RenderImage, SMOOTH_SVG_SCALE_FACTOR, Task};
+use gpui::{App, Image, ImageFormat, RenderImage, SMOOTH_SVG_SCALE_FACTOR, SvgRenderer, Task};
 use percent_encoding::percent_decode_str;
 
 use crate::links::scheme;
@@ -186,22 +186,27 @@ pub fn load(source: Source, cx: &App) -> Task<Result<Picture, String>> {
                 bytes
             }
         };
-        let format = format_of(&bytes).ok_or("Not an image")?;
-        let image = Image::from_bytes(format, bytes)
-            .to_image_data(svg)
-            .map_err(|error| error.to_string())?;
-        // A drawing is made larger than it is, to be sharp.
-        let scale = if format == ImageFormat::Svg {
-            SMOOTH_SVG_SCALE_FACTOR
-        } else {
-            1.0
-        };
-        let size = image.size(0);
-        Ok(Picture {
-            image,
-            width: size.width.0 as f32 / scale,
-            height: size.height.0 as f32 / scale,
-        })
+        decode(bytes, svg)
+    })
+}
+
+/// Decodes the bytes of an image file.
+pub fn decode(bytes: Vec<u8>, svg: SvgRenderer) -> Result<Picture, String> {
+    let format = format_of(&bytes).ok_or("Not an image")?;
+    let image = Image::from_bytes(format, bytes)
+        .to_image_data(svg)
+        .map_err(|error| error.to_string())?;
+    // A drawing is made larger than it is, to be sharp.
+    let scale = if format == ImageFormat::Svg {
+        SMOOTH_SVG_SCALE_FACTOR
+    } else {
+        1.0
+    };
+    let size = image.size(0);
+    Ok(Picture {
+        image,
+        width: size.width.0 as f32 / scale,
+        height: size.height.0 as f32 / scale,
     })
 }
 

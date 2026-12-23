@@ -218,6 +218,7 @@ async fn reopen(
                 encoding: decoded.encoding,
                 exact: decoded.exact,
                 on_disk: Expected::Same(content.stat),
+                image: false,
             })
         })
         .await;

@@ -25,6 +25,7 @@ mod go_to_file;
 mod go_to_symbol;
 mod goto_line;
 mod icons;
+mod image_previews;
 mod image_viewer;
 mod keymap;
 mod layout;

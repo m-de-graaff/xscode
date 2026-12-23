@@ -262,6 +262,7 @@ impl Shell {
         self.open_file_changed(changes, window, cx);
         self.file_index_changed(changes, cx);
         self.preview_files_changed(changes, cx);
+        self.images_changed(changes, cx);
         let Some(workspace) = &self.workspace else {
             return;
         };

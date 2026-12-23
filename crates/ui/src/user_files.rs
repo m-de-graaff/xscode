@@ -15,7 +15,6 @@ use gpui::{Context, Window, prelude::*};
 use settings::{AutoSave, Settings, Value, set_setting, user_rules};
 
 use crate::active_theme;
-use crate::editors::panes::PaneContent;
 use crate::file_icons;
 use crate::files::{Document, open, save_doc};
 use crate::keymap;
@@ -202,8 +201,8 @@ impl Shell {
             let options = options.clone();
             view.update(cx, |view, cx| view.set_options(options, cx));
         }
-        for pane in self.documents.iter().flat_map(|doc| &doc.panes) {
-            let PaneContent::Markdown(preview) = &pane.content;
+        let panes = self.documents.iter().flat_map(|doc| &doc.panes);
+        for preview in panes.filter_map(|pane| pane.content.markdown()) {
             preview.update(cx, |preview, cx| {
                 preview.set_options(&settings.markdown_preview, &settings.editor, cx)
             });

@@ -172,9 +172,7 @@ impl Shell {
             .documents
             .iter()
             .flat_map(|doc| doc.panes.iter().map(|pane| (pane, doc.preview_source())))
-            .map(|(pane, source)| match &pane.content {
-                PaneContent::Markdown(preview) => (preview.clone(), source),
-            })
+            .filter_map(|(pane, source)| Some((pane.content.markdown()?.clone(), source)))
             .collect();
         for (preview, source) in previews {
             preview.update(cx, |preview, cx| preview.reload_images(cx));
@@ -228,8 +226,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pane = self.markdown_pane(id, group, window, cx);
-        let PaneContent::Markdown(preview) = pane.content.clone();
+        let (preview, pane) = self.markdown_pane(id, group, window, cx);
         let Some(doc) = self.doc_mut(id) else {
             return;
         };
@@ -245,21 +242,25 @@ impl Shell {
 
     /// Takes the preview of a file's text away in a group. The text goes to where the user
     /// scrolled in the preview. Returns whether there was one; a preview with a tab of its own
-    /// stays.
+    /// stays, and an image whose text is not known.
     pub(crate) fn show_as_text(
         &mut self,
         group: GroupId,
         id: DocId,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(doc) = self.doc_mut(id).filter(|doc| doc.preview.is_none()) else {
+        let Some(doc) = self.doc_mut(id).filter(|doc| doc.has_text()) else {
             return false;
         };
         let Some(at) = doc.panes.iter().position(|pane| pane.group == group) else {
             return false;
         };
-        let PaneContent::Markdown(preview) = doc.panes.remove(at).content;
-        let line = preview.update(cx, |preview, _| preview.take_scrolled_line());
+        let line = match doc.panes.remove(at).content {
+            PaneContent::Markdown(preview) => {
+                preview.update(cx, |preview, _| preview.take_scrolled_line())
+            }
+            PaneContent::Image(_) => None,
+        };
         if let (Some(line), Some(view)) = (line, doc.view_in(group)) {
             view.update(cx, |view, cx| view.show_line_at_top(line, cx));
         }
@@ -387,8 +388,7 @@ impl Shell {
         let source = tab.source.clone();
         // The text behind it stays empty.
         let id = self.new_document(None, Loaded::new("", Eol::Lf), window, cx);
-        let pane = self.markdown_pane(id, group, window, cx);
-        let PaneContent::Markdown(preview) = pane.content.clone();
+        let (preview, pane) = self.markdown_pane(id, group, window, cx);
         if let Some(doc) = self.doc_mut(id) {
             // Not a file that was never saved: it takes none of their names.
             doc.untitled = String::new();
@@ -417,20 +417,21 @@ impl Shell {
         group: GroupId,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Pane {
+    ) -> (Entity<MarkdownPreview>, Pane) {
         let options = self.settings.markdown_preview.clone();
         let editor = self.settings.editor.clone();
         let preview = cx.new(|cx| MarkdownPreview::new(options, &editor, cx));
         let events = cx.subscribe_in(&preview, window, |shell, preview, event, window, cx| {
             shell.preview_event(preview, event, window, cx);
         });
-        let content = PaneContent::Markdown(preview);
+        let content = PaneContent::Markdown(preview.clone());
         let focus = self.follow_pane(id, &content, window, cx);
-        Pane {
+        let pane = Pane {
             group,
             content,
             _subscriptions: vec![events, focus],
-        }
+        };
+        (preview, pane)
     }
 
     fn preview_event(
@@ -532,9 +533,7 @@ impl Shell {
             .iter()
             .filter(|doc| !doc.panes.is_empty() && doc.preview_source() == *source)
             .flat_map(|doc| &doc.panes)
-            .map(|pane| match &pane.content {
-                PaneContent::Markdown(preview) => preview.clone(),
-            })
+            .filter_map(|pane| pane.content.markdown().cloned())
             .collect()
     }
 
@@ -630,8 +629,7 @@ impl Shell {
     /// images load again.
     pub(crate) fn preview_files_changed(&mut self, changes: &[FileChange], cx: &mut Context<Self>) {
         for doc in &self.documents {
-            for pane in &doc.panes {
-                let PaneContent::Markdown(preview) = &pane.content;
+            for preview in doc.panes.iter().filter_map(|pane| pane.content.markdown()) {
                 let source = doc.preview_source();
                 let open = self.doc_of(&source).is_some();
                 preview.update(cx, |preview, cx| {
@@ -675,9 +673,7 @@ impl Shell {
                 Resource::Untitled(_) => false,
             })
             .flat_map(|doc| doc.panes.iter().map(|pane| (pane, doc.preview_source())))
-            .map(|(pane, source)| match &pane.content {
-                PaneContent::Markdown(preview) => (preview.clone(), source),
-            })
+            .filter_map(|(pane, source)| Some((pane.content.markdown()?.clone(), source)))
             .collect();
         for (preview, source) in previews {
             self.feed_preview(&preview, &source, window, cx);

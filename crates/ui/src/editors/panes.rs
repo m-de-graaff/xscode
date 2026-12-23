@@ -9,6 +9,7 @@ use gpui::{
 
 use super::part::{DocId, GroupId};
 use crate::files::Document;
+use crate::image_viewer::ImageViewer;
 use crate::markdown_preview::MarkdownPreview;
 use crate::shell::Shell;
 
@@ -23,24 +24,42 @@ pub struct Pane {
 #[derive(Clone)]
 pub enum PaneContent {
     Markdown(Entity<MarkdownPreview>),
+    Image(Entity<ImageViewer>),
 }
 
 impl PaneContent {
+    pub fn markdown(&self) -> Option<&Entity<MarkdownPreview>> {
+        match self {
+            PaneContent::Markdown(preview) => Some(preview),
+            PaneContent::Image(_) => None,
+        }
+    }
+
+    pub fn image(&self) -> Option<&Entity<ImageViewer>> {
+        match self {
+            PaneContent::Image(viewer) => Some(viewer),
+            PaneContent::Markdown(_) => None,
+        }
+    }
+
     pub fn focus(&self, cx: &App) -> FocusHandle {
         match self {
             PaneContent::Markdown(preview) => preview.focus_handle(cx),
+            PaneContent::Image(viewer) => viewer.focus_handle(cx),
         }
     }
 
     pub fn entity_id(&self) -> EntityId {
         match self {
             PaneContent::Markdown(preview) => preview.entity_id(),
+            PaneContent::Image(viewer) => viewer.entity_id(),
         }
     }
 
     pub fn element(&self) -> AnyElement {
         match self {
             PaneContent::Markdown(preview) => preview.clone().into_any_element(),
+            PaneContent::Image(viewer) => viewer.clone().into_any_element(),
         }
     }
 }
