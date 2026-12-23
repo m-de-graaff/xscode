@@ -17605,6 +17605,9 @@ The plan was written from its own build, so most of what was learned is already 
    - An image with a side over 16384 pixels shows smaller in a preview and in part in the viewer. A drawing over 4096 units has its own size (`usvg`, a direct dependency now, in place of `roxmltree` in item 8).
    - Spaces in the address of an image of the web are encoded.
 
+10. **Task 14:** the user compared the app with VS Code and found no differences, so there was nothing to fix. No screenshots were taken.
+11. **Task 15:** the user asked for the profile to be made for them. A small program outside the repo wrote it with the `state` crate: the folder's one tab is `sticky.rs`, and the window is on the laptop screen. Other programs were open during the run, a browser and a dev server among them. Startup 139 ms (128–177), idle 58 MiB (peak 61) and 0.03 % of a core: all three targets are met.
+
 ## Self-review
 
 1. **Spec coverage.** "Markdown preview in GPUI": Tasks 1 to 10. "Image preview in GPUI": Tasks 11 and 12. "README files preview side by side": Task 7, with README HTML (Task 2) and images (Task 5), compared in Task 14. The user's choices: all of the preview (Tasks 3 to 10), the README tags (Tasks 2 and 4), `https:` images (Task 5), the benchmark as the last task (Task 15). Restoring (Task 13) is part of behaving as VS Code.

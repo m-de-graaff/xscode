@@ -23,7 +23,7 @@ only draws.
 ## Status
 
 > [!WARNING]
-> XSCode edits one file at a time, without tabs or folders. There are no releases.
+> XSCode has no WSL support, language servers, terminal or Git yet. There are no releases.
 
 **Works today**
 
@@ -43,8 +43,10 @@ only draws.
 - File icon themes (`workbench.iconTheme`): XSCode's Lucide icons, vscode-icons, or a theme from a `.vsix`, in a tab for the open file and an explorer of its folder
 - VS Code's Modern layout: an activity bar, a side bar and a bottom panel that hide, move and resize (Ctrl+B, Ctrl+J), and keep their sizes across restarts; a status bar with the cursor, indentation, encoding, line endings and language, each opening a picker, and Go to Line (Ctrl+G)
 - Folders: open one (Ctrl+K Ctrl+O) and the explorer shows it as VS Code does, with its sort orders, `files.exclude`, file nesting and compact folders, and changes other programs make within a second; new, rename, delete, cut, copy, paste, drag and drop, undo, a context menu and find in the tree; settings, state and backups kept per folder
+- Editor tabs, preview tabs, groups and splits; the command palette and Go to File (Ctrl+Shift+P, Ctrl+P); search and replace across files (Ctrl+Shift+F); notifications; zen mode
+- Markdown previews beside the text or in its tab (Ctrl+K V, Ctrl+Shift+V), scrolling together, with README HTML, images, links and VS Code's settings; and image files, with zoom and copy
 
-**Next:** editor tabs and splits. See the [roadmap](#roadmap).
+**Next:** the WSL agent. See the [roadmap](#roadmap).
 
 ## Build and run
 
@@ -79,9 +81,9 @@ Measured with this repo open and one source file showing:
 
 | | VS Code 1.150.0 | Target | XSCode today |
 | --- | ---: | ---: | ---: |
-| Startup to window | 7728 ms | ≤ 3860 ms | 126 ms |
-| Idle memory | 1118 MiB | ≤ 279 MiB | 51 MiB |
-| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.25 |
+| Startup to window | 7728 ms | ≤ 3860 ms | 139 ms |
+| Idle memory | 1118 MiB | ≤ 279 MiB | 58 MiB |
+| Idle CPU, % of one core | 2.39 | ≤ 0.59 | 0.03 |
 
 **This is not a like-for-like comparison.** XSCode does very little of what VS Code does, so its
 numbers will rise as features land. With a 100 MB file open: 794 ms to the window, 177 MiB idle. The table shows how much room is left. The VS Code figures
@@ -95,7 +97,7 @@ has the results for all three test projects.
 
 ## Architecture
 
-This is the design. Today the app only has the window, the editor view, the text buffer, local files, settings, find, syntax colors and color themes.
+This is the design. Today the app has the workbench and the editor on local files; the agent, the remote backend and language servers are to come.
 
 ```mermaid
 flowchart LR
@@ -130,6 +132,7 @@ flowchart LR
 | [`editor`](crates/editor) | Cursors, typing, clipboard, find and replace, word wrap, settings, layout and scrolling rules | Working |
 | [`buffer`](crates/buffer) | Text in a rope, edits, undo and redo | Working |
 | [`encoding`](crates/encoding) | Bytes of a file to text and back, and guessing the encoding | Working |
+| [`markdown`](crates/markdown) | Markdown and its HTML to the blocks of a preview | Working |
 | [`backend`](crates/backend) | Reading and writing files; later everything that touches a project, local or remote | Local files |
 | [`settings`](crates/settings) | `settings.json`, `keybindings.json` and VS Code's default keys | Working |
 | [`state`](crates/state) | What is kept between runs, such as the window's place | Working |
@@ -151,7 +154,7 @@ has the details.
 | M0 | Setup, CI and VS Code baselines | Done |
 | M1 | Foundation: editing, files, settings, find and replace, auto-save | Done: 9 of 9 phases |
 | M2 | Syntax highlighting, folding, VS Code color and icon themes | Done |
-| M3 | Workbench: explorer, tabs, splits, command palette, search | In progress: 2 of 7 phases done |
+| M3 | Workbench: explorer, tabs, splits, command palette, search | Done |
 | M4 | WSL agent | |
 | M5 | Language servers, after which it should be usable every day | |
 | M6 | Terminal | |
