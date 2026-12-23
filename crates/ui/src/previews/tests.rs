@@ -505,7 +505,8 @@ fn the_text_takes_the_line_of_the_preview_only_once(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("pagedown");
     cx.run_until_parked();
     let lines = cx.update(|_, cx| {
-        let PaneContent::Markdown(preview) = shell.read(cx).active_pane().unwrap().clone();
+        let pane = shell.read(cx).active_pane().unwrap().clone();
+        let preview = pane.markdown().unwrap();
         preview.update(cx, |preview, _| {
             [preview.take_scrolled_line(), preview.take_scrolled_line()]
         })
