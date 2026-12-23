@@ -394,3 +394,122 @@ fn a_preview_follows_a_file_that_is_renamed(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(shows(cx, "markdown-text-changed"));
 }
+
+#[gpui::test]
+fn ctrl_shift_v_shows_the_preview_in_the_tab_and_the_text_again(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    long(&setup);
+    let (shell, cx) = start(cx, &setup, &["long.md"]);
+    scroll_text(&shell, 60.0, cx);
+    cx.simulate_keystrokes("ctrl-shift-v");
+    cx.run_until_parked();
+    assert_eq!(tabs(&shell, cx), ["long.md"]);
+    let page = top(cx, "markdown-preview");
+    assert!(near(top(cx, "markdown-text-p30"), page));
+    assert!(!shows(cx, "editor"));
+    // Not scrolled: the text is where it was.
+    cx.simulate_keystrokes("ctrl-shift-v");
+    cx.run_until_parked();
+    assert!(!shows(cx, "markdown-preview"));
+    assert_eq!(visible_line(&shell, cx), 60.0);
+    // Scrolled: the text goes there, and has the keyboard.
+    cx.simulate_keystrokes("ctrl-shift-v");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("pagedown");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-shift-v");
+    cx.run_until_parked();
+    let line = visible_line(&shell, cx);
+    assert!((80.0..100.0).contains(&line), "{line}");
+    cx.simulate_input("x");
+    assert!(shell.read_with(cx, |shell, cx| shell.active_doc().unwrap().is_dirty(cx)));
+
+    // Not in a file that is not Markdown.
+    open_file(&shell, cx, &setup.path("a.txt"));
+    cx.simulate_keystrokes("ctrl-shift-v");
+    cx.run_until_parked();
+    assert!(!shows(cx, "markdown-preview"));
+}
+
+#[gpui::test]
+fn a_file_shown_as_its_preview_can_be_split_and_opens_as_text(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    click(cx, "editor-action-markdown.reopenAsPreview-0");
+    assert!(shows(cx, "markdown-preview"));
+    run(&shell, cx, "workbench.action.splitEditor");
+    let panes = |cx: &VisualTestContext| {
+        shell.read_with(cx, |shell, _| shell.active_doc().unwrap().panes.len())
+    };
+    assert_eq!(groups(&shell, cx), [["README.md"], ["README.md"]]);
+    assert_eq!(panes(cx), 2);
+    // Opened from elsewhere, as in Quick Open: its text.
+    open_file(&shell, cx, &setup.path("README.md"));
+    assert_eq!(panes(cx), 1);
+    assert!(shell.read_with(cx, |shell, _| shell.active_view().is_some()));
+    click(cx, "editor-action-markdown.reopenAsSource-0");
+    assert_eq!(panes(cx), 0);
+    // It saves as its text does.
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-shift-v");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    let saved = fs::read_to_string(setup.path("README.md")).unwrap();
+    assert_eq!(saved, "x# Title\n\ntext\n");
+}
+
+#[gpui::test]
+fn a_locked_preview_stays_at_its_file(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    run(&shell, cx, "markdown.showLockedPreviewToSide");
+    run(&shell, cx, "workbench.action.focusFirstEditorGroup");
+    open_file(&shell, cx, &setup.path("other.md"));
+    assert_eq!(groups(&shell, cx)[1], ["[Preview] README.md"]);
+    // One that follows opens beside it.
+    run(&shell, cx, "markdown.showPreviewToSide");
+    assert_eq!(
+        groups(&shell, cx)[1],
+        ["[Preview] README.md", "Preview other.md"]
+    );
+    // Unlocked, the locked one makes the other one needless.
+    run(&shell, cx, "workbench.action.openEditorAtIndex1");
+    assert_eq!(active(&shell, cx).as_deref(), Some("[Preview] README.md"));
+    run(&shell, cx, "markdown.preview.toggleLock");
+    assert_eq!(groups(&shell, cx)[1], ["Preview README.md"]);
+    run(&shell, cx, "markdown.preview.toggleLock");
+    assert_eq!(groups(&shell, cx)[1], ["[Preview] README.md"]);
+}
+
+#[gpui::test]
+fn refresh_reads_the_file_again(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    let (shell, cx) = start(cx, &setup, &["README.md"]);
+    run(&shell, cx, "markdown.showPreview");
+    run(&shell, cx, "workbench.action.openEditorAtIndex1");
+    run(&shell, cx, "workbench.action.closeActiveEditor");
+    fs::write(setup.path("README.md"), "again\n").unwrap();
+    run(&shell, cx, "markdown.preview.refresh");
+    assert!(shows(cx, "markdown-text-again"));
+}
+
+// `topmostLineMonitor.test.ts`: "Hands the preview scroll line to the text editor only once".
+#[gpui::test]
+fn the_text_takes_the_line_of_the_preview_only_once(cx: &mut TestAppContext) {
+    let setup = markdown_setup();
+    long(&setup);
+    let (shell, cx) = start(cx, &setup, &["long.md"]);
+    cx.simulate_keystrokes("ctrl-shift-v");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("pagedown");
+    cx.run_until_parked();
+    let lines = cx.update(|_, cx| {
+        let PaneContent::Markdown(preview) = shell.read(cx).active_pane().unwrap().clone();
+        preview.update(cx, |preview, _| {
+            [preview.take_scrolled_line(), preview.take_scrolled_line()]
+        })
+    });
+    assert!(lines[0].is_some());
+    assert_eq!(lines[1], None);
+}
