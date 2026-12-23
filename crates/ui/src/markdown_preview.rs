@@ -6,6 +6,7 @@
 //! list each.
 
 mod blocks;
+mod images;
 mod text;
 
 #[cfg(test)]
@@ -85,6 +86,7 @@ pub struct MarkdownPreview {
     fonts: Option<Rc<Fonts>>,
     /// The columns of the tables, by the table's address.
     columns: RefCell<HashMap<usize, Rc<Vec<Column>>>>,
+    images: images::Images,
     /// The link under the mouse: its text, and which of the text's links.
     hovered_link: Option<(TextId, usize)>,
     /// The scrollbar's slider being dragged: where the mouse went down, and the scroll then.
@@ -97,6 +99,7 @@ impl MarkdownPreview {
         editor: &EditorOptions,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.on_release(Self::forget_images).detach();
         Self {
             focus: cx.focus_handle(),
             options,
@@ -110,6 +113,7 @@ impl MarkdownPreview {
             page: Rc::default(),
             fonts: None,
             columns: RefCell::default(),
+            images: images::Images::default(),
             hovered_link: None,
             drag: None,
         }
@@ -148,6 +152,7 @@ impl MarkdownPreview {
         });
         self.columns.borrow_mut().clear();
         self.hovered_link = None;
+        self.load_images(cx);
         cx.notify();
     }
 
@@ -375,6 +380,7 @@ impl Focusable for MarkdownPreview {
 impl Render for MarkdownPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fonts(window);
+        self.check_theme(cx);
         let colors = active_theme::colors(cx);
         let page = self.page.clone();
         div()

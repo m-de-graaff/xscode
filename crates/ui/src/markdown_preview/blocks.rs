@@ -267,11 +267,13 @@ impl Painter<'_, '_> {
                             .border_b_1()
                             .border_color(rgba(color))
                     })
-                    .child(self.text(inlines, face, block.align))
+                    .child(self.text(inlines, face, block.align, place.width))
             }
             BlockKind::Paragraph(inlines) | BlockKind::Text(inlines) => {
                 let face = self.face(place);
-                div().w_full().child(self.text(inlines, face, block.align))
+                div()
+                    .w_full()
+                    .child(self.text(inlines, face, block.align, place.width))
             }
             BlockKind::Rule => div()
                 .w_full()
@@ -640,18 +642,6 @@ impl Painter<'_, '_> {
                     .when(!self.view.wrap_code, |code| code.whitespace_nowrap())
                     .child(text),
             )
-    }
-
-    /// An image: its text, until images are here.
-    pub(super) fn image(&mut self, image: &markdown::Image, _face: Face) -> AnyElement {
-        div()
-            .font(self.fonts.body.clone())
-            .child(image.alt.clone())
-            .into_any_element()
-    }
-
-    pub(super) fn image_width(&self, _image: &markdown::Image) -> f32 {
-        0.0
     }
 }
 

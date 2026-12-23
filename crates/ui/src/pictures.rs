@@ -1,3 +1,204 @@
+//! Loading the images that the previews show: which file or page an image of a document is, from
+//! `#toResourceUri` in VS Code 1.150.0's
+//! `extensions/markdown-language-features/src/markdownEngine.ts` with the folders of
+//! `src/util/resources.ts` (MIT, Copyright (c) Microsoft Corporation), and reading and decoding
+//! it.
+
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use base64::Engine;
+use futures::AsyncReadExt;
+use gpui::http_client::AsyncBody;
+use gpui::{App, Image, ImageFormat, RenderImage, SMOOTH_SVG_SCALE_FACTOR, Task};
+use percent_encoding::percent_decode_str;
+
+/// The largest file that is read: 128 MiB.
+const MAX_FILE: u64 = 128 * 1024 * 1024;
+
+/// Where an image is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Source {
+    File(PathBuf),
+    /// An `https:` address.
+    Web(String),
+    /// A `data:` address.
+    Data(String),
+}
+
+/// An image, decoded.
+#[derive(Clone)]
+pub struct Picture {
+    pub image: Arc<RenderImage>,
+    /// In pixels of the page.
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Where the image of a document is. `document` is the document's file and `root` the open
+/// folder. `None`: it is not allowed, or nothing we know.
+pub fn resolve(src: &str, document: Option<&Path>, root: Option<&Path>) -> Option<Source> {
+    let scheme = src
+        .split_once(':')
+        .map(|(scheme, _)| scheme.to_ascii_lowercase())
+        .filter(|scheme| {
+            !scheme.is_empty() && scheme.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+        });
+    let path = match scheme.as_deref() {
+        // The content security policy of `strict`: `img-src 'self' https: data:`.
+        Some("https") => return Some(Source::Web(src.to_owned())),
+        Some("data") => return Some(Source::Data(src.to_owned())),
+        Some("file") => {
+            let path = decoded(&src["file:".len()..]);
+            // `/C:/a.png` is `C:/a.png`.
+            let path = path.trim_start_matches('/');
+            PathBuf::from(path)
+        }
+        Some(_) => return None,
+        None => {
+            let path = decoded(src);
+            let folder = document?.parent()?;
+            match path.strip_prefix(['/', '\\']) {
+                // From the open folder, if the document is in it.
+                Some(rest) => root
+                    .filter(|root| folder.starts_with(root))
+                    .unwrap_or(folder)
+                    .join(rest.trim_start_matches(['/', '\\'])),
+                None => folder.join(path),
+            }
+        }
+    };
+    let path = normalized(&path);
+    roots(document?, root)
+        .is_some_and(|root| path.starts_with(root))
+        .then_some(Source::File(path))
+}
+
+/// `getMarkdownLocalResourceRoots`: the images of a document come from the open folder, or, for a
+/// document outside of it, from the document's own folder.
+fn roots<'a>(document: &'a Path, root: Option<&'a Path>) -> Option<&'a Path> {
+    root.filter(|root| document.starts_with(root))
+        .or_else(|| document.parent())
+}
+
+/// The path in an address, without its query and fragment.
+fn decoded(address: &str) -> String {
+    let path = address.split(['?', '#']).next().unwrap_or(address);
+    percent_decode_str(path).decode_utf8_lossy().into_owned()
+}
+
+/// The path without `.` and `..`.
+fn normalized(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
+}
+
+/// The kind of image these bytes are, as a browser looks at them.
+fn format_of(bytes: &[u8]) -> Option<ImageFormat> {
+    Some(match bytes {
+        [0x89, b'P', b'N', b'G', ..] => ImageFormat::Png,
+        [0xff, 0xd8, 0xff, ..] => ImageFormat::Jpeg,
+        [b'G', b'I', b'F', b'8', ..] => ImageFormat::Gif,
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => ImageFormat::Webp,
+        [b'B', b'M', ..] => ImageFormat::Bmp,
+        [0, 0, 1, 0, ..] => ImageFormat::Ico,
+        _ => {
+            let start = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+            if !start.contains("<svg") {
+                return None;
+            }
+            ImageFormat::Svg
+        }
+    })
+}
+
+/// The bytes of a `data:` address.
+fn data_bytes(address: &str) -> Option<Vec<u8>> {
+    let (kind, data) = address.get("data:".len()..)?.split_once(',')?;
+    let data: Vec<u8> = percent_decode_str(data).collect();
+    if !kind.to_ascii_lowercase().ends_with(";base64") {
+        return Some(data);
+    }
+    let data: Vec<u8> = data
+        .into_iter()
+        .filter(|byte| !byte.is_ascii_whitespace())
+        .collect();
+    base64::engine::general_purpose::STANDARD.decode(data).ok()
+}
+
+/// Reads and decodes an image, away from the window.
+pub fn load(source: Source, cx: &App) -> Task<Result<Picture, String>> {
+    let client = cx.http_client();
+    let svg = cx.svg_renderer();
+    cx.background_executor().spawn(async move {
+        let bytes = match source {
+            Source::File(path) => {
+                let file = std::fs::metadata(&path).map_err(|error| error.to_string())?;
+                if !file.is_file() || file.len() > MAX_FILE {
+                    return Err("Not a file, or too large a file".into());
+                }
+                std::fs::read(&path).map_err(|error| error.to_string())?
+            }
+            Source::Data(address) => data_bytes(&address).ok_or("Not a data: address")?,
+            Source::Web(address) => {
+                let mut response = client
+                    .get(&address, AsyncBody::empty(), true)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                if !response.status().is_success() {
+                    return Err(response.status().to_string());
+                }
+                let mut bytes = Vec::new();
+                response
+                    .body_mut()
+                    .read_to_end(&mut bytes)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                bytes
+            }
+        };
+        let format = format_of(&bytes).ok_or("Not an image")?;
+        let image = Image::from_bytes(format, bytes)
+            .to_image_data(svg)
+            .map_err(|error| error.to_string())?;
+        // A drawing is made larger than it is, to be sharp.
+        let scale = if format == ImageFormat::Svg {
+            SMOOTH_SVG_SCALE_FACTOR
+        } else {
+            1.0
+        };
+        let size = image.size(0);
+        Ok(Picture {
+            image,
+            width: size.width.0 as f32 / scale,
+            height: size.height.0 as f32 / scale,
+        })
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

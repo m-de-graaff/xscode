@@ -153,9 +153,15 @@ impl Painter<'_, '_> {
     }
 
     /// The text of a block, over the whole width.
-    pub(super) fn text(&mut self, inlines: &[Inline], face: Face, align: Align) -> AnyElement {
+    pub(super) fn text(
+        &mut self,
+        inlines: &[Inline],
+        face: Face,
+        align: Align,
+        width: f32,
+    ) -> AnyElement {
         let element = if align != Align::Left || has_boxes(inlines) {
-            self.words(inlines, face, align)
+            self.words(inlines, face, align, width)
         } else {
             self.lines(inlines, face)
         };
@@ -244,7 +250,7 @@ impl Painter<'_, '_> {
     }
 
     /// Words, keys and images that wrap one by one.
-    fn words(&mut self, inlines: &[Inline], face: Face, align: Align) -> AnyElement {
+    fn words(&mut self, inlines: &[Inline], face: Face, align: Align, width: f32) -> AnyElement {
         let id = self.next_text();
         let mut row = div().w_full().flex().flex_row().flex_wrap().items_end();
         row = match align {
@@ -273,7 +279,7 @@ impl Painter<'_, '_> {
                     row = row.child(div().w_full().h(px(0.0)));
                 }
                 Inline::Image(image) => {
-                    let element = self.image(image, face);
+                    let element = self.image(image, face, width);
                     row = row.child(self.linked(element, link.cloned(), (id, link_index)));
                 }
                 Inline::Text(text, style) => {
@@ -409,9 +415,7 @@ impl Painter<'_, '_> {
                     word = 0.0;
                 }
                 Inline::Image(image) => {
-                    let width = self.image_width(image);
-                    line += width;
-                    min = min.max(width.min(100.0));
+                    line += self.image_width(image);
                     word = 0.0;
                 }
                 Inline::Text(text, style) => {

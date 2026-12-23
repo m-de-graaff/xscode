@@ -27,12 +27,19 @@ mod goto_line;
 mod icons;
 mod keymap;
 mod layout;
-#[cfg_attr(not(test), expect(dead_code, reason = "a later task opens it"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "a later task opens the previews")
+)]
 mod markdown_preview;
 mod notifications;
 mod open_recent;
 mod panel;
 mod parts;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "a later task opens the previews")
+)]
 mod pictures;
 mod quick_access;
 mod quick_pick;
@@ -99,6 +106,7 @@ pub fn run(backend: Arc<dyn Backend>, options: RunOptions) {
     let user_data_dir = user_data_dir.or_else(state::default_user_data_dir);
     let store = user_data_dir.as_deref().and_then(open_store).map(Rc::new);
     application().run(move |cx: &mut App| {
+        cx.set_http_client(web::WebClient::new());
         active_theme::install(cx);
         keymap::install(cx);
         let (window_bounds, display_id) = window_state::initial(store.as_deref(), cx);
