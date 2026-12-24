@@ -90,18 +90,41 @@ async fn hear<R: AsyncRead + Unpin>(read: R) -> Result<(FrameReader<R>, Hello), 
 }
 
 /// What was said in place of a hello. `wsl.exe` writes its own errors in UTF-16, in the language of
-/// Windows. The high byte of a space or the end of a line is zero there, and UTF-8 has no zeros.
-fn text(bytes: &[u8]) -> String {
-    let (units, _) = bytes.as_chunks::<2>();
-    let text = if units.iter().any(|unit| unit[1] == 0) {
-        let units: Vec<u16> = units.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
-        String::from_utf16_lossy(&units)
-    } else {
-        String::from_utf8_lossy(bytes).into_owned()
-    };
-    let text = text.replace('\0', "");
-    let text = text.trim_start_matches('\u{feff}').trim();
-    text.chars().take(1000).collect()
+/// Windows, and the shell writes in UTF-8, so each line can be either.
+fn text(mut bytes: &[u8]) -> String {
+    let mut text = String::new();
+    while !bytes.is_empty() {
+        let (units, _) = bytes.as_chunks::<2>();
+        let end = bytes.iter().position(|byte| *byte == b'\n');
+        let end = end.map_or(bytes.len(), |end| end + 1);
+        if is_utf8_line(bytes, end) || units.iter().all(|unit| unit[1] != 0) {
+            text += &String::from_utf8_lossy(&bytes[..end]);
+            bytes = &bytes[end..];
+        } else {
+            let end = units.iter().position(|unit| unit == b"\n\0");
+            let end = end.map_or(units.len(), |end| end + 1);
+            let line: Vec<u16> = units[..end]
+                .iter()
+                .map(|u| u16::from_le_bytes(*u))
+                .collect();
+            text += &String::from_utf16_lossy(&line);
+            // A last byte alone is half a character.
+            bytes = bytes
+                .get(end * 2..)
+                .filter(|rest| rest.len() > 1)
+                .unwrap_or_default();
+        }
+    }
+    let text = text.replace(['\0', '\u{feff}'], "");
+    text.trim().chars().take(1000).collect()
+}
+
+/// Whether the line up to `end` is UTF-8. In UTF-16 it has zeros or other control characters in it,
+/// or a zero after it, or is not valid.
+fn is_utf8_line(bytes: &[u8], end: usize) -> bool {
+    let control = |c: char| c.is_control() && !c.is_whitespace() && c != '\u{1b}';
+    bytes.get(end) != Some(&0)
+        && std::str::from_utf8(&bytes[..end]).is_ok_and(|line| !line.contains(control))
 }
 
 #[cfg(test)]
@@ -175,6 +198,15 @@ mod tests {
                 .flat_map(u16::to_le_bytes)
                 .collect();
             assert_eq!(hear(&utf16).await, ProtocolError::NotAnAgent(said.into()));
+
+            // With an error of the shell after it, or before it.
+            let shell = "bash: agént: not found\n";
+            let after = [&utf16, shell.as_bytes()].concat();
+            let both = format!("{said}\r\n{}", shell.trim());
+            assert_eq!(hear(&after).await, ProtocolError::NotAnAgent(both));
+            let before = [shell.as_bytes(), &utf16].concat();
+            let both = format!("{shell}{said}");
+            assert_eq!(hear(&before).await, ProtocolError::NotAnAgent(both));
         }
     }
 
