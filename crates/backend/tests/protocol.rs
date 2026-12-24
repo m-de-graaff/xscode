@@ -11,7 +11,7 @@ use backend::protocol::{
     CallError, Cancelled, Connection, ProtocolError, Request, Service, StreamRequest, serve,
 };
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncWriteExt, DuplexStream, duplex, split};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex, split};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -268,6 +268,31 @@ async fn bytes_that_make_no_sense_close_the_connection() {
     let reason = "Unknown kind of message: 255.".to_owned();
     assert_eq!(call, Err(CallError::Closed(reason)));
     drop(agent);
+}
+
+#[tokio::test]
+async fn a_closed_connection_sends_nothing_more() {
+    let (near, far) = duplex(1024);
+    let agent = tokio::spawn(babble(far));
+    let (read, write) = split(near);
+    let app = Connection::connect(read, write, "app 1").await.unwrap();
+    let mut agent = agent.await.unwrap();
+    soon(app.closed()).await;
+    let call = soon(app.call(&Marco {})).await;
+    assert!(matches!(call, Err(CallError::Closed(_))), "{call:?}");
+    // The agent hears that it ends, also while the app still has the connection.
+    let mut said = Vec::new();
+    soon(agent.read_to_end(&mut said)).await.unwrap();
+    assert_eq!(said.len(), HELLO.len(), "only the hello");
+}
+
+#[tokio::test]
+async fn waiting_for_the_end_does_not_keep_the_connection_open() {
+    let talk = talk().await;
+    let closed = talk.app.closed();
+    drop(talk.app);
+    assert_eq!(soon(talk.agent).await.unwrap(), Ok(()));
+    assert_eq!(soon(closed).await, "The agent has stopped.");
 }
 
 /// The hello of version 1 of the protocol, for a side that is written by hand.

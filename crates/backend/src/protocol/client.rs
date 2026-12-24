@@ -60,7 +60,13 @@ impl Connection {
         });
         let writing = waiting.clone();
         tokio::spawn(async move {
-            if let Err(error) = write_queue(write, queue).await {
+            let mut closed = writing.closed.subscribe();
+            let written = tokio::select! {
+                written = write_queue(write, queue) => written,
+                // Nobody hears the answers any more. The agent stops when its input ends.
+                _ = closed.wait_for(Option::is_some) => return,
+            };
+            if let Err(error) = written {
                 writing.close(error.to_string());
             }
         });
@@ -91,12 +97,15 @@ impl Connection {
         self.send(request)
     }
 
-    /// Waits until the connection is closed, and says why.
-    pub async fn closed(&self) -> String {
+    /// Waits until the connection is closed, and says why. The future does not keep the connection
+    /// open.
+    pub fn closed(&self) -> impl Future<Output = String> + Send + use<> {
         let mut closed = self.link.waiting.closed.subscribe();
-        let reason = closed.wait_for(Option::is_some).await;
-        // The sender is in `self`, so it is still there.
-        reason.ok().and_then(|r| r.clone()).unwrap_or_default()
+        async move {
+            // The task that reads has the sender until it has given the reason.
+            let reason = closed.wait_for(Option::is_some).await;
+            reason.ok().and_then(|r| r.clone()).unwrap_or_default()
+        }
     }
 
     fn send<T: Request>(&self, request: &T) -> Answers<T> {
@@ -112,12 +121,13 @@ impl Connection {
             Ok(payload) => {
                 // First the place for the answer, then the request. When the connection is closed
                 // the sender is dropped here, and `frames` says so.
-                self.link.waiting.add(id, sender);
-                let _ = self.link.outgoing.send(Frame {
-                    kind: Kind::Request,
-                    id,
-                    payload,
-                });
+                if self.link.waiting.add(id, sender) {
+                    let _ = self.link.outgoing.send(Frame {
+                        kind: Kind::Request,
+                        id,
+                        payload,
+                    });
+                }
             }
             Err(reason) => answers.end = Some(Err(CallError::Fault(reason))),
         }
@@ -155,10 +165,14 @@ async fn receive<R: AsyncRead + Unpin>(mut frames: FrameReader<R>, waiting: Arc<
 }
 
 impl Waiting {
-    fn add(&self, id: u64, sender: flume::Sender<Frame>) {
-        if let Some(requests) = &mut *self.lock() {
-            requests.insert(id, sender);
-        }
+    /// Whether the connection is still open.
+    fn add(&self, id: u64, sender: flume::Sender<Frame>) -> bool {
+        let mut requests = self.lock();
+        let Some(requests) = &mut *requests else {
+            return false;
+        };
+        requests.insert(id, sender);
+        true
     }
 
     /// Whether the request was still waiting.
