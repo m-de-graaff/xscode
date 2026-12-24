@@ -133,7 +133,7 @@ flowchart LR
 | [`buffer`](crates/buffer) | Text in a rope, edits, undo and redo | Working |
 | [`encoding`](crates/encoding) | Bytes of a file to text and back, and guessing the encoding | Working |
 | [`markdown`](crates/markdown) | Markdown and its HTML to the blocks of a preview | Working |
-| [`backend`](crates/backend) | Reading and writing files; later everything that touches a project, local or remote | Local files |
+| [`backend`](crates/backend) | Reading and writing files; later everything that touches a project, local or remote | Local files, and the protocol for remote ones |
 | [`settings`](crates/settings) | `settings.json`, `keybindings.json` and VS Code's default keys | Working |
 | [`state`](crates/state) | What is kept between runs, such as the window's place | Working |
 | [`syntax`](crates/syntax) | tree-sitter parsing and highlighting, and TextMate scopes for each token | Rust, TypeScript, JavaScript, JSON |
@@ -155,7 +155,7 @@ has the details.
 | M1 | Foundation: editing, files, settings, find and replace, auto-save | Done: 9 of 9 phases |
 | M2 | Syntax highlighting, folding, VS Code color and icon themes | Done |
 | M3 | Workbench: explorer, tabs, splits, command palette, search | Done |
-| M4 | WSL agent | |
+| M4 | WSL agent | In progress: 1 of 8 phases done |
 | M5 | Language servers, after which it should be usable every day | |
 | M6 | Terminal | |
 | M7 | Git | |

@@ -159,8 +159,9 @@ Every operation that touches the workspace goes through one `Backend` trait, fro
 
 - The UI never knows which backend it is talking to. No `if wsl` in UI code.
 - All calls are async and cancellable. The UI thread never waits on a backend.
-- One message protocol for every remote transport: length-prefixed binary frames (for example `postcard` or MessagePack), with request ids, streaming responses and cancellation.
-- The protocol is versioned. App and agent check versions in the handshake, and the app upgrades the agent when they differ.
+- One message protocol for every remote transport: length-prefixed binary frames of MessagePack, with request ids, streaming responses and cancellation.
+- **The protocol, as built in P27** (`crates/backend/src/protocol`): a frame has a header of 13 bytes (size, kind, request id) and up to 1 GiB of MessagePack with field names, so a field can be added without a new version. A request is a Rust type with the name of its method; its answer is any number of items, then a reply or an error. Dropping the answer cancels the request in the agent. A request that the agent does not know or that panics ends alone, not the connection. The agent stops making items while the connection is behind. A frame is not cut up, so a large one holds up the others: large files are to be read in parts (P29).
+- The protocol is versioned. App and agent check versions in the handshake, and the app upgrades the agent when they differ. Another version of the protocol is refused by both sides; another version of the program is only told, for the upgrade (P28).
 - Calls are added to the trait in the phase that first uses them. P09 has `read` and `write` for whole files. They return boxed futures, so the trait needs no async runtime; `LocalBackend` does its work on the thread that polls them.
 
 ## WSL support
