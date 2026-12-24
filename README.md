@@ -62,12 +62,13 @@ cd xscode
 cargo run --release -p app -- README.md
 ```
 
-The first build takes a few minutes. Leave out the file name to open an empty window.
+The first build takes a few minutes. It also builds the agent for Linux, which needs nothing more. Leave out the file name to open an empty window.
 
 | Argument | What it does |
 | --- | --- |
 | `<file>` | Opens this file, or a new one with this name |
 | `--user-data-dir <dir>` | Keeps the app's state and settings in `<dir>` instead of `%LOCALAPPDATA%\xscode` |
+| `--check-wsl <distro>` | Installs and starts the agent in a WSL distro, prints what it says, and stops, without a window |
 
 If linking fails with `could not open 'msvcrt.lib'`, see the fix in
 [the development environment guide](docs/reference/dev-environment.md#linking-fails-with-could-not-open-msvcrtlib).
@@ -133,13 +134,13 @@ flowchart LR
 | [`buffer`](crates/buffer) | Text in a rope, edits, undo and redo | Working |
 | [`encoding`](crates/encoding) | Bytes of a file to text and back, and guessing the encoding | Working |
 | [`markdown`](crates/markdown) | Markdown and its HTML to the blocks of a preview | Working |
-| [`backend`](crates/backend) | Reading and writing files; later everything that touches a project, local or remote | Local files, and the protocol for remote ones |
+| [`backend`](crates/backend) | Reading and writing files; later everything that touches a project, local or remote | Local files; starts the agent in WSL and talks to it |
 | [`settings`](crates/settings) | `settings.json`, `keybindings.json` and VS Code's default keys | Working |
 | [`state`](crates/state) | What is kept between runs, such as the window's place | Working |
 | [`syntax`](crates/syntax) | tree-sitter parsing and highlighting, and TextMate scopes for each token | Rust, TypeScript, JavaScript, JSON |
 | [`theme`](crates/theme) | VS Code color themes from the built-in set, `.vsix` files and extension folders, and their token colors | Working |
 | [`bench`](crates/bench) | Measures startup, memory and CPU of XSCode and VS Code | Working |
-| [`agent`](crates/agent) | The Linux program that will run inside WSL | Builds and prints its version |
+| [`agent`](crates/agent) | The Linux program that runs inside WSL. The app carries it and installs it | Says what it is; files are next |
 | `workbench`, `search`, `git`, `lsp`, `terminal`, `fuzzy`, `exthost`, `ai` | See the [design document](docs/design/XSCode%20design%20document.md#crates) | Empty |
 
 [`vendor/gpui_platform_windows`](vendor/gpui_platform_windows) is GPUI's Windows backend with two
@@ -155,7 +156,7 @@ has the details.
 | M1 | Foundation: editing, files, settings, find and replace, auto-save | Done: 9 of 9 phases |
 | M2 | Syntax highlighting, folding, VS Code color and icon themes | Done |
 | M3 | Workbench: explorer, tabs, splits, command palette, search | Done |
-| M4 | WSL agent | In progress: 1 of 8 phases done |
+| M4 | WSL agent | In progress: 2 of 8 phases done |
 | M5 | Language servers, after which it should be usable every day | |
 | M6 | Terminal | |
 | M7 | Git | |

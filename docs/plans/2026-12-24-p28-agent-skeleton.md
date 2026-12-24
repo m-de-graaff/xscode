@@ -1620,3 +1620,12 @@ The body says what connecting does, that the window does not use it yet, and how
 2. **Placeholders.** None in the code: every step has its command or its block. The body of the pull request is written when it is opened.
 3. **Names.** The blocks are the commits' own code, so the names agree. `remote.rs` starts in Task 1 with `About` alone and gets the rest in Task 2.
 4. **Order.** Each block applies to the tree after the block before it. Task 1's `test-linux.ps1` is first used in Task 2, and Task 2's distro in Task 3.
+
+## Changes made while building
+
+- A code review after Task 2 led to these fixes, each with a test that failed before it. The blocks above show the code without them:
+  - **The agent could hang when nobody read its output any more.** Dropping tokio's runtime waits for the thread that reads standard input, before `process::exit` is reached. `stdio` now calls `shutdown_background`.
+  - **`connect` could wait without a limit for the errors of the host**, when a program that the host leaves behind keeps them open, as `ssh` can. It waits one second now, and shows what was said until then.
+  - **Two builds that connected to one distro at the same moment could remove each other's agent.** `INSTALL` takes a lock on `~/.xscode-server` with `flock` (a system without it goes on without a lock), and `connect` tries up to three times. Exit code 127 of the start script leads to another try too, and its words are kept: a shell says it of an agent that was just removed, but BusyBox also of a damaged one.
+- **Task 4:** "no agent stays behind" checked nothing on Alpine, because BusyBox's `readlink` takes one file. The script uses `ls -l` now, which was seen to find a running agent.
+- The distro `xscode-p28` was removed at the end of Task 4 and not at its start, for the tests of these fixes.

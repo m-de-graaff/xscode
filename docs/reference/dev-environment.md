@@ -9,17 +9,13 @@ How to set up this Windows machine to build the app and the agent.
 | Visual Studio Build Tools 2022 | 17.14, MSVC 14.44, Windows SDK 10.0.26100 | MSVC libraries, Windows SDK, `fxc.exe` for GPUI's shaders |
 | rustup | 1.29 | Installs the toolchain pinned in `rust-toolchain.toml` |
 | Rust | 1.100.1 | Pinned; GPUI needs the latest stable Rust |
-| Zig | 0.17.1 | Linker for the Linux agent |
-| `cargo-zigbuild` | 0.25.0 | Cross-compiles the agent to static musl from Windows |
 | `cargo-deny` | 0.22.2 | Licence, source and advisory checks (`deny.toml`); same version as CI |
 
 Install on a new machine:
 
 ```powershell
 winget install --id Rustlang.Rustup -e --source winget
-winget install --id zig.zig -e --source winget
 rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc,x86_64-unknown-linux-musl
-cargo install --locked cargo-zigbuild --version 0.25.0
 cargo install --locked cargo-deny --version 0.22.2
 ```
 
@@ -58,12 +54,15 @@ Enter-VsDevShell -VsInstallPath 'C:\Program Files (x86)\Microsoft Visual Studio\
 
 ```powershell
 cargo run -p app                                      # the GPUI window
-cargo zigbuild -p agent --target x86_64-unknown-linux-musl
-wsl -d Ubuntu-26.04 -- /mnt/d/repos/xscode/target/x86_64-unknown-linux-musl/debug/agent
+cargo build -p agent --target x86_64-unknown-linux-musl   # the agent alone
+scripts/test-linux.ps1 -Distro Ubuntu-24.04 -Package agent   # its Linux tests, in a distro
+scripts/check-wsl-agent.ps1                           # install and upgrade it in a new distro
 ```
 
-Always pass `-d Ubuntu-26.04`: the default distro is `docker-desktop`. Never build from `/mnt/d`
-inside WSL.
+`app` builds the agent too, as a release, and carries it. Rust's own `rust-lld` and musl link it, so
+it needs no Zig or C compiler. A crate that builds C code would, so the agent has none. Name the
+distro with `-d` or `-Distro`; the default one may be `docker-desktop`. Never build from `/mnt/d` inside
+WSL.
 
 Benchmarks (startup, idle memory and CPU, against VS Code) are in `docs/reference/benchmarks.md`.
 

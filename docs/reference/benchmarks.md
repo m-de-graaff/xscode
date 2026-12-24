@@ -43,7 +43,7 @@ checks or telemetry, no workspace trust prompt), so they differ only in extensio
 ```powershell
 pwsh -NoProfile -File scripts/bench-vscode.ps1
 cargo build --release -p app -p bench
-cargo zigbuild -p bench --target x86_64-unknown-linux-musl --release
+cargo build -p bench --target x86_64-unknown-linux-musl --release
 wsl -d Ubuntu-26.04 --exec bash -lc "mkdir -p ~/.cache/xscode-bench && cp /mnt/d/repos/xscode/target/x86_64-unknown-linux-musl/release/bench ~/.cache/xscode-bench/bench"
 ```
 
