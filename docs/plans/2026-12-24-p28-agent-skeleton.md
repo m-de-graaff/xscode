@@ -1632,4 +1632,5 @@ The body says what connecting does, that the window does not use it yet, and how
   - **`--check-wsl` could hang in place of its error**, for the same reason as the agent. It has the same fix, and a test that failed before it.
   - **`check-wsl-agent.ps1` ended with exit code 0 when the first connect failed**, as `return` skipped the last line.
   - The README says how to see the text of `--check-wsl` in a release build.
+- CI runs Ubuntu 26.04, whose `mkdir` says "Already exists" without the folder. `INSTALL` names the folder itself.
 - The distro `xscode-p28` was removed at the end of Task 4 and not at its start, for the tests of these fixes.

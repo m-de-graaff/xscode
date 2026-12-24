@@ -49,7 +49,11 @@ if [ "$(uname -m)" != x86_64 ]; then
 fi
 umask 077
 root=$HOME/.xscode-server
-mkdir -p "$root"
+# Not every mkdir names the folder in its error.
+if ! mkdir -p "$root"; then
+    echo "$root could not be made." >&2
+    exit 1
+fi
 # One at a time: each removes what the others install. A system without flock goes on without it.
 exec 9< "$root"
 flock 9 2>/dev/null || true
