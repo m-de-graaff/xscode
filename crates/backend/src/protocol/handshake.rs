@@ -73,7 +73,7 @@ async fn hear<R: AsyncRead + Unpin>(read: R) -> Result<(FrameReader<R>, Hello), 
         let ended = read.read_buf(&mut space).await? == 0;
         if !MAGIC.starts_with(&magic) {
             magic.extend_from_slice(read.buffer());
-            return Err(ProtocolError::NotAnAgent(text(&magic)));
+            return Err(ProtocolError::NotAnAgent(plain_text(&magic)));
         }
         if ended {
             return Err(ProtocolError::Broken("It ended before it began.".into()));
@@ -89,9 +89,9 @@ async fn hear<R: AsyncRead + Unpin>(read: R) -> Result<(FrameReader<R>, Hello), 
     }
 }
 
-/// What was said in place of a hello. `wsl.exe` writes its own errors in UTF-16, in the language of
+/// What was said in place of a hello, or beside it. `wsl.exe` writes its own errors in UTF-16, in the language of
 /// Windows, and the shell writes in UTF-8, so each line can be either.
-fn text(mut bytes: &[u8]) -> String {
+pub(crate) fn plain_text(mut bytes: &[u8]) -> String {
     let mut text = String::new();
     while !bytes.is_empty() {
         let (units, _) = bytes.as_chunks::<2>();

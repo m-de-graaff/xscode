@@ -10,7 +10,8 @@ backend.workspace = true
 tokio = { version = "1.54.2", features = ["io-std", "rt"] }
 
 [dev-dependencies]
-tokio = { version = "1.54.2", features = ["io-util", "macros", "process", "time"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["io-util", "macros", "process", "test-util", "time"] }
 
 [lints]
 workspace = true
