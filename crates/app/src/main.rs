@@ -1,6 +1,8 @@
 // Release builds are GUI programs: no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent;
+
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,10 +11,14 @@ use std::sync::Arc;
 struct Args {
     user_data_dir: Option<PathBuf>,
     file: Option<PathBuf>,
+    check_wsl: Option<String>,
 }
 
 fn main() {
     let args = parse_args(std::env::args_os().skip(1));
+    if let Some(distro) = args.check_wsl {
+        std::process::exit(agent::check_wsl(&distro));
+    }
     // A folder on the command line opens as the workspace, as `code <folder>` does.
     let path = args.file.and_then(absolute);
     let (folder, file) = match path {
@@ -35,13 +41,18 @@ fn absolute(path: PathBuf) -> Option<PathBuf> {
 }
 
 /// `--user-data-dir <dir>` keeps state in `<dir>` instead of `%LOCALAPPDATA%\xscode`, as in
-/// VS Code. The first argument that is not a flag is the file or folder to show.
+/// VS Code. `--check-wsl <distro>` connects to the agent in that distro, says so and stops, without a
+/// window: for `scripts/check-wsl-agent.ps1`. The first argument that is not a flag is the file or folder to show.
 fn parse_args(args: impl IntoIterator<Item = OsString>) -> Args {
     let mut parsed = Args::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--user-data-dir" {
             parsed.user_data_dir = args.next().map(PathBuf::from);
+        } else if arg == "--check-wsl" {
+            parsed.check_wsl = args
+                .next()
+                .map(|distro| distro.to_string_lossy().into_owned());
         } else if parsed.file.is_none() && !arg.to_string_lossy().starts_with('-') {
             parsed.file = Some(PathBuf::from(arg));
         }
@@ -75,6 +86,13 @@ mod tests {
     #[test]
     fn a_trailing_flag_without_a_value_is_ignored() {
         assert_eq!(parse(&["--user-data-dir"]).user_data_dir, None);
+    }
+
+    #[test]
+    fn check_wsl_takes_the_distro() {
+        let args = parse(&["--check-wsl", "Ubuntu-24.04"]);
+        assert_eq!(args.check_wsl.as_deref(), Some("Ubuntu-24.04"));
+        assert_eq!(args.file, None);
     }
 
     #[test]

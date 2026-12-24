@@ -80,6 +80,11 @@ dependencies = [
 [[package]]
 name = "agent"
 version = "0.0.0"
+dependencies = [
+ "backend",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "aho-corasick"
@@ -205,6 +210,8 @@ dependencies = [
  "backend",
  "embed-resource",
  "resvg",
+ "sha2",
+ "tokio",
  "ui",
 ]
 

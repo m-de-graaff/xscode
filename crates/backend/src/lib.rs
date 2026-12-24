@@ -5,6 +5,7 @@
 
 mod local;
 pub mod protocol;
+pub mod remote;
 mod watch;
 
 use std::path::{Path, PathBuf};

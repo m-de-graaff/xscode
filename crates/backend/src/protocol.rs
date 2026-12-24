@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub use client::{Answers, Connection};
+pub(crate) use handshake::plain_text;
 pub use handshake::{Hello, PROTOCOL};
 pub use server::{Cancelled, Items, Service, serve};
 

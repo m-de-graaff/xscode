@@ -171,8 +171,9 @@ WSL is the primary way of working, not an add-on: the code lives in the distro, 
 ### The agent
 
 - One static Linux binary (`x86_64-unknown-linux-musl`, a few MB), built from the same crates as the app: `search`, `git`, `lsp` process handling, PTY, file watching, `exthost`.
-- Installed by the app on first connect to `~/.<app>-server/<version>/` and replaced automatically when the app updates. Old versions are cleaned up.
-- Started with `wsl.exe -d <distro> -- <agent>`. One agent per distro, shared by all windows on that distro.
+- Installed by the app on first connect to `~/.xscode-server/<version>-<hash>/agent` and replaced automatically when the app updates. Old versions are cleaned up.
+- Started with `wsl.exe -d <distro> --cd ~ --exec /bin/sh -c <script>`. One agent per distro, shared by all windows on that distro.
+- **The agent, as built in P28** (`crates/backend/src/remote.rs`, `crates/agent`): `app.exe` carries the agent, about 1 MB, which its build script builds. The hash is that of the program, so an app only ever meets the agent it carries, and an upgrade is an agent that is not there yet. The script starts the agent or says that it is missing or has the wrong size; the app then sends it over standard input, and it gets its name only when it is whole. Installations take turns, with `flock`. A new distro takes one to three seconds, and one that has the agent 0.1 to 0.2 s. Errors of `wsl.exe` and the shell are shown in their own words. Sharing one agent between windows comes with the windows on a distro (P31).
 - Transport: stdio through `wsl.exe` first. Later, Hyper-V sockets (AF\_VSOCK), a direct host-to-VM socket that doesn't depend on WSL networking mode.
 
 ### Features that make it feel local
@@ -285,7 +286,7 @@ The app is built and run natively on Windows from a Dev Drive. The agent is cros
 
 - **Repo location:** a Windows Dev Drive (ReFS, Defender in performance mode), for example `D:\dev\<app>`. Defender scanning `target\` is the main cause of slow Rust builds on Windows.
 - **App toolchain:** `rustup` with the MSVC toolchain, Visual Studio Build Tools ("Desktop development with C++", which includes the Windows SDK), `rust-lld` as the linker. Optional: `sccache`, `cargo-nextest`.
-- **Agent:** `cargo zigbuild --target x86_64-unknown-linux-musl` from Windows, giving one static binary. A "deploy agent" command copies it into WSL and restarts it. Add a second clone inside WSL only when agent work needs Linux-native testing (inotify, PTY). Never build across `/mnt/d`.
+- **Agent:** built with the app, by `crates/app/build.rs`, for `x86_64-unknown-linux-musl`, giving one static binary. `rust-lld` links it, with the musl that comes with Rust, so there is no Zig or C compiler to install. The app puts it into WSL when it connects. `scripts/test-linux.ps1` runs Linux tests in a distro from Windows. Add a second clone inside WSL only when agent work needs Linux-native testing (inotify, PTY). Never build across `/mnt/d`.
 - **Debugging and profiling:** Visual Studio or RemedyBG for breakpoints, PIX or RenderDoc for GPU frames, Windows Performance Analyzer for memory and CPU.
 - **Editing until it is usable:** regular VS Code on Windows, opening the Dev Drive folder directly (not through Remote-WSL).
 - **Dogfooding:** once the WSL agent works, the agent's own code is opened in WSL through the editor itself.
@@ -532,7 +533,7 @@ Everything is Rust, built on GPUI for the UI, tokio for I/O, tree-sitter for syn
 | --- | --- | --- |
 | Language | Rust, stable channel, pinned in `rust-toolchain.toml` | Edition 2024 |
 | Windows target | `x86_64-pc-windows-msvc` | MSVC Build Tools and Windows SDK |
-| Agent target | `x86_64-unknown-linux-musl` (plus `aarch64` later) | Static binary, built with `cargo-zigbuild` |
+| Agent target | `x86_64-unknown-linux-musl` (plus `aarch64` later) | Static binary, linked with `rust-lld` |
 | Linker | `rust-lld` | Much faster links on Windows |
 | Build cache | `sccache` | Optional, helps CI most |
 | Licence and advisory checks | `cargo-deny` | Blocks licences outside the allow list in `deny.toml` (no GPL) and unknown sources; reports known vulnerabilities |
