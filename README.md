@@ -68,7 +68,7 @@ The first build takes a few minutes. It also builds the agent for Linux, which n
 | --- | --- |
 | `<file>` | Opens this file, or a new one with this name |
 | `--user-data-dir <dir>` | Keeps the app's state and settings in `<dir>` instead of `%LOCALAPPDATA%\xscode` |
-| `--check-wsl <distro>` | Installs and starts the agent in a WSL distro, prints what it says, and stops, without a window |
+| `--check-wsl <distro>` | Installs and starts the agent in a WSL distro, prints what it says, and stops, without a window. A release build has no console: add `2>&1 \| Out-Host` to see it |
 
 If linking fails with `could not open 'msvcrt.lib'`, see the fix in
 [the development environment guide](docs/reference/dev-environment.md#linking-fails-with-could-not-open-msvcrtlib).

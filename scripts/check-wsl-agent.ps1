@@ -54,7 +54,7 @@ try {
     $expected = '^agent \S+ on linux x86_64, (/root/\.xscode-server/[^/]+)/agent$'
     $first = Connect-Agent
     Test-That "a new distro connects ($($first.Ms) ms)" ($first.Code -eq 0 -and $first.Said -match $expected) $first.Said
-    if ($first.Said -notmatch $expected) { return }
+    if ($script:failed) { exit 1 }
     $current = $Matches[1]
 
     $inode = Invoke-Distro "stat -c %i $current/agent"

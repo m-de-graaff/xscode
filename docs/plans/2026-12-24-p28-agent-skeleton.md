@@ -1628,4 +1628,8 @@ The body says what connecting does, that the window does not use it yet, and how
   - **`connect` could wait without a limit for the errors of the host**, when a program that the host leaves behind keeps them open, as `ssh` can. It waits one second now, and shows what was said until then.
   - **Two builds that connected to one distro at the same moment could remove each other's agent.** `INSTALL` takes a lock on `~/.xscode-server` with `flock` (a system without it goes on without a lock), and `connect` tries up to three times. Exit code 127 of the start script leads to another try too, and its words are kept: a shell says it of an agent that was just removed, but BusyBox also of a damaged one.
 - **Task 4:** "no agent stays behind" checked nothing on Alpine, because BusyBox's `readlink` takes one file. The script uses `ls -l` now, which was seen to find a running agent.
+- A second review, before the pull request was ready, led to these:
+  - **`--check-wsl` could hang in place of its error**, for the same reason as the agent. It has the same fix, and a test that failed before it.
+  - **`check-wsl-agent.ps1` ended with exit code 0 when the first connect failed**, as `return` skipped the last line.
+  - The README says how to see the text of `--check-wsl` in a release build.
 - The distro `xscode-p28` was removed at the end of Task 4 and not at its start, for the tests of these fixes.
