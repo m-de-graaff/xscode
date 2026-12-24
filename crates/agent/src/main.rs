@@ -31,12 +31,15 @@ fn service() -> Service {
 fn stdio() -> Result<(), ProtocolError> {
     // One thread is enough: work that takes long goes to the threads of `spawn_blocking`.
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
-    runtime.block_on(serve(
+    let served = runtime.block_on(serve(
         tokio::io::stdin(),
         tokio::io::stdout(),
         VERSION,
         &service(),
-    ))
+    ));
+    // A thread of tokio may still wait for input. Dropping the runtime would wait for it.
+    runtime.shutdown_background();
+    served
 }
 
 fn main() {
@@ -54,7 +57,6 @@ fn main() {
             1
         }
     };
-    // A thread of tokio may still wait for input, and would hold up a normal end.
     std::process::exit(code);
 }
 
