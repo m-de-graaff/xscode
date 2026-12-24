@@ -197,8 +197,10 @@ impl Waiting {
         }
     }
 
-    /// The first reason stays.
+    /// The first reason stays. Who knows the reason can add nothing more, so both happen under the
+    /// lock.
     fn close(&self, reason: String) {
+        let mut requests = self.lock();
         self.closed.send_if_modified(|closed| {
             let first = closed.is_none();
             if first {
@@ -206,7 +208,7 @@ impl Waiting {
             }
             first
         });
-        self.lock().take();
+        requests.take();
     }
 
     fn reason(&self) -> String {
@@ -286,4 +288,26 @@ impl<T: Request> Drop for Answers<T> {
 
 fn fault<E>(error: rmp_serde::decode::Error) -> CallError<E> {
     CallError::Fault(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_added_once_the_reason_is_known() {
+        for _ in 0..2000 {
+            let waiting = Waiting {
+                requests: Mutex::new(Some(HashMap::new())),
+                closed: watch::Sender::new(None),
+            };
+            std::thread::scope(|scope| {
+                scope.spawn(|| waiting.close("The agent has stopped.".into()));
+                while waiting.closed.borrow().is_none() {
+                    std::hint::spin_loop();
+                }
+                assert!(!waiting.add(1, flume::unbounded().0));
+            });
+        }
+    }
 }
