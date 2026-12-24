@@ -89,11 +89,19 @@ async fn hear<R: AsyncRead + Unpin>(read: R) -> Result<(FrameReader<R>, Hello), 
     }
 }
 
-/// What was said in place of a hello. `wsl.exe` writes its own errors in UTF-16, which is ASCII
-/// with zeros in between.
+/// What was said in place of a hello. `wsl.exe` writes its own errors in UTF-16, in the language of
+/// Windows. The high byte of a space or the end of a line is zero there, and UTF-8 has no zeros.
 fn text(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes).replace('\0', "");
-    text.trim().chars().take(1000).collect()
+    let (units, _) = bytes.as_chunks::<2>();
+    let text = if units.iter().any(|unit| unit[1] == 0) {
+        let units: Vec<u16> = units.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    let text = text.replace('\0', "");
+    let text = text.trim_start_matches('\u{feff}').trim();
+    text.chars().take(1000).collect()
 }
 
 #[cfg(test)]
@@ -157,14 +165,17 @@ mod tests {
         // Shorter than what an agent starts with.
         assert_eq!(hear(b"no").await, ProtocolError::NotAnAgent("no".into()));
         // As `wsl.exe` writes it.
-        let utf16: Vec<u8> = "There is no distribution."
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        assert_eq!(
-            hear(&utf16).await,
-            ProtocolError::NotAnAgent("There is no distribution.".into())
-        );
+        for said in [
+            "There is no distribution.",
+            "Le système n’a pas été trouvé.",
+            "ディストリビューションがありません。",
+        ] {
+            let utf16: Vec<u8> = format!("{said}\r\n")
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            assert_eq!(hear(&utf16).await, ProtocolError::NotAnAgent(said.into()));
+        }
     }
 
     #[tokio::test]
