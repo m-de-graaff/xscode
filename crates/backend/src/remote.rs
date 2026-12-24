@@ -7,6 +7,7 @@
 //! An upgrade is an agent with an id that is not there yet, and it removes the ones before it.
 
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,10 @@ use crate::protocol::{Connection, ProtocolError, Request, plain_text};
 /// How long a step may take. A distro that is not running starts first, which takes seconds.
 const LIMIT: Duration = Duration::from_secs(60);
 
+/// How often the agent is installed before it is given up. Another build that installs its own at
+/// the same moment removes this one.
+const TRIES: usize = 3;
+
 /// Starts the agent `$1` of `$2` bytes. The size tells a file that a crash of the system has left
 /// without its content.
 const START: &str = r#"
@@ -31,6 +36,10 @@ exec "$agent" --stdio
 /// The exit code of [`START`] when the agent is not there.
 const MISSING: i32 = 97;
 
+/// The exit code of a shell that does not find a program. Another build may have removed the agent
+/// after [`START`] has seen it, but some shells say this of a damaged program too.
+const NOT_FOUND: i32 = 127;
+
 /// Makes its input the agent `$1` of `$2` bytes. The name appears only once the file is whole.
 const INSTALL: &str = r#"
 set -e
@@ -40,6 +49,10 @@ if [ "$(uname -m)" != x86_64 ]; then
 fi
 umask 077
 root=$HOME/.xscode-server
+mkdir -p "$root"
+# One at a time: each removes what the others install. A system without flock goes on without it.
+exec 9< "$root"
+flock 9 2>/dev/null || true
 mkdir -p "$root/$1"
 new=$root/$1/new.$$
 trap 'rm -f "$new"' EXIT
@@ -140,33 +153,45 @@ pub async fn connect(
     agent: &Agent<'_>,
     version: &str,
 ) -> Result<Connection, ConnectError> {
-    if let Some(connection) = start(host, agent, version).await? {
-        return Ok(connection);
+    let mut failed = None;
+    for _ in 0..TRIES {
+        failed = match start(host, agent, version).await? {
+            Started::Agent(connection) => return Ok(connection),
+            Started::NotFound(error) => Some(error),
+            Started::Missing => timeout(LIMIT, install(host, agent))
+                .await
+                .map_err(|_| ConnectError::TimedOut)?
+                .err(),
+        };
     }
-    timeout(LIMIT, install(host, agent))
-        .await
-        .map_err(|_| ConnectError::TimedOut)??;
-    start(host, agent, version)
-        .await?
-        .ok_or_else(|| ConnectError::Install("It is not there afterwards.".into()))
+    Err(match start(host, agent, version).await? {
+        Started::Agent(connection) => return Ok(connection),
+        Started::NotFound(error) => error,
+        Started::Missing => {
+            failed.unwrap_or_else(|| ConnectError::Install("It is not there afterwards.".into()))
+        }
+    })
 }
 
-/// `None` when the agent is not installed.
-async fn start(
-    host: &Host,
-    agent: &Agent<'_>,
-    version: &str,
-) -> Result<Option<Connection>, ConnectError> {
+enum Started {
+    Agent(Connection),
+    /// It is not installed.
+    Missing,
+    /// It was there, and the shell did not find it.
+    NotFound(ConnectError),
+}
+
+async fn start(host: &Host, agent: &Agent<'_>, version: &str) -> Result<Started, ConnectError> {
     let mut child = host.spawn(START, &[agent.id, &agent.bytes.len().to_string()])?;
     let (read, write) = (child.stdout.take(), child.stdin.take());
     let (read, write) = (read.expect("it is piped"), write.expect("it is piped"));
-    let errors = read_errors(child.stderr.take().expect("it is piped"));
+    let (errors, all_read) = read_errors(child.stderr.take().expect("it is piped"));
     let shake = Connection::connect(read, write, version);
     let error = match timeout(LIMIT, shake).await {
         Ok(Ok(connection)) => {
             // It ends when the connection does, as that closes its input.
             tokio::spawn(async move { child.wait().await });
-            return Ok(Some(connection));
+            return Ok(Started::Agent(connection));
         }
         Ok(Err(error)) => error,
         Err(_) => return Err(ConnectError::TimedOut),
@@ -176,33 +201,43 @@ async fn start(
     }
     // It has stopped, or it said something else than an agent does.
     let ended = timeout(Duration::from_secs(5), child.wait()).await;
-    if matches!(ended, Ok(Ok(status)) if status.code() == Some(MISSING)) {
-        return Ok(None);
+    let code = ended.ok().and_then(Result::ok).and_then(|it| it.code());
+    if code == Some(MISSING) {
+        return Ok(Started::Missing);
     }
     drop(child);
-    let said = plain_text(&errors.await.unwrap_or_default());
-    Err(match error {
+    // A program that the host leaves behind can keep this open.
+    let _ = timeout(Duration::from_secs(1), all_read).await;
+    let said = plain_text(&errors.lock().expect("reading does not panic"));
+    let error = match error {
         ProtocolError::NotAnAgent(text) => {
             ConnectError::Start(format!("{text}\n{said}").trim().to_owned())
         }
         _ if !said.is_empty() => ConnectError::Start(said),
         error => ConnectError::Protocol(error),
-    })
+    };
+    if code == Some(NOT_FOUND) {
+        Ok(Started::NotFound(error))
+    } else {
+        Err(error)
+    }
 }
 
 /// Reads what the host says on the side, all of it, so that it never waits to say more. Gives the
-/// start.
-fn read_errors(mut errors: ChildStderr) -> JoinHandle<Vec<u8>> {
-    tokio::spawn(async move {
-        let mut start = Vec::new();
+/// start of it so far, and the task that reads.
+fn read_errors(mut errors: ChildStderr) -> (Arc<Mutex<Vec<u8>>>, JoinHandle<()>) {
+    let start = Arc::new(Mutex::new(Vec::new()));
+    let said = start.clone();
+    let all_read = tokio::spawn(async move {
         let mut buffer = [0; 1024];
         while let Ok(size @ 1..) = errors.read(&mut buffer).await {
-            if start.len() < 4096 {
-                start.extend_from_slice(&buffer[..size]);
+            let mut said = said.lock().expect("reading does not panic");
+            if said.len() < 4096 {
+                said.extend_from_slice(&buffer[..size]);
             }
         }
-        start
-    })
+    });
+    (start, all_read)
 }
 
 async fn install(host: &Host, agent: &Agent<'_>) -> Result<(), ConnectError> {

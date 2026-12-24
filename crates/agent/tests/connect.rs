@@ -125,6 +125,18 @@ async fn two_windows_can_install_it_at_the_same_time() {
     assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
 }
 
+/// Each removes the agents of other builds, also one that is just being installed.
+#[tokio::test]
+async fn two_builds_can_install_theirs_at_the_same_time() {
+    for _ in 0..5 {
+        let system = System::new();
+        let (one, two) = tokio::join!(system.connect("1"), system.connect("2"));
+        for app in [one.unwrap(), two.unwrap()] {
+            assert!(app.call(&About {}).await.is_ok());
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_failed_installation_says_why() {
     let system = System::new();
@@ -156,6 +168,22 @@ async fn a_host_that_is_not_there_is_an_error() {
     let error = error.err().unwrap();
     assert!(matches!(error, ConnectError::Launch(..)), "{error:?}");
     assert!(error.to_string().contains("no-such-program"), "{error}");
+}
+
+/// As `ssh` does, which can leave a program behind that keeps the connection for the next time.
+#[tokio::test]
+async fn a_program_that_the_host_leaves_behind_does_not_hold_up_the_error() {
+    let system = System::new();
+    let agent = Agent {
+        id: "1",
+        bytes: &system.agent,
+    };
+    let started = Instant::now();
+    let script = "sleep 30 </dev/null >/dev/null & echo No such host. >&2; exit 1";
+    let host = Host::new("sh", &["-c", script]);
+    let error = connect(&host, &agent, "app 1").await.err().unwrap();
+    assert_eq!(error, ConnectError::Start("No such host.".into()));
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 /// The clock of this test jumps ahead when there is nothing to do but wait.
