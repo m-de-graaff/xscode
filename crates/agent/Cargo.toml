@@ -6,6 +6,11 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+backend.workspace = true
+tokio = { version = "1.54.2", features = ["io-std", "rt"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["io-util", "macros", "process", "time"] }
 
 [lints]
 workspace = true
