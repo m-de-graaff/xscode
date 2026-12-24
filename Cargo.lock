@@ -210,6 +210,8 @@ dependencies = [
  "backend",
  "embed-resource",
  "resvg",
+ "sha2",
+ "tokio",
  "ui",
 ]
 
