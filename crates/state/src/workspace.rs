@@ -6,6 +6,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use backend::wsl::WslPath;
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 
@@ -16,8 +17,15 @@ use crate::editors::{EditorsState, Resource};
 pub struct WorkspaceId(String);
 
 impl WorkspaceId {
-    /// The id of a folder on this machine. `None` when the folder cannot be read.
+    /// The id of a folder. `None` when it is on this machine and cannot be read. One in a WSL distro
+    /// is not looked at, as that would start the distro and wait for it: its path is the id, as
+    /// VS Code does for a remote folder.
     pub fn for_folder(folder: &Path) -> Option<Self> {
+        if WslPath::parse(folder).is_some() {
+            // Without a `\` at the end.
+            let folder: PathBuf = folder.components().collect();
+            return Some(Self::for_folder_path(&fs_path(&folder), None));
+        }
         let metadata = std::fs::metadata(folder).ok()?;
         if !metadata.is_dir() {
             return None;
@@ -226,6 +234,16 @@ mod tests {
             .unwrap()
             .as_millis();
         assert_eq!(id.as_str(), md5_hex(format!("{lower}{millis}").as_bytes()));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_folder_in_a_distro_has_an_id_without_being_read() {
+        let id = |folder: &str| WorkspaceId::for_folder(Path::new(folder)).unwrap();
+        let folder = r"\\wsl.localhost\no-such-distro\home\me";
+        assert_eq!(id(folder).as_str(), md5_hex(folder.as_bytes()));
+        assert_eq!(id(r"\\wsl.localhost\no-such-distro\home\me\"), id(folder));
+        assert_ne!(id(r"\\wsl.localhost\no-such-distro\home\Me"), id(folder));
     }
 
     #[test]

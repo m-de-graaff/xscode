@@ -7,8 +7,9 @@ mod local;
 pub mod protocol;
 pub mod remote;
 mod watch;
+pub mod wsl;
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::time::SystemTime;
 
@@ -63,8 +64,14 @@ pub struct Stat {
     pub size: u64,
 }
 
-/// The path of `child` below `parent`, or `None` when it is not below it. Case is ignored on
-/// Windows, as its file systems do.
+/// Whether names at this path that differ only in case are the same: on Windows, but not in a WSL
+/// distro.
+pub fn ignores_case(path: &Path) -> bool {
+    cfg!(windows) && wsl::WslPath::parse(path).is_none()
+}
+
+/// The path of `child` below `parent`, or `None` when it is not below it. Case is ignored where the
+/// file system does ([`ignores_case`]).
 pub fn relative(parent: &Path, child: &Path) -> Option<PathBuf> {
     if let Ok(rest) = child.strip_prefix(parent) {
         return Some(rest.to_owned());
@@ -72,13 +79,18 @@ pub fn relative(parent: &Path, child: &Path) -> Option<PathBuf> {
     if !cfg!(windows) {
         return None;
     }
+    let ignores_case = ignores_case(parent);
     let (mut parents, mut children) = (parent.components(), child.components());
     for part in parents.by_ref() {
         let other = children.next()?;
-        let same = part
-            .as_os_str()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&other.as_os_str().to_string_lossy());
+        // The name of a distro has no case either.
+        let same = if ignores_case || matches!(part, Component::Prefix(_)) {
+            part.as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&other.as_os_str().to_string_lossy())
+        } else {
+            part == other
+        };
         if !same {
             return None;
         }
@@ -155,4 +167,23 @@ pub enum FileError {
     /// Anything else, in the words of the system.
     #[error("{0}")]
     Other(String),
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn case_counts_in_a_distro_only() {
+        let below = |parent: &str, child: &str| relative(Path::new(parent), Path::new(child));
+        assert_eq!(below(r"C:\Dev", r"c:\dev\A.rs"), Some("A.rs".into()));
+        let root = r"\\wsl.localhost\Ubuntu\home\me";
+        assert_eq!(
+            below(root, r"\\WSL.localhost\ubuntu\home\me\A.rs"),
+            Some("A.rs".into())
+        );
+        assert_eq!(below(root, r"\\wsl.localhost\Ubuntu\home\Me\A.rs"), None);
+        assert!(ignores_case(Path::new(r"C:\dev")));
+        assert!(!ignores_case(Path::new(root)));
+    }
 }

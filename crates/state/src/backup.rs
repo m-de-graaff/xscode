@@ -80,6 +80,9 @@ impl Resource {
             let windows = path.len() > 2 && path.as_bytes()[2] == b':';
             let path = if cfg!(windows) && windows {
                 path[1..].replace('/', "\\")
+            } else if cfg!(windows) && path.starts_with("//") {
+                // `\\server\share\a`, as a path in a WSL distro.
+                path.replace('/', "\\")
             } else {
                 path
             };
@@ -398,5 +401,16 @@ mod tests {
         let resource = Resource::Untitled("Untitled-1".into());
         assert_eq!(resource.to_uri(), "untitled:Untitled-1");
         assert_eq!(Resource::from_uri("untitled:Untitled-1"), Some(resource));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_file_in_a_distro_comes_back_as_it_was_written() {
+        let path = r"\\wsl.localhost\Ubuntu\home\me\a b.rs";
+        let uri = Resource::File(path.into()).to_uri();
+        let Some(Resource::File(back)) = Resource::from_uri(&uri) else {
+            panic!("{uri}");
+        };
+        assert_eq!(back.to_str(), Some(path));
     }
 }
