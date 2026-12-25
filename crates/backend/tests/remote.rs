@@ -316,6 +316,145 @@ mod places {
         assert_eq!(moved, Err(FileError::NotFound));
         assert_eq!(fs::read(there.path().join("a")).unwrap(), b"kept");
     }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let entries = fs::read_dir(folder).unwrap();
+        let mut names: Vec<_> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// `/mnt/c` in a distro is the `C:` of Windows.
+    #[tokio::test]
+    async fn the_same_folder_by_two_paths_loses_nothing() {
+        let dir = tempdir().unwrap();
+        let places = places().0;
+        let (here, there) = (dir.path(), distro(&dir));
+        fs::create_dir_all(here.join("src/deep")).unwrap();
+        fs::write(here.join("src/a"), "a").unwrap();
+        fs::write(here.join("b"), "b").unwrap();
+
+        soon(places.rename(&here.join("b"), &there.join("b"), true))
+            .await
+            .unwrap();
+        let copied = soon(places.copy(&here.join("b"), &there.join("B"), true)).await;
+        assert_eq!(copied, Err(FileError::Exists));
+        soon(places.rename(&here.join("src"), &there.join("src"), true))
+            .await
+            .unwrap();
+        for to in ["src/deep/src", "src/src"] {
+            let copied = soon(places.copy(&here.join("src"), &there.join(to), false)).await;
+            assert_eq!(copied, Err(FileError::IntoItself), "{to}");
+        }
+        assert_eq!(names(here), ["b", "src"]);
+        assert_eq!(names(&here.join("src")), ["a", "deep"]);
+        assert_eq!(names(&here.join("src/deep")), [""; 0]);
+
+        // Another name there is a move as any other.
+        soon(places.rename(&here.join("b"), &there.join("c"), false))
+            .await
+            .unwrap();
+        assert_eq!(names(here), ["c", "src"]);
+    }
+
+    /// A distro with a folder of two files that Windows gives one name, or of a link to nothing.
+    struct Odd(&'static [&'static str]);
+
+    impl Backend for Odd {
+        fn read(&self, path: &Path) -> backend::Reply<backend::FileContent> {
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            Box::pin(async move {
+                if name == "link" {
+                    return Err(FileError::NotFound);
+                }
+                let modified = std::time::UNIX_EPOCH;
+                let bytes = name.into_bytes();
+                let size = bytes.len() as u64;
+                let stat = backend::FileStat { modified, size };
+                Ok(backend::FileContent { bytes, stat })
+            })
+        }
+
+        fn write(
+            &self,
+            _: &Path,
+            _: Vec<u8>,
+            _: WriteOptions,
+        ) -> backend::Reply<backend::FileStat> {
+            unreachable!()
+        }
+
+        fn list(&self, _: &Path) -> backend::Reply<Vec<backend::DirEntry>> {
+            let entry = |name: &&str| backend::DirEntry {
+                name: (*name).to_owned(),
+                is_folder: false,
+                modified: None,
+            };
+            let entries = self.0.iter().map(entry).collect();
+            Box::pin(async move { Ok(entries) })
+        }
+
+        fn stat(&self, path: &Path) -> backend::Reply<backend::Stat> {
+            let found = path.ends_with("src");
+            Box::pin(async move {
+                let stat = backend::Stat {
+                    is_folder: true,
+                    modified: std::time::UNIX_EPOCH,
+                    size: 0,
+                };
+                if found {
+                    Ok(stat)
+                } else {
+                    Err(FileError::NotFound)
+                }
+            })
+        }
+
+        fn create_folder(&self, _: &Path) -> backend::Reply<()> {
+            unreachable!()
+        }
+
+        fn rename(&self, _: &Path, _: &Path, _: bool) -> backend::Reply<()> {
+            unreachable!()
+        }
+
+        fn copy(&self, _: &Path, _: &Path, _: bool) -> backend::Reply<()> {
+            unreachable!()
+        }
+
+        fn delete(&self, _: &Path, _: bool) -> backend::Reply<()> {
+            panic!("the source is deleted")
+        }
+
+        fn has_trash(&self, _: &Path) -> bool {
+            false
+        }
+
+        fn watch(&self, _: &Path, _: &[String]) -> Result<Watch, FileError> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_copy_that_fails_leaves_what_was_there() {
+        for (inside, said) in [
+            (&["a", "A"][..], "differ only in case"),
+            (&["a", "link"], "link"),
+        ] {
+            let dir = tempdir().unwrap();
+            let to = dir.path().join("src");
+            fs::create_dir(&to).unwrap();
+            fs::write(to.join("old"), "").unwrap();
+            let places = Places::new(move |_| Arc::new(Odd(inside)));
+            let from = Path::new(r"\\wsl.localhost\U\src");
+            let error = soon(places.rename(from, &to, true)).await.unwrap_err();
+            assert!(error.to_string().contains(said), "{error}");
+            assert_eq!(names(dir.path()), ["src"]);
+            assert_eq!(names(&to), ["old"]);
+        }
+    }
 }
 
 /// Waits as the app does: on a thread that tokio knows nothing of.

@@ -21,10 +21,10 @@ impl WorkspaceId {
     /// is not looked at, as that would start the distro and wait for it: its path is the id, as
     /// VS Code does for a remote folder.
     pub fn for_folder(folder: &Path) -> Option<Self> {
-        if WslPath::parse(folder).is_some() {
-            // Without a `\` at the end.
-            let folder: PathBuf = folder.components().collect();
-            return Some(Self::for_folder_path(&fs_path(&folder), None));
+        if let Some(WslPath { distro, path }) = WslPath::parse(folder) {
+            // However the folder is written: the name of a distro has no case.
+            let folder = format!("//wsl.localhost/{}{path}", distro.to_lowercase());
+            return Some(Self::for_folder_path(&fs_path(Path::new(&folder)), None));
         }
         let metadata = std::fs::metadata(folder).ok()?;
         if !metadata.is_dir() {
@@ -244,6 +244,7 @@ mod tests {
         assert_eq!(id(folder).as_str(), md5_hex(folder.as_bytes()));
         assert_eq!(id(r"\\wsl.localhost\no-such-distro\home\me\"), id(folder));
         assert_ne!(id(r"\\wsl.localhost\no-such-distro\home\Me"), id(folder));
+        assert_eq!(id(r"\\wsl$\No-Such-Distro\home\me"), id(folder));
     }
 
     #[test]

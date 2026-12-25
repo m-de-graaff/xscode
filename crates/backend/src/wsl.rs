@@ -6,7 +6,7 @@
 //! Linux allows characters in names that Windows does not. They are written as WSL itself writes
 //! them, as the character 0xF000 further on.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const ROOTS: [&str; 2] = [r"\\wsl.localhost\", r"\\wsl$\"];
 
@@ -42,6 +42,18 @@ impl WslPath {
             path: if path.is_empty() { "/".into() } else { path },
         })
     }
+}
+
+/// The path as the app writes it: `\\wsl.localhost` in place of `\\wsl$`, which is the same. A path
+/// that is not in a distro stays as it is.
+pub fn usual(path: &Path) -> PathBuf {
+    let old = ROOTS[1];
+    let text = path.to_string_lossy().replace('/', "\\");
+    let start = text.get(..old.len());
+    if WslPath::parse(path).is_some() && start.is_some_and(|it| it.eq_ignore_ascii_case(old)) {
+        return PathBuf::from(format!("{}{}", ROOTS[0], &text[old.len()..]));
+    }
+    path.to_owned()
 }
 
 /// The path that Linux has for a path in a distro.
@@ -94,6 +106,17 @@ mod tests {
             at("/home/me")
         );
         assert_eq!(parse(r"\\wsl.localhost\Ubuntu-24.04"), at("/"));
+    }
+
+    #[test]
+    fn the_old_root_is_written_as_the_new_one() {
+        let usual = |path: &str| usual(Path::new(path)).to_str().unwrap().to_owned();
+        let new = r"\\wsl.localhost\Ubuntu\home\me\";
+        assert_eq!(usual(r"\\WSL$\Ubuntu\home\me\"), new);
+        assert_eq!(usual("//wsl$/Ubuntu/home/me/"), new);
+        for path in [new, r"C:\wsl$\a", r"\\server\wsl$\a"] {
+            assert_eq!(usual(path), path);
+        }
     }
 
     #[test]

@@ -74,8 +74,10 @@ impl Folders {
             match change.kind {
                 ChangeKind::Deleted => self.remove(&change.path),
                 ChangeKind::Added => self.add(&change.path, Some(&mut found)),
-                // The system lost track: there may be folders that it did not tell of.
+                // The system lost track: there may be folders that it did not tell of, also in the
+                // place of one that is watched. Watching one twice is watching it once.
                 ChangeKind::Updated if change.path == self.root => {
+                    self.watched.clear();
                     self.add(&change.path, None);
                 }
                 ChangeKind::Updated => {}
@@ -157,5 +159,33 @@ impl Folders {
         for folder in gone {
             self.watched.remove(&folder);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::MetadataExt;
+
+    use super::*;
+
+    #[test]
+    fn a_folder_made_again_while_the_system_lost_track_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, folder) = (dir.path(), dir.path().join("gen"));
+        fs::create_dir(&folder).unwrap();
+        let watcher = notify::recommended_watcher(|_| {}).unwrap();
+        let (mut folders, _watcher) = Folders::new(root, GlobSet::empty(), watcher).unwrap();
+        fs::rename(&folder, root.join("before")).unwrap();
+        fs::create_dir(&folder).unwrap();
+        folders.follow(&mut vec![FileChange {
+            path: root.to_owned(),
+            kind: ChangeKind::Updated,
+        }]);
+        let inode = format!(" ino:{:x} ", fs::metadata(&folder).unwrap().ino());
+        let watched = fs::read_dir("/proc/self/fdinfo")
+            .unwrap()
+            .filter_map(|entry| fs::read_to_string(entry.unwrap().path()).ok())
+            .any(|info| info.contains(&inode));
+        assert!(watched);
     }
 }

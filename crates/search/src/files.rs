@@ -172,7 +172,9 @@ impl FileIndex {
         let mut list_again: Vec<PathBuf> = Vec::new();
         for change in changes {
             let path = normalized(&change.path);
-            if !path.starts_with(&self.root) || path == self.root {
+            // A root that changed: anything in it may have, as after the watcher lost track.
+            let is_root = path == self.root;
+            if !path.starts_with(&self.root) || is_root && change.kind == ChangeKind::Deleted {
                 continue;
             }
             if change.kind != ChangeKind::Deleted {
@@ -606,5 +608,13 @@ mod tests {
             &cancel,
         );
         assert!(!unchanged);
+        // The watcher lost track, or has only begun: anything may have changed.
+        fs::remove_file(dir.path().join("src/a.rs")).unwrap();
+        fs::write(dir.path().join("src/f.rs"), "").unwrap();
+        assert!(index.apply_changes(&[change("", ChangeKind::Updated)], &options, &cancel));
+        assert_eq!(
+            index.relative_paths(),
+            [".gitignore", "src/d.rs", "src/f.rs", "src/new/c.rs"]
+        );
     }
 }
