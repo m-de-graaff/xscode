@@ -4,6 +4,7 @@
 //! own calls.
 
 mod local;
+mod places;
 pub mod protocol;
 pub mod remote;
 mod time;
@@ -17,6 +18,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 pub use local::LocalBackend;
+pub use places::Places;
 pub use remote::RemoteBackend;
 pub use watch::{ChangeKind, Changes, FileChange, Watch, coalesce};
 

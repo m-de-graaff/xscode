@@ -239,6 +239,85 @@ async fn a_folder_that_cannot_be_watched_says_so() {
     assert!(soon(watch.next()).await.is_none());
 }
 
+/// A path in a distro that is a temporary folder.
+#[cfg(windows)]
+mod places {
+    use backend::{Places, wsl};
+
+    use super::*;
+
+    fn in_temp(path: &Path) -> Option<String> {
+        let path = wsl::WslPath::parse(path)?;
+        let folder = std::env::temp_dir().join(path.distro);
+        Some(format!("{}{}", folder.to_str()?, path.path))
+    }
+
+    fn places() -> (Places, Arc<AtomicUsize>) {
+        let (runtime, made) = (Handle::current(), Arc::new(AtomicUsize::new(0)));
+        let count = made.clone();
+        let places = Places::new(move |_| {
+            count.fetch_add(1, Ordering::Relaxed);
+            let connect = || async { Ok(connect().await.0) };
+            Arc::new(RemoteBackend::new(runtime.clone(), in_temp, connect))
+        });
+        (places, made)
+    }
+
+    /// The folder in the distro, as the app writes it.
+    fn distro(dir: &TempDir) -> PathBuf {
+        let name = dir.path().file_name().unwrap().to_str().unwrap();
+        PathBuf::from(format!(r"\\wsl.localhost\{name}"))
+    }
+
+    #[tokio::test]
+    async fn a_path_says_where_a_file_is() {
+        let (here, there) = (tempdir().unwrap(), tempdir().unwrap());
+        let (places, made) = places();
+        fs::write(here.path().join("a"), "here").unwrap();
+        fs::write(there.path().join("a"), "there").unwrap();
+        let read = async |path: PathBuf| soon(places.read(&path)).await.unwrap().bytes;
+        assert_eq!(read(here.path().join("a")).await, b"here");
+        assert_eq!(made.load(Ordering::Relaxed), 0);
+        assert_eq!(read(distro(&there).join("a")).await, b"there");
+        let upper = distro(&there).to_str().unwrap().to_uppercase();
+        assert_eq!(read(PathBuf::from(upper).join("a")).await, b"there");
+        assert_eq!(made.load(Ordering::Relaxed), 1);
+        assert!(places.has_trash(here.path()) && !places.has_trash(&distro(&there)));
+    }
+
+    #[tokio::test]
+    async fn folders_go_from_one_place_to_the_other() {
+        let (here, there) = (tempdir().unwrap(), tempdir().unwrap());
+        let places = places().0;
+        fs::create_dir_all(here.path().join("src/deep")).unwrap();
+        fs::write(here.path().join("src/deep/a.rs"), "a").unwrap();
+        fs::write(here.path().join("src/b.rs"), "b").unwrap();
+        let (from, to) = (here.path().join("src"), distro(&there).join("src"));
+        soon(places.copy(&from, &to, false)).await.unwrap();
+        assert_eq!(fs::read(there.path().join("src/deep/a.rs")).unwrap(), b"a");
+        assert!(from.join("b.rs").exists());
+
+        let again = soon(places.copy(&from, &to, false)).await;
+        assert_eq!(again, Err(FileError::Exists));
+        // The folder that is there goes as a whole.
+        fs::write(there.path().join("src/old"), "").unwrap();
+        soon(places.rename(&from, &to, true)).await.unwrap();
+        assert!(!from.exists() && !there.path().join("src/old").exists());
+        assert_eq!(fs::read(there.path().join("src/b.rs")).unwrap(), b"b");
+    }
+
+    #[tokio::test]
+    async fn a_source_that_is_not_there_deletes_nothing() {
+        let (here, there) = (tempdir().unwrap(), tempdir().unwrap());
+        fs::write(there.path().join("a"), "kept").unwrap();
+        let places = places().0;
+        let to = distro(&there).join("a");
+        let moved = soon(places.rename(&here.path().join("a"), &to, true)).await;
+        assert_eq!(moved, Err(FileError::NotFound));
+        assert_eq!(fs::read(there.path().join("a")).unwrap(), b"kept");
+    }
+}
+
 /// Waits as the app does: on a thread that tokio knows nothing of.
 fn wait<T>(future: impl Future<Output = T>) -> T {
     struct Unpark(std::thread::Thread);

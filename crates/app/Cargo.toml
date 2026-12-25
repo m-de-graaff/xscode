@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 backend.workspace = true
-tokio = { version = "1.54.2", features = ["rt"] }
+tokio = { version = "1.54.2", features = ["rt", "rt-multi-thread"] }
 ui.workspace = true
 
 [build-dependencies]
