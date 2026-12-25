@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-Checks that the app connects to a WSL distro that has never seen it, and upgrades its agent there.
+Checks that the app connects to a WSL distro that has never seen it, upgrades its agent there, and uses
+the files there.
 
 .DESCRIPTION
 Makes a new distro, xscode-check, from a root file system, and removes it at the end. No other distro
@@ -51,11 +52,12 @@ try {
     wsl.exe --import $distro (Join-Path $folder 'distro') $RootFs --version 2 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'wsl --import failed' }
 
-    $expected = '^agent \S+ on linux x86_64, (/root/\.xscode-server/[^/]+)/agent$'
+    $expected = '^agent \S+ on linux x86_64, (/root/\.xscode-server/[^/]+)/agent\nfiles work: (.+)$'
     $first = Connect-Agent
     Test-That "a new distro connects ($($first.Ms) ms)" ($first.Code -eq 0 -and $first.Said -match $expected) $first.Said
     if ($script:failed) { exit 1 }
     $current = $Matches[1]
+    "    files: $($Matches[2])"
 
     $inode = Invoke-Distro "stat -c %i $current/agent"
     $second = Connect-Agent
@@ -70,6 +72,9 @@ try {
     Invoke-Distro ": > $current/agent" | Out-Null
     $repair = Connect-Agent
     Test-That 'a damaged agent is installed again' ($repair.Code -eq 0) $repair.Said
+
+    $left = Invoke-Distro 'ls /tmp'
+    Test-That 'the check leaves no files behind' (-not $left) $left
 
     Start-Sleep -Milliseconds 500
     $running = Invoke-Distro 'ls -l /proc/[0-9]*/exe 2>/dev/null | grep xscode-server'
