@@ -70,6 +70,10 @@ impl Backend for LocalBackend {
         Box::pin(async move { delete(&path, to_trash) })
     }
 
+    fn has_trash(&self, _: &Path) -> bool {
+        true
+    }
+
     fn watch(&self, root: &Path, excludes: &[String]) -> Result<Watch, FileError> {
         Watch::local(root, excludes)
     }

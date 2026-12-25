@@ -6,6 +6,9 @@
 //! installed at `~/.xscode-server/<id>/agent`, so an app never meets the agent of another build.
 //! An upgrade is an agent with an id that is not there yet, and it removes the ones before it.
 
+mod backend;
+mod files;
+
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -17,6 +20,9 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::protocol::{Connection, ProtocolError, Request, plain_text};
+
+pub use backend::RemoteBackend;
+pub use files::serve_files;
 
 /// How long a step may take. A distro that is not running starts first, which takes seconds.
 const LIMIT: Duration = Duration::from_secs(60);

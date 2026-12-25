@@ -559,6 +559,10 @@ pub(crate) mod tests {
             LocalBackend.delete(path, false)
         }
 
+        fn has_trash(&self, _: &Path) -> bool {
+            true
+        }
+
         fn watch(&self, root: &Path, excludes: &[String]) -> Result<Watch, FileError> {
             LocalBackend.watch(root, excludes)
         }

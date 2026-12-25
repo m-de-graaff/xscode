@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use notify::event::{EventKind, ModifyKind, RenameMode};
 use notify::{ErrorKind, EventKindMask, RecommendedWatcher, Watcher};
+use serde::{Deserialize, Serialize};
 
 #[cfg_attr(target_os = "linux", path = "watch/each_folder.rs")]
 #[cfg_attr(not(target_os = "linux"), path = "watch/whole_tree.rs")]
@@ -25,7 +26,7 @@ use crate::{FileError, relative};
 /// `FILE_CHANGES_HANDLER_DELAY`: how long changes are gathered before they are sent.
 pub const BATCH_DELAY: Duration = Duration::from_millis(75);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChangeKind {
     Added,
     /// The content changed. For a folder: anything in it may have changed, as after the system

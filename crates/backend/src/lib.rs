@@ -6,6 +6,7 @@
 mod local;
 pub mod protocol;
 pub mod remote;
+mod time;
 mod watch;
 pub mod wsl;
 
@@ -13,7 +14,10 @@ use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::time::SystemTime;
 
+use serde::{Deserialize, Serialize};
+
 pub use local::LocalBackend;
+pub use remote::RemoteBackend;
 pub use watch::{ChangeKind, Changes, FileChange, Watch, coalesce};
 
 /// The answer to a call. Dropping it before it is polled cancels the call.
@@ -48,6 +52,9 @@ pub trait Backend: Send + Sync {
     /// otherwise. A recycle bin that fails gives [`FileError::NoTrash`].
     fn delete(&self, path: &Path, to_trash: bool) -> Reply<()>;
 
+    /// Whether what is at `path` can go to the recycle bin.
+    fn has_trash(&self, path: &Path) -> bool;
+
     /// Starts watching a folder and everything in it. The changes come in batches, at most
     /// [`watch::BATCH_DELAY`] after the first change of each. Paths that match one of `excludes`,
     /// VS Code's `files.watcherExclude` glob patterns relative to `root`, are left out. Dropping the
@@ -56,10 +63,11 @@ pub trait Backend: Send + Sync {
 }
 
 /// What is at a path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stat {
     /// A folder, or a link to one.
     pub is_folder: bool,
+    #[serde(with = "time")]
     pub modified: SystemTime,
     pub size: u64,
 }
@@ -99,18 +107,20 @@ pub fn relative(parent: &Path, child: &Path) -> Option<PathBuf> {
 }
 
 /// A file or folder in a folder.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirEntry {
     pub name: String,
     /// A folder, or a link to one.
     pub is_folder: bool,
     /// When it last changed, for `explorer.sortOrder` `modified`. `None` when that is not known.
+    #[serde(with = "time::option")]
     pub modified: Option<SystemTime>,
 }
 
 /// Tells two versions of a file apart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileStat {
+    #[serde(with = "time")]
     pub modified: SystemTime,
     pub size: u64,
 }
@@ -122,7 +132,7 @@ pub struct FileContent {
 }
 
 /// What a write may replace.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Expected {
     /// Whatever is there.
     #[default]
@@ -134,14 +144,14 @@ pub enum Expected {
     Same(FileStat),
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriteOptions {
     pub expected: Expected,
     /// Make a read-only file writable.
     pub unlock: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 pub enum FileError {
     #[error("The file does not exist.")]
     NotFound,
@@ -167,6 +177,9 @@ pub enum FileError {
     /// The system watches as many folders as it may. The folders after that are not watched.
     #[error("The system has reached its limit of folders to watch.")]
     WatchLimit,
+    /// There is no connection to the system that has the file, and why.
+    #[error("{0}")]
+    NoConnection(String),
     /// Anything else, in the words of the system.
     #[error("{0}")]
     Other(String),
