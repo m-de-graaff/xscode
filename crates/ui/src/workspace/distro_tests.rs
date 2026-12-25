@@ -316,7 +316,7 @@ fn tabs_come_back_after_a_start_without_a_connection(cx: &mut TestAppContext) {
     let readme = Path::new(PROJECT).join("README.md");
     run(&setup, cx, |shell, cx| {
         click(cx, "explorer-row-README.md");
-        assert_eq!(open_files(shell, cx), [readme.clone()]);
+        assert_eq!(open_files(shell, cx), std::slice::from_ref(&readme));
     });
     setup.gone.store(true, Ordering::Relaxed);
     run(&setup, cx, |shell, cx| {
@@ -324,7 +324,7 @@ fn tabs_come_back_after_a_start_without_a_connection(cx: &mut TestAppContext) {
     });
     setup.gone.store(false, Ordering::Relaxed);
     run(&setup, cx, |shell, cx| {
-        assert_eq!(open_files(shell, cx), [readme.clone()]);
+        assert_eq!(open_files(shell, cx), std::slice::from_ref(&readme));
     });
     // One that is gone is left out for good.
     fs::remove_file(setup.file("README.md")).unwrap();
