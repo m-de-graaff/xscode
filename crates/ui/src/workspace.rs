@@ -118,7 +118,9 @@ impl Shell {
     ) -> Option<EditorsState> {
         self.save_workspace_state(cx);
         self.forget_editors(cx);
+        self.unrestored = None;
         self.workspace = folder.and_then(|folder| {
+            let folder = backend::wsl::usual(&folder);
             let id = WorkspaceId::for_folder(&folder)?;
             Some(Workspace {
                 folder,
@@ -197,7 +199,7 @@ impl Shell {
     /// folder, the editors are kept for the window.
     pub fn save_workspace_state(&mut self, cx: &mut Context<Self>) {
         self.keep_find_options(cx);
-        let editors = self.editors_state(cx);
+        let editors = self.editors_to_keep(cx);
         let Some(store) = &self.store else {
             return;
         };

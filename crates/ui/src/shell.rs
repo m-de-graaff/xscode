@@ -83,6 +83,10 @@ pub struct Shell {
     pub backups: Option<Backups>,
     /// The user data folder, when backups are kept in it.
     pub user_data_dir: Option<std::path::PathBuf>,
+    /// The editors kept of the folder, while there was no connection to open them again.
+    pub unrestored: Option<state::EditorsState>,
+    /// How often the settings of the folder were asked for.
+    pub settings_reads: u64,
     /// The folder open in the window.
     pub workspace: Option<Workspace>,
     /// Whether the next file shown takes the keyboard: not when it was clicked in the explorer.
@@ -335,6 +339,8 @@ impl Shell {
             closed: false,
             backups: None,
             user_data_dir: None,
+            unrestored: None,
+            settings_reads: 0,
             workspace: None,
             editor_takes_focus: true,
             open_pinned: None,

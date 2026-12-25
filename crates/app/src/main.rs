@@ -51,7 +51,8 @@ fn is_folder(path: &Path) -> bool {
 /// A file dialog can change the current folder, and both paths are used after that too. Only an
 /// empty path has no absolute one.
 fn absolute(path: PathBuf) -> Option<PathBuf> {
-    std::path::absolute(path).ok()
+    let path = std::path::absolute(path).ok()?;
+    Some(backend::wsl::usual(&path))
 }
 
 /// `--user-data-dir <dir>` keeps state in `<dir>` instead of `%LOCALAPPDATA%\xscode`, as in

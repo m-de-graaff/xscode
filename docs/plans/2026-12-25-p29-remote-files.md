@@ -4352,3 +4352,21 @@ To look at: the tree shows, a file opens and saves, a file made in the distro's 
 2. **Placeholders.** None in the code. The body of the pull request is written when it is opened, and `<user>` and `<project>` are the user's.
 3. **Names.** The blocks are the commits' own code, so the names agree. `lib.rs` and `watch.rs` grow in Tasks 1 to 4.
 4. **Order.** Each block applies to the tree after the block before it, and each implementation commit passes Clippy. Task 2's distro serves Tasks 3, 4 and 6.
+
+## Changes made while building
+
+The blocks above went in as they are. A code review of the whole branch then led to these fixes, each with a test that failed before it:
+
+- **Copy and move between Windows and WSL could lose files.** The old target was deleted before the source was read. The copy is now made beside the target, and takes its place when it is whole. This differs from VS Code's `doMoveCopy`.
+  - `C:\a` and `/mnt/c/a` in a distro are one file. `Places` finds that out by looking for the copy from the other side, as the place of a drive in a distro can be changed. A folder that would go into itself this way is an error.
+  - Two names that differ only in case were written to one file on Windows. That is an error now, and so is a link to nothing; the error names the file.
+- **`LocalBackend` moves across file systems**, as from `/mnt/c` to `/home`. Links stay links on Linux. What a move or copy replaces comes back when it fails.
+- **Devices and pipes are not read**: a picture that is a link to `/dev/zero` would have filled the memory of the agent.
+- **After inotify lost track, a folder made again was not watched.**
+- **Go to File lists the folder again when all of it may have changed**, as the first changes of a remote watch say.
+- **A folder has one id however its distro is written**, and `\\wsl$` becomes `\\wsl.localhost`.
+- **A start without a connection forgot the open tabs of the folder.** They are kept, and the files after the first one do not each wait for a connection.
+- **The settings of a folder in a distro that does not answer held up all other work**, and closing the window. They are read apart from it now. Opening the kept tabs still waits for the distro, at most a minute.
+- **A watch that failed before the folder was read was not told.** It is now, or starts again when there is a connection.
+
+Left as it is: a link to a folder that it is in is copied some 40 levels deep until Linux refuses, and the copy then fails, as in VS Code.

@@ -28,6 +28,8 @@ const PROJECT: &str = r"\\wsl.localhost\xscode-test\project";
 struct Distro {
     folder: PathBuf,
     gone: Arc<AtomicBool>,
+    /// It never answers.
+    stuck: Arc<AtomicBool>,
 }
 
 impl Distro {
@@ -38,6 +40,9 @@ impl Distro {
 
     /// The answer, but not at once.
     fn later<T: 'static>(&self, reply: Reply<T>) -> Reply<T> {
+        if self.stuck.load(Ordering::Relaxed) {
+            return Box::pin(std::future::pending());
+        }
         let gone = self.gone.load(Ordering::Relaxed);
         let mut asked = false;
         Box::pin(async move {
@@ -107,6 +112,8 @@ struct Setup {
     user: TempDir,
     distro: TempDir,
     gone: Arc<AtomicBool>,
+    /// It never answers.
+    stuck: Arc<AtomicBool>,
 }
 
 impl Setup {
@@ -119,6 +126,7 @@ impl Setup {
             user: tempdir().unwrap(),
             distro,
             gone: Arc::default(),
+            stuck: Arc::default(),
         }
     }
 
@@ -130,6 +138,7 @@ impl Setup {
         Distro {
             folder: self.distro.path().to_owned(),
             gone: self.gone.clone(),
+            stuck: self.stuck.clone(),
         }
     }
 
@@ -277,4 +286,84 @@ async fn a_picture_comes_from_the_distro(cx: &mut TestAppContext) {
     let backend = Arc::new(setup.backend());
     let picture = cx.update(|cx| load(source, backend, cx)).await.unwrap();
     assert_eq!((picture.width, picture.height), (20.0, 10.0));
+}
+
+/// Starts the app, lets `with` use it, and closes the window.
+fn run(
+    setup: &Setup,
+    cx: &mut TestAppContext,
+    with: impl FnOnce(&Entity<Shell>, &mut VisualTestContext),
+) {
+    let (shell, cx) = setup.start(cx, Some(PROJECT));
+    with(&shell, cx);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.save_workspace_state(cx));
+        window.remove_window();
+    });
+    cx.run_until_parked();
+}
+
+fn open_files(shell: &Entity<Shell>, cx: &VisualTestContext) -> Vec<PathBuf> {
+    shell.read_with(cx, |shell, _| {
+        let documents = shell.documents.iter();
+        documents.filter_map(|doc| doc.path.clone()).collect()
+    })
+}
+
+#[gpui::test]
+fn tabs_come_back_after_a_start_without_a_connection(cx: &mut TestAppContext) {
+    let setup = Setup::new();
+    let readme = Path::new(PROJECT).join("README.md");
+    run(&setup, cx, |shell, cx| {
+        click(cx, "explorer-row-README.md");
+        assert_eq!(open_files(shell, cx), [readme.clone()]);
+    });
+    setup.gone.store(true, Ordering::Relaxed);
+    run(&setup, cx, |shell, cx| {
+        assert!(open_files(shell, cx).is_empty());
+    });
+    setup.gone.store(false, Ordering::Relaxed);
+    run(&setup, cx, |shell, cx| {
+        assert_eq!(open_files(shell, cx), [readme.clone()]);
+    });
+    // One that is gone is left out for good.
+    fs::remove_file(setup.file("README.md")).unwrap();
+    run(&setup, cx, |_, _| {});
+    fs::write(setup.file("README.md"), "").unwrap();
+    run(&setup, cx, |shell, cx| {
+        assert!(open_files(shell, cx).is_empty());
+    });
+}
+
+#[gpui::test]
+fn a_distro_that_does_not_answer_holds_nothing_up(cx: &mut TestAppContext) {
+    let setup = Setup::new();
+    setup.stuck.store(true, Ordering::Relaxed);
+    let (shell, cx) = setup.start(cx, Some(PROJECT));
+    let closes = shell.update_in(cx, |shell, window, cx| shell.may_close(window, cx));
+    assert!(closes);
+}
+
+#[gpui::test]
+fn a_folder_that_is_not_watched_says_so_also_before_it_is_read(cx: &mut TestAppContext) {
+    let setup = Setup::new();
+    let (shell, cx) = setup.start(cx, None);
+    let explorer = shell.read_with(cx, |shell, _| shell.explorer.clone());
+    explorer.update(cx, |explorer, cx| explorer.watch_in_test(cx));
+    shell.update_in(cx, |shell, window, cx| {
+        shell.use_folder(Some(PROJECT.into()), window, cx);
+    });
+    cx.run_until_parked();
+    let said = messages(&shell, cx);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].buttons, ["Instructions"]);
+}
+
+#[gpui::test]
+fn the_old_root_of_wsl_opens_the_same_folder(cx: &mut TestAppContext) {
+    let setup = Setup::new();
+    let (shell, cx) = setup.start(cx, Some(r"\\wsl$\xscode-test\project"));
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.workspace.as_ref().unwrap().folder, Path::new(PROJECT));
+    });
 }

@@ -266,6 +266,8 @@ pub struct Explorer {
     relist: HashSet<PathBuf>,
     /// Watches the folder while it is shown.
     watching: Option<Task<()>>,
+    /// What went wrong with the watching before the folder was read.
+    not_watched: Option<FileError>,
     /// Whether to watch. Tests turn it on: the test scheduler takes the watcher's thread for
     /// one it does not know unless the test allows parking.
     watches: bool,
@@ -322,6 +324,7 @@ impl Explorer {
             listing: HashSet::new(),
             relist: HashSet::new(),
             watching: None,
+            not_watched: None,
             watches: !cfg!(test),
             open_file: None,
             selection: Selection::default(),
@@ -431,6 +434,7 @@ impl Explorer {
     /// Watches the folder shown, and stops watching the one before.
     fn watch(&mut self, cx: &mut Context<Self>) {
         self.watching = None;
+        self.not_watched = None;
         if !self.watches {
             return;
         }
@@ -447,11 +451,11 @@ impl Explorer {
             while let Some(changes) = watch.next().await {
                 let done = explorer.update(cx, |explorer, cx| match changes {
                     Ok(changes) => explorer.changed(changes, cx),
-                    // Without a connection the folder is not read either, which is said.
                     Err(error) if explorer.root_is_listed() => {
                         cx.emit(ExplorerEvent::NotWatched(error));
                     }
-                    Err(_) => {}
+                    // Without a connection the folder is not read either, which is said.
+                    Err(error) => explorer.not_watched = Some(error),
                 });
                 if done.is_err() {
                     break;
@@ -666,6 +670,14 @@ impl Explorer {
                     return;
                 }
                 tree.set_listing(folder.clone(), entries);
+                if explorer.root_is_listed() {
+                    match explorer.not_watched.take() {
+                        // There is one now.
+                        Some(FileError::NoConnection(_)) => explorer.watch(cx),
+                        Some(error) => cx.emit(ExplorerEvent::NotWatched(error)),
+                        None => {}
+                    }
+                }
                 if explorer.options.git_ignore && has_git_ignore {
                     explorer.read_git_ignore(folder, cx);
                 }

@@ -121,23 +121,46 @@ impl Shell {
         }
     }
 
-    /// Reads the files again, in the background, and applies what changed.
+    /// Reads the files again, in the background, and applies what changed. Other work does not wait
+    /// for the folder's settings: they can be in a distro that does not answer.
     pub fn reload_user_files(&mut self, window: &Window, cx: &Context<Self>) {
         let Some(files) = &self.user_files else {
             return;
         };
         let folder = files.folder.clone();
         let workspace = self.workspace.as_ref().map(|w| w.folder.clone());
-        let backend = self.backend.clone();
+        let of = workspace.clone();
+        self.settings_reads += 1;
+        let read = self.settings_reads;
+        let settings = cx.background_spawn(read_folder_settings(self.backend.clone(), workspace));
+        cx.spawn_in(window, async move |shell, cx| {
+            let settings = settings.await;
+            // Fails only when the window is gone.
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                // They were asked for again meanwhile.
+                if shell.settings_reads == read {
+                    shell.apply_user_files(folder, of, settings, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the user's files after other work, and applies them with the settings of the folder
+    /// `of`: `None` when there is no connection to it.
+    fn apply_user_files(
+        &mut self,
+        folder: PathBuf,
+        of: Option<PathBuf>,
+        settings: Option<Result<String, String>>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
         self.start(window, cx, async move |shell, cx| {
-            let of = workspace.clone();
-            let (mut texts, has_folder) = cx
-                .background_spawn(async move {
-                    let settings = read_folder_settings(backend, workspace).await;
-                    let has_folder = settings.is_some();
-                    let settings = settings.unwrap_or(Ok(String::new()));
-                    (Texts::read(&folder, settings), has_folder)
-                })
+            let has_folder = settings.is_some();
+            let settings = settings.unwrap_or(Ok(String::new()));
+            let mut texts = cx
+                .background_spawn(async move { Texts::read(&folder, settings) })
                 .await;
             // Fails only when the window is gone.
             let _ = shell.update_in(cx, |shell, window, cx| {
