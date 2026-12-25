@@ -13,7 +13,7 @@ fn changes(watch: &Watch, wait: Duration) -> Vec<FileChange> {
     let mut all = Vec::new();
     while let Some(left) = end.checked_duration_since(Instant::now()) {
         match watch.next_timeout(left) {
-            Some(batch) => all.extend(batch),
+            Some(batch) => all.extend(batch.unwrap()),
             None => break,
         }
     }
@@ -30,7 +30,10 @@ fn started(root: &Path, watch: &Watch) {
     fs::write(&probe, "").unwrap();
     let end = Instant::now() + Duration::from_secs(5);
     while let Some(left) = end.checked_duration_since(Instant::now()) {
-        let batch = watch.next_timeout(left).expect("the watcher started");
+        let batch = watch
+            .next_timeout(left)
+            .expect("the watcher started")
+            .unwrap();
         if has(&batch, &probe, ChangeKind::Added) {
             // What else comes of the probe.
             changes(watch, Duration::from_millis(200));
@@ -153,4 +156,124 @@ fn coalescing_follows_vscode() {
         change(&a, ChangeKind::Updated),
     ]);
     assert_eq!(out, [change(&a, ChangeKind::Added)]);
+}
+
+/// What only inotify needs: it watches each folder by itself.
+#[cfg(target_os = "linux")]
+mod each_folder {
+    use std::os::unix::fs::{MetadataExt, symlink};
+
+    use super::*;
+
+    /// Whether this process watches a folder, as the kernel tells it.
+    fn is_watched(folder: &Path) -> bool {
+        let inode = format!(" ino:{:x} ", fs::metadata(folder).unwrap().ino());
+        fs::read_dir("/proc/self/fdinfo")
+            .unwrap()
+            .filter_map(|entry| fs::read_to_string(entry.unwrap().path()).ok())
+            .any(|info| {
+                info.lines()
+                    .any(|line| line.starts_with("inotify ") && line.contains(&inode))
+            })
+    }
+
+    #[test]
+    fn what_is_excluded_takes_no_watch() {
+        let dir = tempdir().unwrap();
+        let root = canonical(dir.path());
+        let folders = [
+            ("src/deep", true),
+            ("node_modules", true),
+            ("node_modules/a", false),
+            ("node_modules/a/node_modules", false),
+            ("web/node_modules/a/lib", false),
+            ("target/debug", false),
+            (".git/refs", true),
+            (".git/objects", false),
+            (".git/objects/ab", false),
+        ];
+        for (folder, _) in folders {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let excludes = [".git/objects/**".to_owned()];
+        let _watch = LocalBackend.watch(&root, &excludes).unwrap();
+        for (folder, watched) in folders {
+            assert_eq!(is_watched(&root.join(folder)), watched, "{folder}");
+        }
+    }
+
+    #[test]
+    fn what_is_in_a_new_folder_is_seen() {
+        let (dir, other) = (tempdir().unwrap(), tempdir().unwrap());
+        let (root, other) = (canonical(dir.path()), canonical(other.path()));
+        fs::create_dir_all(other.join("new/deep")).unwrap();
+        fs::write(other.join("new/deep/a"), "").unwrap();
+        let watch = LocalBackend.watch(&root, &[]).unwrap();
+        fs::rename(other.join("new"), root.join("new")).unwrap();
+        let seen = changes(&watch, Duration::from_secs(1));
+        for path in ["new", "new/deep", "new/deep/a"] {
+            assert!(has(&seen, &root.join(path), ChangeKind::Added), "{seen:?}");
+        }
+        fs::write(root.join("new/deep/b"), "").unwrap();
+        let seen = changes(&watch, Duration::from_secs(1));
+        assert!(
+            has(&seen, &root.join("new/deep/b"), ChangeKind::Added),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn a_folder_that_went_is_not_watched_any_more() {
+        let (dir, other) = (tempdir().unwrap(), tempdir().unwrap());
+        let (root, other) = (canonical(dir.path()), canonical(other.path()));
+        fs::create_dir_all(root.join("old/deep")).unwrap();
+        let watch = LocalBackend.watch(&root, &[]).unwrap();
+        fs::rename(root.join("old"), other.join("old")).unwrap();
+        let seen = changes(&watch, Duration::from_secs(1));
+        assert!(
+            has(&seen, &root.join("old"), ChangeKind::Deleted),
+            "{seen:?}"
+        );
+        assert!(!is_watched(&other.join("old/deep")));
+        fs::write(other.join("old/deep/a"), "").unwrap();
+        assert_eq!(changes(&watch, Duration::from_millis(500)), []);
+
+        // One with the same name in its place is.
+        fs::create_dir_all(root.join("old/deep")).unwrap();
+        changes(&watch, Duration::from_millis(500));
+        assert!(is_watched(&root.join("old/deep")));
+    }
+
+    #[test]
+    fn a_link_is_not_followed() {
+        let (dir, other) = (tempdir().unwrap(), tempdir().unwrap());
+        let root = canonical(dir.path());
+        fs::create_dir(other.path().join("deep")).unwrap();
+        symlink(other.path(), root.join("other")).unwrap();
+        symlink(&root, root.join("itself")).unwrap();
+        let watch = LocalBackend.watch(&root, &[]).unwrap();
+        symlink(other.path(), root.join("later")).unwrap();
+        let seen = changes(&watch, Duration::from_millis(500));
+        assert!(
+            has(&seen, &root.join("later"), ChangeKind::Added),
+            "{seen:?}"
+        );
+        assert!(is_watched(&root));
+        assert!(!is_watched(other.path()));
+        assert!(!is_watched(&other.path().join("deep")));
+    }
+
+    #[test]
+    fn dropping_the_watch_ends_it() {
+        let dir = tempdir().unwrap();
+        fs::create_dir(dir.path().join("src")).unwrap();
+        let watch = LocalBackend.watch(dir.path(), &[]).unwrap();
+        assert!(is_watched(&dir.path().join("src")));
+        drop(watch);
+        let end = Instant::now() + Duration::from_secs(5);
+        while is_watched(&dir.path().join("src")) {
+            assert!(Instant::now() < end, "it is still watched");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }

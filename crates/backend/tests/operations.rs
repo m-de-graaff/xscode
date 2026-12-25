@@ -149,3 +149,84 @@ fn delete_for_good_deletes_a_folder_with_what_is_in_it() {
     now(LocalBackend.delete(&dir.path().join("README.md"), false)).unwrap();
     assert!(!dir.path().join("README.md").exists());
 }
+
+/// The names in a folder, sorted.
+fn names(folder: &Path) -> Vec<String> {
+    let entries = fs::read_dir(folder).unwrap();
+    let mut names: Vec<_> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_target_that_holds_the_source_is_not_lost() {
+    let dir = tempdir().unwrap();
+    tree(dir.path());
+    let (from, to) = (dir.path().join("src/inner"), dir.path().join("src"));
+    assert!(now(LocalBackend.rename(&from, &to, true)).is_err());
+    assert_eq!(fs::read(from.join("a.rs")).unwrap(), b"a");
+    assert_eq!(names(dir.path()), ["README.md", "src"]);
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::os::unix::fs::{MetadataExt, symlink};
+
+    use super::*;
+
+    /// Two folders on two file systems.
+    fn two() -> (tempfile::TempDir, tempfile::TempDir) {
+        let (here, there) = (
+            tempdir().unwrap(),
+            tempfile::tempdir_in("/dev/shm").unwrap(),
+        );
+        let device = |dir: &tempfile::TempDir| fs::metadata(dir.path()).unwrap().dev();
+        assert_ne!(device(&here), device(&there));
+        (here, there)
+    }
+
+    #[test]
+    fn a_move_goes_to_another_file_system() {
+        let (here, there) = two();
+        tree(there.path());
+        symlink("nowhere", there.path().join("src/link")).unwrap();
+        let (from, to) = (there.path().join("src"), here.path().join("src"));
+        fs::create_dir(&to).unwrap();
+        fs::write(to.join("old"), "").unwrap();
+        now(LocalBackend.rename(&from, &to, true)).unwrap();
+        assert!(!from.exists());
+        assert_eq!(names(here.path()), ["src"]);
+        assert_eq!(names(&to), ["inner", "lib.rs", "link"]);
+        assert_eq!(fs::read(to.join("inner/a.rs")).unwrap(), b"a");
+        assert_eq!(
+            fs::read_link(to.join("link")).unwrap(),
+            Path::new("nowhere")
+        );
+    }
+
+    #[test]
+    fn a_move_that_fails_keeps_both_sides() {
+        let (here, there) = two();
+        let (from, to) = (there.path().join("src"), here.path().join("src"));
+        fs::create_dir(&from).unwrap();
+        fs::write(from.join("a"), "new").unwrap();
+        // It cannot be copied.
+        std::os::unix::net::UnixListener::bind(from.join("socket")).unwrap();
+        fs::create_dir(&to).unwrap();
+        fs::write(to.join("old"), "kept").unwrap();
+        assert!(now(LocalBackend.rename(&from, &to, true)).is_err());
+        assert_eq!(fs::read(from.join("a")).unwrap(), b"new");
+        assert_eq!(names(here.path()), ["src"]);
+        assert_eq!(names(&to), ["old"]);
+    }
+
+    #[test]
+    fn a_device_is_not_read() {
+        let dir = tempdir().unwrap();
+        let link = dir.path().join("logo.png");
+        symlink("/dev/null", &link).unwrap();
+        assert!(now(LocalBackend.read(&link)).is_err());
+    }
+}

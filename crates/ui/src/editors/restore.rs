@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use backend::FileError;
 use buffer::{Position, Selection};
 use gpui::{AsyncWindowContext, Context, WeakEntity, Window, prelude::*};
 use state::{Backup, EditorState, EditorsState, PaneState, Resource, ViewState as KeptView};
@@ -57,7 +58,26 @@ fn view_of(kept: &KeptView) -> ViewState {
     }
 }
 
+/// The files and texts of the tabs.
+fn resources(state: &EditorsState) -> impl Iterator<Item = &Resource> {
+    let groups = state.grid.root.groups().into_iter();
+    groups.flat_map(|group| group.editors.iter().map(|kept| &kept.resource))
+}
+
 impl Shell {
+    /// The editors to keep for the next time: those from before, while they could not be opened for
+    /// want of a connection and nothing else was.
+    pub(crate) fn editors_to_keep(&self, cx: &Context<Self>) -> Option<EditorsState> {
+        let now = self.editors_state(cx);
+        let Some(before) = &self.unrestored else {
+            return now;
+        };
+        let has_other = now.as_ref().is_some_and(|now| {
+            resources(now).any(|resource| !resources(before).any(|kept| kept == resource))
+        });
+        if has_other { now } else { Some(before.clone()) }
+    }
+
     /// The editor area as it is kept: `None` when no tab is open.
     pub(crate) fn editors_state(&self, cx: &Context<Self>) -> Option<EditorsState> {
         let hot_exit = self.hot_exit();
@@ -282,6 +302,14 @@ pub(crate) async fn restore(
     for (path, has_pane) in wanted {
         if files.contains_key(&path) {
             continue;
+        }
+        let Ok(asked) = shell.read_with(cx, |shell, _| shell.backend.stat(&path)) else {
+            return;
+        };
+        if let Err(FileError::NoConnection(_)) = cx.background_spawn(asked).await {
+            // Each file after this one would wait for a connection too.
+            let _ = shell.update(cx, |shell, _| shell.unrestored = state.clone());
+            break;
         }
         // An image whose text showed shows it again.
         let mut loaded = Err(String::new());

@@ -20,7 +20,12 @@ fn show_with<'a>(
 ) -> (Entity<MarkdownPreview>, &'a mut VisualTestContext) {
     let blocks = markdown::parse(text, &options.render);
     let (preview, cx) = cx.add_window_view(|_, cx| {
-        let mut preview = MarkdownPreview::new(options, &EditorOptions::default(), cx);
+        let mut preview = MarkdownPreview::new(
+            Arc::new(backend::LocalBackend),
+            options,
+            &EditorOptions::default(),
+            cx,
+        );
         preview.set_blocks(blocks, cx);
         preview
     });

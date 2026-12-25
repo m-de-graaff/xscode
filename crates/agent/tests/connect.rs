@@ -4,12 +4,15 @@
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use backend::protocol::Connection;
 use backend::remote::{About, Agent, ConnectError, Host, connect};
+use backend::{Backend, ChangeKind, RemoteBackend, WriteOptions};
 use tempfile::TempDir;
+use tokio::runtime::Handle;
 
 struct System {
     home: TempDir,
@@ -200,4 +203,37 @@ async fn a_host_that_says_nothing_is_given_up() {
     let error = connect(&host, &agent, "app 1").await.err().unwrap();
     assert_eq!(error, ConnectError::TimedOut);
     assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[tokio::test]
+async fn it_has_the_files_of_its_system() {
+    let system = Arc::new(System::new());
+    let on = system.clone();
+    let path = |path: &Path| path.to_str().map(str::to_owned);
+    let files = RemoteBackend::new(Handle::current(), path, move || {
+        let on = on.clone();
+        async move { on.connect("1").await }
+    });
+    let root = fs::canonicalize(system.home.path()).unwrap();
+    let watch = files.watch(&root, &["**/.xscode-server/**".to_owned()]);
+    let watch = watch.unwrap();
+    let limit = Duration::from_secs(20);
+    let next = async || tokio::time::timeout(limit, watch.next()).await.unwrap();
+    // It is watched from here on.
+    next().await.unwrap().unwrap();
+
+    let file = root.join("a.txt");
+    let any = WriteOptions::default();
+    let stat = files.write(&file, b"text".to_vec(), any).await.unwrap();
+    assert_eq!(files.read(&file).await.unwrap().stat, stat);
+    assert_eq!(fs::read(&file).unwrap(), b"text");
+    loop {
+        let changes = next().await.unwrap().unwrap();
+        if changes
+            .iter()
+            .any(|c| c.path == file && c.kind == ChangeKind::Added)
+        {
+            break;
+        }
+    }
 }

@@ -18,8 +18,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
+use backend::Backend;
 use buffer::TextBuffer;
 use editor::{EditorOptions, FontOptions, Scrollbar, WordWrap};
 use gpui::{
@@ -114,6 +116,7 @@ pub enum PreviewEvent {
 
 pub struct MarkdownPreview {
     pub focus: FocusHandle,
+    backend: Arc<dyn Backend>,
     options: MarkdownPreviewOptions,
     /// `editor.fontFamily`, which code has too.
     code_font: FontOptions,
@@ -146,7 +149,9 @@ pub struct MarkdownPreview {
 }
 
 impl MarkdownPreview {
+    /// The images come from `backend`.
     pub fn new(
+        backend: Arc<dyn Backend>,
         options: MarkdownPreviewOptions,
         editor: &EditorOptions,
         cx: &mut Context<Self>,
@@ -158,6 +163,7 @@ impl MarkdownPreview {
         list.set_scroll_handler(move |_, _, _| scrolled.set(true));
         Self {
             focus: cx.focus_handle(),
+            backend,
             options,
             code_font: editor.font.clone(),
             wrap_code: editor.word_wrap != WordWrap::Off,

@@ -4,8 +4,10 @@
 mod agent;
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use backend::wsl::WslPath;
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -22,7 +24,7 @@ fn main() {
     // A folder on the command line opens as the workspace, as `code <folder>` does.
     let path = args.file.and_then(absolute);
     let (folder, file) = match path {
-        Some(path) if path.is_dir() => (Some(path), None),
+        Some(path) if is_folder(&path) => (Some(path), None),
         path => (None, path),
     };
     let options = ui::RunOptions {
@@ -31,13 +33,26 @@ fn main() {
         folder,
         ..Default::default()
     };
-    ui::run(Arc::new(backend::LocalBackend), options);
+    ui::run(Arc::new(agent::places()), options);
+}
+
+/// Looking into a WSL distro would start it before there is a window. So a path there is guessed
+/// from its name, as `doResolveRemotePath` does in VS Code 1.150.0's `windowsMainService.ts` (MIT,
+/// Copyright (c) Microsoft Corporation): a name with a `.` is a file, unless a `/` follows it.
+fn is_folder(path: &Path) -> bool {
+    let Some(WslPath { path: inside, .. }) = WslPath::parse(path) else {
+        return path.is_dir();
+    };
+    let text = path.to_string_lossy();
+    let name = inside.rsplit('/').next().unwrap_or_default();
+    text.ends_with(['/', '\\']) || !name.contains('.')
 }
 
 /// A file dialog can change the current folder, and both paths are used after that too. Only an
 /// empty path has no absolute one.
 fn absolute(path: PathBuf) -> Option<PathBuf> {
-    std::path::absolute(path).ok()
+    let path = std::path::absolute(path).ok()?;
+    Some(backend::wsl::usual(&path))
 }
 
 /// `--user-data-dir <dir>` keeps state in `<dir>` instead of `%LOCALAPPDATA%\xscode`, as in
@@ -93,6 +108,25 @@ mod tests {
         let args = parse(&["--check-wsl", "Ubuntu-24.04"]);
         assert_eq!(args.check_wsl.as_deref(), Some("Ubuntu-24.04"));
         assert_eq!(args.file, None);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_path_in_a_distro_is_guessed_from_its_name() {
+        let guess = |path: &str| is_folder(&absolute(path.into()).unwrap());
+        for folder in [
+            "",
+            r"\",
+            r"\home\me\project",
+            r"\home\me\.config\",
+            r"\home\me/a.b/",
+        ] {
+            let path = format!(r"\\wsl.localhost\no-such-distro{folder}");
+            assert!(guess(&path), "{path}");
+        }
+        assert!(!guess(r"\\wsl.localhost\no-such-distro\home\me\main.rs"));
+        assert!(guess(env!("CARGO_MANIFEST_DIR")));
+        assert!(!guess(concat!(env!("CARGO_MANIFEST_DIR"), r"\Cargo.toml")));
     }
 
     #[test]

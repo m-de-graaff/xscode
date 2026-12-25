@@ -56,7 +56,7 @@ Enter-VsDevShell -VsInstallPath 'C:\Program Files (x86)\Microsoft Visual Studio\
 cargo run -p app                                      # the GPUI window
 cargo build -p agent --target x86_64-unknown-linux-musl   # the agent alone
 scripts/test-linux.ps1 -Distro Ubuntu-24.04 -Package agent   # its Linux tests, in a distro
-scripts/check-wsl-agent.ps1                           # install and upgrade it in a new distro
+scripts/check-wsl-agent.ps1                           # install, upgrade and use it in a new distro
 ```
 
 `app` builds the agent too, as a release, and carries it. Rust's own `rust-lld` and musl link it, so

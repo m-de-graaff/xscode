@@ -1,7 +1,7 @@
 //! The user's `settings.json` and `keybindings.json`: reads them, applies them, and opens them in
 //! the editor. They are on this machine, whatever backend the other files come from. The open
 //! folder's `.vscode/settings.json` goes over the user's settings, as VS Code's workspace
-//! settings.
+//! settings, and comes from the backend of that folder.
 
 #[cfg(test)]
 mod tests;
@@ -9,8 +9,11 @@ mod tests;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use backend::{Backend, FileError};
 use buffer::{Edit, TextBuffer};
+use futures::FutureExt;
 use gpui::{Context, Window, prelude::*};
 use settings::{AutoSave, Settings, Value, set_setting, user_rules};
 
@@ -50,7 +53,7 @@ struct Texts {
 }
 
 impl Texts {
-    fn read(folder: &Path, workspace: Option<&Path>) -> Self {
+    fn read(folder: &Path, folder_settings: Result<String, String>) -> Self {
         let read = |path: PathBuf| match fs::read(path) {
             Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(String::new()),
@@ -59,10 +62,24 @@ impl Texts {
         Self {
             settings: read(folder.join(SETTINGS)),
             keybindings: read(folder.join(KEYBINDINGS)),
-            folder_settings: workspace.map_or(Ok(String::new()), |workspace| {
-                read(workspace.join(FOLDER_SETTINGS))
-            }),
+            folder_settings,
         }
+    }
+}
+
+/// The settings of a folder. `None` when there is no connection to it, which the explorer says.
+async fn read_folder_settings(
+    backend: Arc<dyn Backend>,
+    workspace: Option<PathBuf>,
+) -> Option<Result<String, String>> {
+    let Some(workspace) = workspace else {
+        return Some(Ok(String::new()));
+    };
+    match backend.read(&workspace.join(FOLDER_SETTINGS)).await {
+        Ok(content) => Some(Ok(String::from_utf8_lossy(&content.bytes).into_owned())),
+        Err(FileError::NotFound) => Some(Ok(String::new())),
+        Err(FileError::NoConnection(_)) => None,
+        Err(error) => Some(Err(error.to_string())),
     }
 }
 
@@ -75,44 +92,87 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let folder = user_data_dir.join("User");
-        let workspace = self.workspace.as_ref().map(|w| w.folder.clone());
-        let texts = Texts::read(&folder, workspace.as_deref());
         // As if the files were empty until now.
         self.user_files = Some(UserFiles {
-            folder,
+            folder: user_data_dir.join("User"),
             texts: Texts {
                 settings: Ok(String::new()),
                 keybindings: Ok(String::new()),
                 folder_settings: Ok(String::new()),
             },
         });
-        self.apply(texts, window, cx);
+        self.read_folder_settings(window, cx);
     }
 
-    /// Reads the files again now, as when the folder changed.
+    /// Reads the files again now, as when the folder changed. The settings of a folder that is not on
+    /// this machine follow once they are there: the window does not wait for them.
     pub fn read_folder_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(files) = &self.user_files else {
             return;
         };
         let workspace = self.workspace.as_ref().map(|w| w.folder.clone());
-        let texts = Texts::read(&files.folder, workspace.as_deref());
+        // The local backend is done when it is asked for the first time.
+        let now = read_folder_settings(self.backend.clone(), workspace).now_or_never();
+        let is_there = now.is_some();
+        let texts = Texts::read(&files.folder, now.flatten().unwrap_or(Ok(String::new())));
         self.apply(texts, window, cx);
+        if !is_there {
+            self.reload_user_files(window, cx);
+        }
     }
 
-    /// Reads the files again, in the background, and applies what changed.
+    /// Reads the files again, in the background, and applies what changed. Other work does not wait
+    /// for the folder's settings: they can be in a distro that does not answer.
     pub fn reload_user_files(&mut self, window: &Window, cx: &Context<Self>) {
         let Some(files) = &self.user_files else {
             return;
         };
         let folder = files.folder.clone();
         let workspace = self.workspace.as_ref().map(|w| w.folder.clone());
-        self.start(window, cx, async move |shell, cx| {
-            let read =
-                cx.background_spawn(async move { Texts::read(&folder, workspace.as_deref()) });
-            let texts = read.await;
+        let of = workspace.clone();
+        self.settings_reads += 1;
+        let read = self.settings_reads;
+        let settings = cx.background_spawn(read_folder_settings(self.backend.clone(), workspace));
+        cx.spawn_in(window, async move |shell, cx| {
+            let settings = settings.await;
             // Fails only when the window is gone.
-            let _ = shell.update_in(cx, |shell, window, cx| shell.apply(texts, window, cx));
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                // They were asked for again meanwhile.
+                if shell.settings_reads == read {
+                    shell.apply_user_files(folder, of, settings, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the user's files after other work, and applies them with the settings of the folder
+    /// `of`: `None` when there is no connection to it.
+    fn apply_user_files(
+        &mut self,
+        folder: PathBuf,
+        of: Option<PathBuf>,
+        settings: Option<Result<String, String>>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
+        self.start(window, cx, async move |shell, cx| {
+            let has_folder = settings.is_some();
+            let settings = settings.unwrap_or(Ok(String::new()));
+            let mut texts = cx
+                .background_spawn(async move { Texts::read(&folder, settings) })
+                .await;
+            // Fails only when the window is gone.
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                // Another folder was opened meanwhile, and its settings were read.
+                if shell.workspace.as_ref().map(|w| &w.folder) != of.as_ref() {
+                    return;
+                }
+                if let Some(files) = shell.user_files.as_ref().filter(|_| !has_folder) {
+                    texts.folder_settings = files.texts.folder_settings.clone();
+                }
+                shell.apply(texts, window, cx);
+            });
         });
     }
 

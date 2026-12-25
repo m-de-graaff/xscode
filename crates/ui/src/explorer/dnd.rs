@@ -16,7 +16,7 @@ use gpui::{
     Window, div, prelude::*, px, rgba,
 };
 
-use super::operations::{Clipboard, Item, distinct_parents, file_names, paste_items};
+use super::operations::{Clipboard, Item, Transfer, distinct_parents, file_names, paste_items};
 use super::tree::Row;
 use super::{Explorer, ExplorerEvent, ROW_HEIGHT, undo};
 use crate::active_theme;
@@ -262,7 +262,7 @@ impl Explorer {
                 let _ = explorer.update(cx, |explorer, cx| {
                     let items: Vec<(PathBuf, bool)> = copied
                         .iter()
-                        .map(|(_, to)| (to.clone(), to.is_dir()))
+                        .map(|item| (item.to.clone(), item.is_folder))
                         .collect();
                     let label = format!("Copy {}", undo::suffix(&items));
                     explorer.record_transfer(label, false, &copied);
@@ -276,12 +276,11 @@ impl Explorer {
     }
 
     /// Copies were dropped: they show, and the last file opens (`openEditors`).
-    fn copied(&mut self, copied: &[(PathBuf, PathBuf)], cx: &mut Context<Self>) {
+    fn copied(&mut self, copied: &[Transfer], cx: &mut Context<Self>) {
         self.transferred(false, copied, cx);
-        let file = copied.iter().rev().find(|(_, target)| !target.is_dir());
-        if let Some((_, file)) = file {
+        if let Some(file) = copied.iter().rev().find(|item| !item.is_folder) {
             cx.emit(ExplorerEvent::OpenFile {
-                path: file.clone(),
+                path: file.to.clone(),
                 focus_editor: true,
             });
         }
@@ -337,7 +336,11 @@ async fn move_items(
     for (source, to) in moves {
         let done = backend.rename(&source.path, &to, overwrite);
         match cx.background_spawn(done).await {
-            Ok(()) => moved.push((source.path, to)),
+            Ok(()) => moved.push(Transfer {
+                from: source.path,
+                to,
+                is_folder: source.is_folder,
+            }),
             Err(err) => {
                 failed = Some(err);
                 break;

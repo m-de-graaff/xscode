@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use super::names::{self, Message, Severity};
-use super::{Explorer, ExplorerEvent, IGNORE_CASE, undo};
+use super::{Explorer, ExplorerEvent, undo};
 use crate::colors::Colors;
 use crate::notifications::{
     self,
@@ -168,8 +168,9 @@ impl Explorer {
         let Some(edit) = &self.edit else { return };
         let name = edit.field.read(cx).text();
         let tree = self.tree.as_ref();
+        let ignore_case = backend::ignores_case(&edit.parent);
         let exists =
-            |name: &str| tree.is_some_and(|tree| tree.has_child(&edit.parent, name, IGNORE_CASE));
+            |name: &str| tree.is_some_and(|tree| tree.has_child(&edit.parent, name, ignore_case));
         let message = names::validate(&name, &edit.original(), exists, cfg!(windows));
         if let Some(edit) = &mut self.edit {
             edit.message = message;

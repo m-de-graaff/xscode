@@ -7,6 +7,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use backend::Backend;
 use base64::Engine;
 use futures::AsyncReadExt;
 use gpui::http_client::{AsyncBody, Url};
@@ -216,17 +217,19 @@ fn web_address(address: &str) -> Option<String> {
 }
 
 /// Reads and decodes an image, away from the window.
-pub fn load(source: Source, cx: &App) -> Task<Result<Picture, String>> {
+pub fn load(source: Source, backend: Arc<dyn Backend>, cx: &App) -> Task<Result<Picture, String>> {
     let client = cx.http_client();
     let svg = cx.svg_renderer();
     cx.background_executor().spawn(async move {
         let bytes = match source {
             Source::File(path) => {
-                let file = std::fs::metadata(&path).map_err(|error| error.to_string())?;
-                if !file.is_file() || file.len() > MAX_FILE {
+                let file = backend.stat(&path).await;
+                let file = file.map_err(|error| error.to_string())?;
+                if file.is_folder || file.size > MAX_FILE {
                     return Err("Not a file, or too large a file".into());
                 }
-                std::fs::read(&path).map_err(|error| error.to_string())?
+                let content = backend.read(&path).await;
+                content.map_err(|error| error.to_string())?.bytes
             }
             Source::Data(address) => data_bytes(&address).ok_or("Not a data: address")?,
             Source::Web(address) => {
@@ -417,7 +420,10 @@ pub(crate) mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("long.bmp");
         std::fs::write(&path, crate::image_viewer::tests::bitmap(20, 20_000)).unwrap();
-        let picture = cx.update(|cx| load(Source::File(path), cx)).await.unwrap();
+        let picture = cx
+            .update(|cx| load(Source::File(path), Arc::new(backend::LocalBackend), cx))
+            .await
+            .unwrap();
         assert_eq!((picture.width, picture.height), (20.0, 20_000.0));
         assert_eq!(picture.shown().size(0).height.0, 16_384);
         // The copy is of the image itself.

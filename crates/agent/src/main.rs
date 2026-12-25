@@ -2,8 +2,11 @@
 //! it with `--stdio` and talks to it over its standard input and output, so nothing else may be
 //! printed there.
 
+use std::sync::Arc;
+
+use backend::LocalBackend;
 use backend::protocol::{ProtocolError, Service, serve};
-use backend::remote::{About, AboutReply};
+use backend::remote::{About, AboutReply, serve_files};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -18,7 +21,8 @@ fn banner() -> String {
 }
 
 fn service() -> Service {
-    Service::new().on_call(|_: About| async {
+    let service = serve_files(Service::new(), Arc::new(LocalBackend));
+    service.on_call(|_: About| async {
         let program = std::env::current_exe().map_err(|err| err.to_string())?;
         Ok(AboutReply {
             system: system(),

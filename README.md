@@ -17,13 +17,13 @@ A native code editor for Windows, written from scratch in Rust, that looks and b
 XSCode is for people who like how VS Code works but not what it costs to keep open. The plan is
 one native process on the GPU-rendered [GPUI](https://github.com/zed-industries/zed) framework,
 with VS Code's layout, keybindings, `settings.json` keys and, later, its extensions. Projects in
-WSL are the main use case: a small Linux agent will work next to the code while the Windows app
+WSL are the main use case: a small Linux agent works next to the code while the Windows app
 only draws.
 
 ## Status
 
 > [!WARNING]
-> XSCode has no WSL support, language servers, terminal or Git yet. There are no releases.
+> XSCode has no language servers, terminal or Git yet, and WSL support has only begun. There are no releases.
 
 **Works today**
 
@@ -45,8 +45,9 @@ only draws.
 - Folders: open one (Ctrl+K Ctrl+O) and the explorer shows it as VS Code does, with its sort orders, `files.exclude`, file nesting and compact folders, and changes other programs make within a second; new, rename, delete, cut, copy, paste, drag and drop, undo, a context menu and find in the tree; settings, state and backups kept per folder
 - Editor tabs, preview tabs, groups and splits; the command palette and Go to File (Ctrl+Shift+P, Ctrl+P); search and replace across files (Ctrl+Shift+F); notifications; zen mode
 - Markdown previews beside the text or in its tab (Ctrl+K V, Ctrl+Shift+V), scrolling together, with README HTML, images, links and VS Code's settings; and image files, with zoom and copy
+- Folders and files in WSL, by their Windows path (`\\wsl.localhost\<distro>\home\me\project`): a small Linux agent reads, writes and watches them inside the distro. Search still goes through Windows
 
-**Next:** the WSL agent. See the [roadmap](#roadmap).
+**Next:** search inside WSL, and opening a distro's folder from a list. See the [roadmap](#roadmap).
 
 ## Build and run
 
@@ -66,9 +67,9 @@ The first build takes a few minutes. It also builds the agent for Linux, which n
 
 | Argument | What it does |
 | --- | --- |
-| `<file>` | Opens this file, or a new one with this name |
+| `<file>` | Opens this file, or a new one with this name. A folder opens as the workspace. In a WSL distro, a name without a `.` is a folder |
 | `--user-data-dir <dir>` | Keeps the app's state and settings in `<dir>` instead of `%LOCALAPPDATA%\xscode` |
-| `--check-wsl <distro>` | Installs and starts the agent in a WSL distro, prints what it says, and stops, without a window. A release build has no console: add `2>&1 \| Out-Host` to see it |
+| `--check-wsl <distro>` | Installs and starts the agent in a WSL distro, prints what it says, uses a few files in its `/tmp`, and stops, without a window. A release build has no console: add `2>&1 \| Out-Host` to see it |
 
 If linking fails with `could not open 'msvcrt.lib'`, see the fix in
 [the development environment guide](docs/reference/dev-environment.md#linking-fails-with-could-not-open-msvcrtlib).
@@ -98,7 +99,7 @@ has the results for all three test projects.
 
 ## Architecture
 
-This is the design. Today the app has the workbench and the editor on local files; the agent, the remote backend and language servers are to come.
+This is the design. Today the app has the workbench and the editor, on local files and on those in WSL; search in the agent, git, terminals and language servers are to come.
 
 ```mermaid
 flowchart LR
@@ -134,13 +135,13 @@ flowchart LR
 | [`buffer`](crates/buffer) | Text in a rope, edits, undo and redo | Working |
 | [`encoding`](crates/encoding) | Bytes of a file to text and back, and guessing the encoding | Working |
 | [`markdown`](crates/markdown) | Markdown and its HTML to the blocks of a preview | Working |
-| [`backend`](crates/backend) | Reading and writing files; later everything that touches a project, local or remote | Local files; starts the agent in WSL and talks to it |
+| [`backend`](crates/backend) | Reading and writing files; later everything that touches a project, local or remote | Files, here and in WSL |
 | [`settings`](crates/settings) | `settings.json`, `keybindings.json` and VS Code's default keys | Working |
 | [`state`](crates/state) | What is kept between runs, such as the window's place | Working |
 | [`syntax`](crates/syntax) | tree-sitter parsing and highlighting, and TextMate scopes for each token | Rust, TypeScript, JavaScript, JSON |
 | [`theme`](crates/theme) | VS Code color themes from the built-in set, `.vsix` files and extension folders, and their token colors | Working |
 | [`bench`](crates/bench) | Measures startup, memory and CPU of XSCode and VS Code | Working |
-| [`agent`](crates/agent) | The Linux program that runs inside WSL. The app carries it and installs it | Says what it is; files are next |
+| [`agent`](crates/agent) | The Linux program that runs inside WSL. The app carries it and installs it | Files and watching; search is next |
 | `workbench`, `search`, `git`, `lsp`, `terminal`, `fuzzy`, `exthost`, `ai` | See the [design document](docs/design/XSCode%20design%20document.md#crates) | Empty |
 
 [`vendor/gpui_platform_windows`](vendor/gpui_platform_windows) is GPUI's Windows backend with two
@@ -156,7 +157,7 @@ has the details.
 | M1 | Foundation: editing, files, settings, find and replace, auto-save | Done: 9 of 9 phases |
 | M2 | Syntax highlighting, folding, VS Code color and icon themes | Done |
 | M3 | Workbench: explorer, tabs, splits, command palette, search | Done |
-| M4 | WSL agent | In progress: 2 of 8 phases done |
+| M4 | WSL agent | In progress: 3 of 8 phases done |
 | M5 | Language servers, after which it should be usable every day | |
 | M6 | Terminal | |
 | M7 | Git | |

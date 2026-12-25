@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use backend::wsl::WslPath;
 use serde::{Deserialize, Serialize};
 
 /// `MAX_TOTAL_RECENT_ENTRIES`: of folders, and of files.
@@ -17,9 +18,14 @@ pub const MAX_EDITOR_HISTORY: usize = 200;
 /// `COMMON_FILES_FILTER`: files git opens in an editor, which are not worth listing.
 const IGNORED_FILES: [&str; 3] = ["COMMIT_EDITMSG", "MERGE_MSG", "git-rebase-todo"];
 
-/// Whether two paths are the same; case is ignored on Windows, as `extUriBiasedIgnorePathCase`.
+/// Whether two paths are the same; case is ignored on Windows, but not in a WSL distro, as
+/// `extUriBiasedIgnorePathCase`.
 pub fn same_path(a: &Path, b: &Path) -> bool {
-    if cfg!(windows) {
+    if let (Some(a), Some(b)) = (WslPath::parse(a), WslPath::parse(b)) {
+        // The name of a distro has no case.
+        return a.path == b.path && a.distro.eq_ignore_ascii_case(&b.distro);
+    }
+    if backend::ignores_case(a) {
         a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
             || a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
     } else {
@@ -166,6 +172,17 @@ mod tests {
         list.iter()
             .map(|path| path.to_string_lossy().replace('\\', "/"))
             .collect()
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn case_counts_in_a_distro() {
+        let same = |a: &str, b: &str| same_path(Path::new(a), Path::new(b));
+        assert!(same(r"C:\Dev\a", r"c:\dev\A"));
+        let root = r"\\wsl.localhost\Ubuntu\home\me";
+        assert!(same(root, root));
+        assert!(!same(root, r"\\wsl.localhost\Ubuntu\home\Me"));
+        assert!(same(root, r"\\WSL$\ubuntu\home\me"));
     }
 
     #[test]

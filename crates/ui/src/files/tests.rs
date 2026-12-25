@@ -540,6 +540,10 @@ impl Backend for FullDisk {
         LocalBackend.delete(path, to_trash)
     }
 
+    fn has_trash(&self, path: &Path) -> bool {
+        LocalBackend.has_trash(path)
+    }
+
     fn watch(&self, root: &Path, excludes: &[String]) -> Result<Watch, FileError> {
         LocalBackend.watch(root, excludes)
     }

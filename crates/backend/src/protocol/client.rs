@@ -83,6 +83,11 @@ impl Connection {
         &self.agent
     }
 
+    /// Whether it is closed: every request then fails.
+    pub fn is_closed(&self) -> bool {
+        self.link.waiting.closed.borrow().is_some()
+    }
+
     /// Sends a request now, and gives its reply. Dropping the future cancels the request.
     pub fn call<T: Request>(
         &self,

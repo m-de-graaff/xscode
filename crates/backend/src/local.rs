@@ -5,6 +5,7 @@
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::watch::Watch;
 use crate::{
@@ -70,6 +71,10 @@ impl Backend for LocalBackend {
         Box::pin(async move { delete(&path, to_trash) })
     }
 
+    fn has_trash(&self, _: &Path) -> bool {
+        true
+    }
+
     fn watch(&self, root: &Path, excludes: &[String]) -> Result<Watch, FileError> {
         Watch::local(root, excludes)
     }
@@ -94,8 +99,13 @@ fn stat(metadata: &Metadata) -> io::Result<FileStat> {
 
 fn read(path: &Path) -> Result<FileContent, FileError> {
     // Opening a folder fails on Windows, with an error that does not say so.
-    if fs::metadata(path)?.is_dir() {
+    let metadata = fs::metadata(path)?;
+    if metadata.is_dir() {
         return Err(FileError::IsFolder);
+    }
+    // `/dev/zero` never ends, and a pipe may never begin.
+    if !metadata.is_file() {
+        return Err(FileError::Other("It is not a regular file.".into()));
     }
     let mut file = File::open(path)?;
     // Before reading: a change in the meantime then counts as a change after it.
@@ -145,7 +155,41 @@ fn rename(from: &Path, to: &Path, overwrite: bool) -> Result<(), FileError> {
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder)?;
     }
-    fs::rename(from, to)?;
+    let mut copied = false;
+    replace(to, || match fs::rename(from, to) {
+        Err(err) if err.kind() == ErrorKind::CrossesDevices => {
+            copied = true;
+            copy_as_it_is(from, to)
+        }
+        renamed => renamed,
+    })?;
+    if copied {
+        delete(from, false)?;
+    }
+    Ok(())
+}
+
+/// Copies for a move to another file system: a link stays a link where the system lets anybody make
+/// one.
+fn copy_as_it_is(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    if fs::symlink_metadata(from)?.is_symlink() {
+        return std::os::unix::fs::symlink(fs::read_link(from)?, to);
+    }
+    let metadata = fs::metadata(from)?;
+    if metadata.is_dir() {
+        fs::create_dir(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy_as_it_is(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        return fs::set_permissions(to, metadata.permissions());
+    }
+    if !metadata.is_file() {
+        let name = from.display();
+        return Err(io::Error::other(format!("{name} is not a regular file.")));
+    }
+    fs::copy(from, to)?;
     Ok(())
 }
 
@@ -158,12 +202,41 @@ fn copy(from: &Path, to: &Path, overwrite: bool) -> Result<(), FileError> {
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder)?;
     }
-    if metadata.is_dir() {
-        copy_folder(from, to)?;
+    replace(to, || {
+        if metadata.is_dir() {
+            copy_folder(from, to)
+        } else {
+            fs::copy(from, to).map(|_| ())
+        }
+    })
+}
+
+/// A path for something that is there for a moment, in the folder of `path`.
+pub(crate) fn beside(path: &Path) -> PathBuf {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    path.with_file_name(format!(".xscode-{}-{count}", std::process::id()))
+}
+
+/// Makes what is to be at `to`. What is there now is deleted once that is done, and comes back when
+/// it fails.
+fn replace(to: &Path, make: impl FnOnce() -> io::Result<()>) -> Result<(), FileError> {
+    let before = if fs::symlink_metadata(to).is_ok() {
+        let before = beside(to);
+        fs::rename(to, &before)?;
+        Some(before)
     } else {
-        fs::copy(from, to)?;
+        None
+    };
+    if let Err(err) = make() {
+        // The part that was made.
+        let _ = delete(to, false);
+        if let Some(before) = before {
+            fs::rename(before, to)?;
+        }
+        return Err(err.into());
     }
-    Ok(())
+    before.map_or(Ok(()), |before| delete(&before, false))
 }
 
 fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
@@ -180,17 +253,13 @@ fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Fails when `to` is inside `from`, or is taken and may not be replaced. Deletes what is there
-/// when it may.
+/// Fails when `to` is inside `from`, or is taken and may not be replaced.
 fn check_target(from: &Path, to: &Path, overwrite: bool) -> Result<(), FileError> {
     if relative(from, to).is_some() {
         return Err(FileError::IntoItself);
     }
-    if fs::symlink_metadata(to).is_ok() {
-        if !overwrite {
-            return Err(FileError::Exists);
-        }
-        delete(to, false)?;
+    if !overwrite && fs::symlink_metadata(to).is_ok() {
+        return Err(FileError::Exists);
     }
     Ok(())
 }

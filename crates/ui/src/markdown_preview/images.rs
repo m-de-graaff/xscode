@@ -157,7 +157,7 @@ impl MarkdownPreview {
     }
 
     fn load_image(&mut self, source: Source, cx: &mut Context<Self>) {
-        let picture = pictures::load(source.clone(), cx);
+        let picture = pictures::load(source.clone(), self.backend.clone(), cx);
         let of = source.clone();
         let task = cx.spawn(async move |preview, cx| {
             let picture = picture.await;
@@ -190,7 +190,7 @@ impl MarkdownPreview {
     }
 
     fn load_again(&mut self, source: Source, cx: &mut Context<Self>) {
-        let picture = pictures::load(source.clone(), cx);
+        let picture = pictures::load(source.clone(), self.backend.clone(), cx);
         let of = source.clone();
         let task = cx.spawn(async move |preview, cx| {
             let picture = picture.await;
