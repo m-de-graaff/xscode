@@ -474,7 +474,8 @@ impl Shell {
     ) -> (Entity<MarkdownPreview>, Pane) {
         let options = self.settings.markdown_preview.clone();
         let editor = self.settings.editor.clone();
-        let preview = cx.new(|cx| MarkdownPreview::new(options, &editor, cx));
+        let backend = self.backend.clone();
+        let preview = cx.new(|cx| MarkdownPreview::new(backend, options, &editor, cx));
         let events = cx.subscribe_in(&preview, window, |shell, preview, event, window, cx| {
             shell.preview_event(preview, event, window, cx);
         });

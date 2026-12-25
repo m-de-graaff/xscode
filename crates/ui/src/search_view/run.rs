@@ -13,9 +13,7 @@ use std::time::Duration;
 
 use futures::future::{self, Either};
 use gpui::{AppContext, Context, Entity, Task, Window};
-use search::{
-    FileResult, FileSearchOptions, OpenText, PreviewOptions, TextSearch, parse_search_paths,
-};
+use search::{FileResult, OpenText, PreviewOptions, TextSearch, parse_search_paths};
 
 use super::message::{Found, MessageLink, Scope};
 use super::results::SearchResults;
@@ -136,11 +134,7 @@ impl Shell {
             only_open_editors: view.only_open_editors,
             use_excludes: view.use_excludes,
         };
-        let mut search = TextSearch::new(
-            query,
-            folder.clone(),
-            FileSearchOptions::new(&self.settings),
-        );
+        let mut search = TextSearch::new(query, folder.clone(), self.file_search_options());
         search.includes = parse_search_paths(&scope.includes, folder.as_deref(), home.as_deref());
         search.excludes = parse_search_paths(&scope.excludes, folder.as_deref(), home.as_deref());
         search.use_excludes_and_ignore_files = scope.use_excludes;

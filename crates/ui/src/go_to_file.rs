@@ -169,7 +169,7 @@ impl Shell {
             return;
         };
         let root = workspace.folder.clone();
-        let options = FileSearchOptions::new(&self.settings);
+        let options = self.file_search_options();
         let listed = Some((root.clone(), options.clone()));
         if self.file_search.listed == listed {
             return;

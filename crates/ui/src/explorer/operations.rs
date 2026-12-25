@@ -34,6 +34,14 @@ pub struct Item {
     pub is_folder: bool,
 }
 
+/// An item that was moved or copied: where from, and where to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Transfer {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    pub is_folder: bool,
+}
+
 fn name(path: &Path) -> String {
     path.file_name()
         .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
@@ -179,6 +187,8 @@ impl Explorer {
             })
             .count();
         let confirm = self.options.confirm_delete;
+        // As VS Code asks each file system (`FileSystemProviderCapabilities.Trash`).
+        let to_trash = to_trash && items.iter().all(|item| self.backend.has_trash(&item.path));
         cx.spawn_in(window, async move |explorer, cx| {
             delete_items(&explorer, items, to_trash, dirty, confirm, cx).await;
         })
@@ -236,7 +246,7 @@ impl Explorer {
                 if clipboard.cut {
                     explorer.clipboard = None;
                 }
-                let targets: Vec<PathBuf> = pasted.iter().map(|(_, to)| to.clone()).collect();
+                let targets: Vec<PathBuf> = pasted.iter().map(|item| item.to.clone()).collect();
                 let label = undo::label(if clipboard.cut { "Move" } else { "Paste" }, &targets);
                 explorer.record_transfer(label, clipboard.cut, &pasted);
                 explorer.pasted(&clipboard, &pasted, cx);
@@ -246,23 +256,18 @@ impl Explorer {
     }
 
     /// Shows what was pasted, selected; one file opens without taking the keyboard.
-    fn pasted(
-        &mut self,
-        clipboard: &Clipboard,
-        pasted: &[(PathBuf, PathBuf)],
-        cx: &mut Context<Self>,
-    ) {
+    fn pasted(&mut self, clipboard: &Clipboard, pasted: &[Transfer], cx: &mut Context<Self>) {
         self.transferred(clipboard.cut, pasted, cx);
-        if let Some((_, first)) = pasted.first() {
+        if let Some(Transfer { to, is_folder, .. }) = pasted.first() {
             if let Some(tree) = &mut self.tree {
-                tree.reveal(first);
+                tree.reveal(to);
             }
             self.list_wanted(cx);
-            self.selection.set(first);
-            self.pending_reveal = Some(first.clone());
-            if pasted.len() == 1 && !first.is_dir() {
+            self.selection.set(to);
+            self.pending_reveal = Some(to.clone());
+            if pasted.len() == 1 && !is_folder {
                 cx.emit(ExplorerEvent::OpenFile {
-                    path: first.clone(),
+                    path: to.clone(),
                     focus_editor: false,
                 });
             }
@@ -272,29 +277,24 @@ impl Explorer {
 
     /// Items were moved (`moved`) or copied: the tree shows them where they are now, and the
     /// window learns where moved ones went.
-    pub(super) fn transferred(
-        &mut self,
-        moved: bool,
-        pairs: &[(PathBuf, PathBuf)],
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn transferred(&mut self, moved: bool, items: &[Transfer], cx: &mut Context<Self>) {
         let mut changes = Vec::new();
-        for (source, target) in pairs {
+        for item in items {
             if moved {
                 if let Some(tree) = &mut self.tree {
-                    tree.moved(source, target);
+                    tree.moved(&item.from, &item.to);
                 }
                 changes.push(FileChange {
-                    path: source.clone(),
+                    path: item.from.clone(),
                     kind: ChangeKind::Deleted,
                 });
                 cx.emit(ExplorerEvent::Moved {
-                    from: source.clone(),
-                    to: target.clone(),
+                    from: item.from.clone(),
+                    to: item.to.clone(),
                 });
             }
             changes.push(FileChange {
-                path: target.clone(),
+                path: item.to.clone(),
                 kind: ChangeKind::Added,
             });
         }
@@ -448,7 +448,7 @@ pub(super) async fn paste_items(
     clipboard: &Clipboard,
     naming: IncrementalNaming,
     cx: &mut AsyncWindowContext,
-) -> Vec<(PathBuf, PathBuf)> {
+) -> Vec<Transfer> {
     let mut pasted = Vec::new();
     for source in &clipboard.paths {
         if element.path != *source && relative(source, &element.path).is_some() {
@@ -496,7 +496,11 @@ pub(super) async fn paste_items(
                 .await
         };
         match done {
-            Ok(()) => pasted.push((source.clone(), target)),
+            Ok(()) => pasted.push(Transfer {
+                from: source.clone(),
+                to: target,
+                is_folder: stat.is_folder,
+            }),
             Err(err) => {
                 notifications::show(notifications::error(err.to_string()), cx);
                 return pasted;

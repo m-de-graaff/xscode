@@ -15,6 +15,7 @@ use backend::{Backend, ChangeKind, Expected, FileChange, FileError, WriteOptions
 use gpui::{AppContext, AsyncWindowContext, Context, WeakEntity, Window};
 use settings::UndoConfirm;
 
+use super::operations::Transfer;
 use super::{Explorer, ExplorerEvent};
 use crate::files::ask;
 use crate::notifications;
@@ -240,29 +241,30 @@ impl Explorer {
         });
     }
 
-    /// Items were moved or copied by a paste or a drop: `pairs` are where from and where to.
-    pub(super) fn record_transfer(
-        &mut self,
-        label: String,
-        moved: bool,
-        pairs: &[(PathBuf, PathBuf)],
-    ) {
-        let ops = pairs
+    /// Items were moved or copied by a paste or a drop.
+    pub(super) fn record_transfer(&mut self, label: String, moved: bool, items: &[Transfer]) {
+        let ops = items
             .iter()
-            .map(|(from, to)| {
-                if moved {
-                    FileOp::Move {
-                        from: to.clone(),
-                        to: from.clone(),
+            .map(
+                |Transfer {
+                     from,
+                     to,
+                     is_folder,
+                 }| {
+                    if moved {
+                        FileOp::Move {
+                            from: to.clone(),
+                            to: from.clone(),
+                        }
+                    } else {
+                        FileOp::Uncopy {
+                            from: from.clone(),
+                            to: to.clone(),
+                            folder: *is_folder,
+                        }
                     }
-                } else {
-                    FileOp::Uncopy {
-                        from: from.clone(),
-                        to: to.clone(),
-                        folder: to.is_dir(),
-                    }
-                }
-            })
+                },
+            )
             .collect();
         let kind = if moved { Kind::Move } else { Kind::Copy };
         self.record(label, kind, ops);

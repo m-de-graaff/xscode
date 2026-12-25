@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use backend::{Backend, ChangeKind, FileChange};
+use backend::{Backend, ChangeKind, FileChange, FileError};
 use editor::Scrollbar;
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, KeyContext, Modifiers,
@@ -74,7 +74,7 @@ const ICON_GAP: f32 = 6.0;
 const SMALL_FONT: f32 = 11.0;
 const FONT_SIZE: f32 = 13.0;
 
-/// Names compare as the file system does: without case on Windows.
+/// Patterns of the settings match without case on Windows.
 const IGNORE_CASE: bool = cfg!(windows);
 
 /// Lucide's chevrons (`icons/LICENSE-LUCIDE`), as `editor_folding.rs` draws them.
@@ -151,6 +151,10 @@ pub enum ExplorerEvent {
     OpenFolder,
     /// Other programs changed files in the folder.
     Changed(Vec<FileChange>),
+    /// The folder shown could not be read.
+    NotRead(PathBuf, FileError),
+    /// Changes in the folder, or in a part of it, do not come in any more.
+    NotWatched(FileError),
     /// The explorer moved or renamed a file or folder.
     Moved { from: PathBuf, to: PathBuf },
     /// The explorer deleted these files and folders.
@@ -443,13 +447,22 @@ impl Explorer {
             while let Some(changes) = watch.next().await {
                 let done = explorer.update(cx, |explorer, cx| match changes {
                     Ok(changes) => explorer.changed(changes, cx),
-                    Err(err) => eprintln!("changes in the folder do not show: {err}"),
+                    // Without a connection the folder is not read either, which is said.
+                    Err(error) if explorer.root_is_listed() => {
+                        cx.emit(ExplorerEvent::NotWatched(error));
+                    }
+                    Err(_) => {}
                 });
                 if done.is_err() {
                     break;
                 }
             }
         }));
+    }
+
+    fn root_is_listed(&self) -> bool {
+        let tree = self.tree.as_ref();
+        tree.is_some_and(|tree| tree.is_listed(tree.root()))
     }
 
     /// Lists again the folders that other programs changed.
@@ -633,7 +646,18 @@ impl Explorer {
                     explorer.list(folder, cx);
                     return;
                 }
-                let Ok(entries) = listed else { return };
+                let entries = match listed {
+                    Ok(entries) => entries,
+                    Err(error) => {
+                        let tree = explorer.tree.as_ref();
+                        if tree.is_some_and(|tree| *tree.root() == folder)
+                            && !explorer.root_is_listed()
+                        {
+                            cx.emit(ExplorerEvent::NotRead(folder, error));
+                        }
+                        return;
+                    }
+                };
                 let has_git_ignore = entries.iter().any(|entry| entry.name == ".gitignore");
                 let Some(tree) = &mut explorer.tree else {
                     return;

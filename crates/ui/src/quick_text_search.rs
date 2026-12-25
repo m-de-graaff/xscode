@@ -13,7 +13,7 @@ use std::time::Duration;
 use buffer::{Position, Selection};
 use futures::future::{self, Either};
 use gpui::{AppContext, Context, Task, Window};
-use search::{FileResult, FileSearchOptions, PreviewOptions, TextQuery, TextRange, TextSearch};
+use search::{FileResult, PreviewOptions, TextQuery, TextRange, TextSearch};
 
 use crate::icons;
 use crate::quick_access::Purpose;
@@ -177,7 +177,7 @@ impl Shell {
         }
         let options = &self.settings.search;
         let query = TextQuery::new(text, false, false, false, options.smart_case);
-        let mut search = TextSearch::new(query, folder, FileSearchOptions::new(&self.settings));
+        let mut search = TextSearch::new(query, folder, self.file_search_options());
         search.max_results = options.max_results;
         search.preview = PreviewOptions::for_view(false);
         let open = self.open_texts(cx);

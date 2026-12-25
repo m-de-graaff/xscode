@@ -5,13 +5,17 @@
 //! `files.hotExit` `onExitAndWindowClose` and a folder open, and asked about otherwise
 //! (`workingCopyBackupTracker.ts`).
 
+#[cfg(all(test, windows))]
+mod distro_tests;
+
 use std::path::{Path, PathBuf};
 
-use backend::{FileChange, relative};
+use backend::{FileChange, FileError, relative};
 use gpui::{
     AppContext, AsyncWindowContext, ClipboardItem, Context, Focusable, PathPromptOptions, Pixels,
     Point, WeakEntity, Window,
 };
+use search::FileSearchOptions;
 use settings::HotExit;
 use state::{Backups, EditorHistory, EditorsState, FindState, WorkspaceId, WorkspaceState};
 
@@ -20,6 +24,10 @@ use crate::editor_view::EditorView;
 use crate::editors::part::DocId;
 use crate::explorer::path_label;
 use crate::files::{auto_save, may_discard};
+use crate::notifications::{
+    self,
+    model::{Action, Actions, Notification, Severity},
+};
 use crate::shell::Shell;
 
 /// The folder open in the window.
@@ -85,7 +93,7 @@ impl Shell {
         let last = || {
             let store = self.store.as_ref()?;
             let folder = store.load_last_folder().ok().flatten()?;
-            folder.is_dir().then_some(folder)
+            WorkspaceId::for_folder(&folder).map(|_| folder)
         };
         let folder = folder.or_else(|| if file.is_none() { last() } else { None });
         let kept = match folder {
@@ -273,6 +281,46 @@ impl Shell {
         if touched {
             self.reload_user_files(window, cx);
         }
+    }
+
+    /// How the files of the folder are searched: with its case.
+    pub fn file_search_options(&self) -> FileSearchOptions {
+        let mut options = FileSearchOptions::new(&self.settings);
+        if let Some(workspace) = &self.workspace {
+            options.ignore_case = backend::ignores_case(&workspace.folder);
+        }
+        options
+    }
+
+    /// The folder is open, and what is in it does not show.
+    pub fn folder_not_read(&mut self, folder: &Path, error: &FileError, cx: &mut Context<Self>) {
+        let message = match error {
+            FileError::NotFound => format!("The folder '{}' does not exist.", folder.display()),
+            error => format!("Could not read the folder '{}'. {error}", folder.display()),
+        };
+        let notification = notifications::error(message).with_id("folder-not-read");
+        self.notify(notification, cx);
+    }
+
+    /// `WorkspaceWatcher.onDidWatchError` (`workspaceWatcher.ts`).
+    pub fn folder_not_watched(&mut self, error: &FileError, cx: &mut Context<Self>) {
+        let mut notification = if *error == FileError::WatchLimit {
+            let message = "Unable to watch for file changes. Please follow the instructions link \
+                           to resolve this issue.";
+            let instructions = Action::new("instructions", "Instructions", |_, _, cx| {
+                cx.open_url("https://go.microsoft.com/fwlink/?linkid=867693");
+            });
+            Notification::new(Severity::Warning, message)
+                .with_actions(Actions::primary(vec![instructions]))
+        } else {
+            let message = format!(
+                "File changes watcher stopped unexpectedly. Opening the folder again may enable \
+                 it again. {error}"
+            );
+            Notification::new(Severity::Warning, message)
+        };
+        notification.sticky = true;
+        self.notify(notification.with_id("folder-not-watched"), cx);
     }
 
     /// `files.autoSaveWorkspaceFilesOnly`: whether a file may save itself where it is.

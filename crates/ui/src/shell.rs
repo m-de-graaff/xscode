@@ -192,6 +192,8 @@ impl Shell {
                 }
                 ExplorerEvent::OpenFolder => shell.choose_folder(window, cx),
                 ExplorerEvent::Changed(changes) => shell.files_changed(changes, window, cx),
+                ExplorerEvent::NotRead(folder, error) => shell.folder_not_read(folder, error, cx),
+                ExplorerEvent::NotWatched(error) => shell.folder_not_watched(error, cx),
                 ExplorerEvent::Moved { from, to } => shell.file_moved(from, to, window, cx),
                 ExplorerEvent::Deleted(paths) => shell.files_deleted(paths, window, cx),
                 ExplorerEvent::OpenEditor {

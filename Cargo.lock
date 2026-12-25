@@ -6203,6 +6203,7 @@ dependencies = [
  "buffer",
  "editor",
  "encoding",
+ "flume",
  "futures",
  "fuzzy",
  "globset",
