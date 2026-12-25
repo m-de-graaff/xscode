@@ -14,7 +14,7 @@ use std::pin::Pin;
 use std::time::SystemTime;
 
 pub use local::LocalBackend;
-pub use watch::{ChangeKind, FileChange, Watch, coalesce};
+pub use watch::{ChangeKind, Changes, FileChange, Watch, coalesce};
 
 /// The answer to a call. Dropping it before it is polled cancels the call.
 pub type Reply<T> = Pin<Box<dyn Future<Output = Result<T, FileError>> + Send>>;
@@ -164,6 +164,9 @@ pub enum FileError {
     /// The write failed after it had started.
     #[error("The file may now be incomplete. {0}")]
     Incomplete(String),
+    /// The system watches as many folders as it may. The folders after that are not watched.
+    #[error("The system has reached its limit of folders to watch.")]
+    WatchLimit,
     /// Anything else, in the words of the system.
     #[error("{0}")]
     Other(String),

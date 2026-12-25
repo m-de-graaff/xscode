@@ -441,7 +441,10 @@ impl Explorer {
         };
         self.watching = Some(cx.spawn(async move |explorer, cx| {
             while let Some(changes) = watch.next().await {
-                let done = explorer.update(cx, |explorer, cx| explorer.changed(changes, cx));
+                let done = explorer.update(cx, |explorer, cx| match changes {
+                    Ok(changes) => explorer.changed(changes, cx),
+                    Err(err) => eprintln!("changes in the folder do not show: {err}"),
+                });
                 if done.is_err() {
                     break;
                 }

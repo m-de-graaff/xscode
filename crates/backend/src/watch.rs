@@ -12,7 +12,13 @@ use std::time::{Duration, Instant};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use notify::event::{EventKind, ModifyKind, RenameMode};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{ErrorKind, EventKindMask, RecommendedWatcher, Watcher};
+
+#[cfg_attr(target_os = "linux", path = "watch/each_folder.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "watch/whole_tree.rs")]
+mod folders;
+
+use folders::Folders;
 
 use crate::{FileError, relative};
 
@@ -34,66 +40,88 @@ pub struct FileChange {
     pub kind: ChangeKind,
 }
 
+/// A batch of changes, or why a part of the folder is not watched.
+pub type Changes = Result<Vec<FileChange>, FileError>;
+
 /// A folder being watched. Dropping it stops the watching.
 pub struct Watch {
-    changes: flume::Receiver<Vec<FileChange>>,
-    _watcher: Box<dyn Send>,
+    changes: flume::Receiver<Changes>,
+    _watcher: Box<dyn Send + Sync>,
 }
 
 impl Watch {
-    /// Waits for the next batch of changes. `None` once the watching has stopped.
-    pub async fn next(&self) -> Option<Vec<FileChange>> {
+    /// The watching goes on until `watcher` is dropped.
+    pub fn new(changes: flume::Receiver<Changes>, watcher: impl Send + Sync + 'static) -> Self {
+        Watch {
+            changes,
+            _watcher: Box::new(watcher),
+        }
+    }
+
+    /// Waits for the next batch of changes. An error says that a part of the folder is not watched,
+    /// and the changes of the rest still come. `None` once the watching has stopped.
+    pub async fn next(&self) -> Option<Changes> {
         self.changes.recv_async().await.ok()
     }
 
     /// Waits for the next batch, for at most `wait`.
-    pub fn next_timeout(&self, wait: Duration) -> Option<Vec<FileChange>> {
+    pub fn next_timeout(&self, wait: Duration) -> Option<Changes> {
         self.changes.recv_timeout(wait).ok()
     }
 
-    /// A watch on this machine, with `notify` (`ReadDirectoryChangesW` on Windows).
+    /// A watch on this machine, with `notify`: `ReadDirectoryChangesW` on Windows, and inotify on
+    /// Linux, where it takes as long as going through the folders.
     pub(crate) fn local(root: &Path, excludes: &[String]) -> Result<Watch, FileError> {
         let excludes = exclude_set(excludes);
         let (raw_sender, raw) = mpsc::channel::<notify::Result<notify::Event>>();
-        let mut watcher = RecommendedWatcher::new(raw_sender, notify::Config::default())
-            .map_err(|err| FileError::Other(err.to_string()))?;
-        watcher
-            .watch(root, RecursiveMode::Recursive)
-            .map_err(|err| FileError::Other(err.to_string()))?;
+        // Without the files that are only opened or read.
+        let config = notify::Config::default().with_event_kinds(EventKindMask::CORE);
+        let watcher = RecommendedWatcher::new(raw_sender, config).map_err(watch_error)?;
         let (sender, changes) = flume::unbounded();
-        let root = root.to_owned();
+        let (mut folders, watcher) = Folders::new(root, excludes, watcher)?;
         thread::Builder::new()
             .name("watcher".into())
-            .spawn(move || batch(&root, &excludes, &raw, &sender))
+            .spawn(move || batch(&mut folders, &raw, &sender))
             .map_err(|err| FileError::Other(err.to_string()))?;
-        Ok(Watch {
-            changes,
-            _watcher: Box::new(watcher),
-        })
+        Ok(Watch::new(changes, watcher))
+    }
+}
+
+fn watch_error(error: notify::Error) -> FileError {
+    match error.kind {
+        ErrorKind::MaxFilesWatch => FileError::WatchLimit,
+        ErrorKind::PathNotFound => FileError::NotFound,
+        _ => FileError::Other(error.to_string()),
     }
 }
 
 /// Gathers the system's changes into batches until the watcher or the [`Watch`] is dropped.
 fn batch(
-    root: &Path,
-    excludes: &GlobSet,
+    folders: &mut Folders,
     raw: &mpsc::Receiver<notify::Result<notify::Event>>,
-    sender: &flume::Sender<Vec<FileChange>>,
+    sender: &flume::Sender<Changes>,
 ) {
-    while let Ok(first) = raw.recv() {
+    loop {
+        if let Some(problem) = folders.problem()
+            && sender.send(Err(problem)).is_err()
+        {
+            return;
+        }
+        let Ok(first) = raw.recv() else { return };
         let mut changes = Vec::new();
-        add(root, first, &mut changes);
+        add(folders.root(), first, &mut changes);
         let end = Instant::now() + BATCH_DELAY;
         while let Some(left) = end.checked_duration_since(Instant::now()) {
             match raw.recv_timeout(left) {
-                Ok(event) => add(root, event, &mut changes),
+                Ok(event) => add(folders.root(), event, &mut changes),
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         }
-        changes.retain(|change| !excluded(root, excludes, &change.path));
+        folders.follow(&mut changes);
+        changes.retain(|change| !excluded(folders.root(), folders.excludes(), &change.path));
         let changes = coalesce(changes);
-        if !changes.is_empty() && sender.send(changes).is_err() {
+        if !changes.is_empty() && sender.send(Ok(changes)).is_err() {
             return;
         }
     }
@@ -142,7 +170,8 @@ fn add(root: &Path, event: notify::Result<notify::Event>, changes: &mut Vec<File
 /// parts. A pattern that does not parse is left out.
 fn exclude_set(patterns: &[String]) -> GlobSet {
     let mut set = GlobSetBuilder::new();
-    for pattern in patterns {
+    let patterns = patterns.iter().map(String::as_str);
+    for pattern in patterns.chain(folders::NEVER) {
         let glob = GlobBuilder::new(pattern)
             .literal_separator(true)
             .case_insensitive(cfg!(windows))
